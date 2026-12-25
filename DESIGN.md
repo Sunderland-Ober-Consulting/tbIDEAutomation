@@ -254,6 +254,40 @@ stores, one rule each:
   settings profile, and `tb-defaults.mjs`'s key list goes away: the IDE reads the tree for any
   key it likes, and gets "no value" for what the client did not put there.
 
+#### Add-ins and the fake registry
+
+An add-in runs in the compiler's process, not the IDE's, and its registry access goes through
+the runtime's `SaveSetting` family and whatever `Declare`s it makes itself, to the real
+`HKCU\Software\VB and VBA Program Settings\<app>`. The owner's goal is that the compiler's
+process sees the same tree the IDE does, as the capability `registry.addins`, specified now and
+implemented later. Serving it means redirecting the registry calls of a process the IDE did
+not write, and there are three ways, from the cleanest to the one that needs nobody's
+cooperation:
+
+1. **The runtime forwards.** The twinBASIC runtime's registry layer, in the compiler's process,
+   is given a channel to the IDE at start-up (a pipe name in the environment, or the
+   compiler's own connection to the IDE) and, while it has one, answers `GetSetting` from the
+   IDE's tree and sends each `SaveSetting` to it, which raises `registry.changed`. Covers the
+   runtime's calls only, not an add-in's own `Declare` of `RegSetValueExW`. Wayne's to build,
+   since it is inside the runtime.
+2. **A private hive.** The IDE writes the tree out as a registry hive file, loads it with
+   `RegLoadAppKey`, and the compiler's process calls `RegOverridePredefKey` to point its
+   `HKEY_CURRENT_USER` at that key, at start-up, before any add-in loads; the IDE watches the
+   key with `RegNotifyChangeKeyValue` and reads the writes back into the tree. Covers every
+   registry call in the process, `Declare`s included, since the override is Windows' own. Needs
+   one call at the compiler's start, which only the compiler's own code can make: Wayne's,
+   again, but a line rather than a layer.
+3. **Patching the imports.** The dogfood could redirect `advapi32`'s registry functions in the
+   compiler's process by patching its import table, as tblaunch's probe stubs already patch
+   `CreateProcessW` and the socket calls; the patched functions forward to the IDE's tree over
+   a pipe. Needs nobody's cooperation and covers the runtime's calls; it is the route the
+   dogfood would take if it served the capability, and the one reason it does not at first.
+
+The recommendation to Wayne is the second: it is one call, it covers everything, and the hive
+file is the tree's own serialisation. Until an implementation serves the capability, the
+documentation repository's lane runner keeps its snapshot of the add-in applications a lane
+names, as today.
+
 Why a store and not answers over the channel: a round trip per key puts the client in the IDE's
 start-up path, makes start-up wait on a pipe, and needs the list of keys the client knows, which
 is what breaks at every BETA. A tree given once at `configure` costs one message, and a folder
@@ -783,11 +817,11 @@ reason for none.
 
 - A project's `project.id`, its build path and its compiler options: set in the staged copy by
   the tool, as today; the IDE honours them.
-- An add-in's own settings (`SaveSetting`): registry writes, which under D4 land in the fake
-  tree when the add-in's process reads the tree too, and otherwise stay the lane runner's to
-  snapshot and restore. Whether the compiler's process (where an add-in runs) sees the fake
-  registry is a question for the spec: the IDE can hand it the tree, or the runner keeps its
-  snapshot. Proposed: the runner keeps its snapshot; the add-in's registry is not the IDE's.
+- An add-in's own settings (`SaveSetting`) are covered as a goal, not a call: the spec's
+  `registry.addins` capability (owner, 2026-12-25: "add-ins should see the fake registry as a
+  goal; we should specify it but leave implementation for later"). While an implementation
+  leaves the token out, an add-in's registry access is real and the lane runner keeps its
+  snapshot. What serving it takes is under [Add-ins and the fake registry](#add-ins-and-the-fake-registry).
 - The help add-in's detached window, opened by our add-in outside the IDE: section 2 (D14).
 - DevTools as a feature under test (`troubleshooting.test`): a WebView feature; the Skia IDE
   has it or not, and if it has a diagnostics console of its own, that is a command like any
@@ -949,7 +983,9 @@ ones marked **asks the launcher session** need that session's work and so the ow
     **Overridden (owner):** the API automates the whole IDE, arbitrary add-ins included, to
     the extent that the IDE interacts with them. The Webpage pane and everything an add-in
     shows through the IDE are in, through the `web` domain where it is web content (sections 2
-    and 6); the help add-in's detached window, opened outside the IDE, stays out.
+    and 6); the help add-in's detached window, opened outside the IDE, stays out. **The `web`
+    domain itself is decided too (owner):** it stays, read-only plus input and capture, with
+    its methods named one by one in the spec.
 15. **The porting order** in section 12, each tool behind a flag until its runs agree, CDP
     removed with each port. Recommended: yes.
 16. **The conformance suite is part of what goes to Wayne.** Recommended: yes.
@@ -968,7 +1004,9 @@ once the Shell rule, `exitRequests`, `projectOpens`, the window-title event, `id
 and the picker kinds are in (section 4, 6 and 9); tblaunch's 32-bit IDE mode is enough, and the
 IDE's bitness is not part of the API; the page-loadable module rule ends with the in-page runner,
 at the port, on the owner's word (section 12). `tbSkiaSVGInterop` is a repository of its own
-(owner). Still open: whether an add-in's process sees the fake registry (section 11).
+(owner). An add-in's process seeing the fake registry is a specified goal, `registry.addins`,
+implemented later (owner; section 4). The `web` domain stays, read-only as the spec writes it
+(owner). No owner decision is open.
 
 For Wayne, once the owner sends the spec:
 

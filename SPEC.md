@@ -1,4 +1,4 @@
-# twinBASIC IDE automation protocol --- specification, draft 1
+# twinBASIC IDE automation protocol --- specification, draft 3
 
 The protocol an IDE offers so that a program can operate it, read it and take pictures of it
 without a person at the keyboard. It is written for the implementer of an IDE; the reasons for
@@ -8,8 +8,9 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 1, 2026-12-25, protocol version 1.0.** A member marked *optional* is one an
-implementation may leave out and must then leave out of `capabilities`.
+**Status: draft 3, 2026-12-25, protocol version 1.0; every owner decision taken.** A member
+marked *optional* is one an implementation may leave out and must then leave out of
+`capabilities`.
 
 ## Conventions
 
@@ -205,6 +206,17 @@ IDE reads from the tree exactly as it would from the registry: an absent key or 
 value", which it treats as a fresh install does. Every write goes into the tree, which
 `registry.read` returns and `registry.changed` reports; the real registry is never written. The
 tree is kept by the implementation for the connection's life and is not persisted.
+
+**Add-ins and the tree** (capability `registry.addins`). An add-in runs in the compiler's
+process, and its `SaveSetting`, `GetSetting`, `GetAllSettings`, `DeleteSetting` and any other
+registry access it makes through the runtime go to the real registry unless redirected. The
+goal: when the client provides a tree, the compiler's process reads from and writes into that
+same tree, so that an add-in under test sees what the client seeded and the client sees, through
+`registry.read` and `registry.changed`, what the add-in wrote, and nothing reaches the real
+registry from either process. An implementation that serves this lists `registry.addins`; one
+that does not yet serve it leaves the token out, and then an add-in's reads and writes reach
+the real registry as before, which a client that tests add-ins must snapshot and put back
+itself. The IDE's own reads and writes go to the tree in either case.
 
 ### 3.4 `ready` (event, unsubscribed)
 
@@ -813,7 +825,8 @@ views are not checked.
   must tolerate.
 - `capabilities` lists every method and event name served, plus feature tokens:
   `capture.vector`, `capture.alpha`, `capture.childWindows`, `capture.window`, `clock.fixed`,
-  `clock.timezone`, `substitutions`, `compiler.tap`, `web`, `registry`, `clipboard.private`,
+  `clock.timezone`, `substitutions`, `compiler.tap`, `web`, `registry`, `registry.addins`,
+  `clipboard.private`,
   `network.record`, `shell.intercept`, `projectOpens.hold`, `exitRequests.record`,
   `editor.hiddenRanges`, and each `test.<name>` served.
 - A request for a method or feature not listed is `unsupported`; a client decides by the list,
