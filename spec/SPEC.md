@@ -149,7 +149,8 @@ window. All members optional; defaults are the safe ones.
   quiet?: boolean,                                      // default true
   tooltipDelayMs?: int,
   window?: { clientSize?: {w: int, h: int}, scale?: number, state?: "normal" | "maximized" },
-  recents?: { projects?: string[], vb6?: string[] } }
+  recents?: { projects?: string[], vb6?: string[] },
+  compiler?: { source: "launch" | "client", first?: CompilerEndpoint } }  // default {source: "launch"}
 -> { applied: string[] }                                // the members taken
 ```
 
@@ -182,8 +183,14 @@ window. All members optional; defaults are the safe ones.
   no hover effect from a parked pointer.
 - `window.scale` is the render scale the IDE lays out for (1 by default, whatever the monitor);
   `clientSize` the client area in those units.
+- **`compiler`** says where the IDE's compilers come from. `"launch"`: the IDE starts its
+  compilers and connects to them itself. `"client"` (capability `compiler.client`): the IDE starts
+  no compiler process, and connects to compilers the client provides (section 5.9, "A compiler the
+  client provides"). `first` is the endpoint of the first compiler, so that the IDE does not ask
+  for it. An IDE that does not serve `compiler.client` refuses `"client"` with `unsupported`, and
+  `configure` then takes nothing.
 
-Each member but `registry.tree` and `firstRun` can be changed later by the request of the same
+Each member but `registry.tree`, `firstRun` and `compiler` can be changed later by the request of the same
 name under `ide.` (`ide.setClock`, `ide.setNetwork`, ...), with the same shape.
 
 ### 3.3 The registry tree
@@ -259,6 +266,7 @@ Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuIte
 Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
              within?: Handle, visibleOnly?: boolean, nth?: int, last?: boolean }
 Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
+CompilerEndpoint = { url: string, key?: string }  // the compiler's root channel, as the IDE connects to its own
 Item = { index: int, text: string, columns?: string[], visible: boolean, selected: boolean,
          bounds: Rect | null, data?: object, children?: Item[], expanded?: boolean }
 ```
@@ -530,6 +538,39 @@ the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filter
 The sequence number grows by one per compile of one compiler process; a compile the IDE joins
 to an earlier one (the compiler's first two) is one sequence number. A compile from before a
 restart never completes after it.
+
+**A compiler the client provides** (capability `compiler.client`; under
+`configure {compiler: {source: "client"}}` only). It lets a client put a compiler of its own in
+place of the IDE's: a stand-in that answers as the tests need, or a real compiler started and
+watched by the client.
+
+| request | result |
+|---|---|
+| `compiler.provide {id, endpoint: CompilerEndpoint}` | `{}`: the IDE connects to that compiler for the request `id` of `compiler.wanted` |
+| `compiler.refuse {id, message?}` | `{}`: the IDE treats it as a compiler that failed to start |
+
+| event | params |
+|---|---|
+| `compiler.wanted` | `{id, arch, why: "start" | "request" | "crash" | "target", main: boolean}`: the IDE would start a compiler now, and waits for `compiler.provide` or `compiler.refuse` with that `id` |
+| `compiler.released` | `{id}`: the IDE has closed every connection to that compiler and does not use it again |
+
+- The IDE raises `compiler.wanted` for every compiler it would start: the main one at start-up,
+  at a restart, after a crash and at a change of target, and any compiler it starts beside the
+  main one (`main: false`). `configure`'s `first` answers the first `compiler.wanted` of the main
+  compiler, which is then not raised.
+- The IDE connects to a provided compiler as it connects to one it started: it opens the root
+  channel at `endpoint`, and every other channel where that compiler says. It sends it what it
+  would send its own compiler, the licence included under `licence: "registry"`.
+- The IDE never starts, ends or waits for a compiler process. Where it would end its compiler
+  (a restart, a change of target, its own exit), it closes its connections and raises
+  `compiler.released`. When every connection to a compiler closes from the compiler's side, the
+  IDE treats it as a crash: `compiler.crashed`, then `compiler.wanted` with `why: "crash"`, and
+  Safe Mode after as many restarts as for a compiler of its own.
+- Until a `compiler.wanted` is answered, `compiler.get` says `starting` and the `compiler` idle
+  condition does not hold. The IDE sets no time limit; the client's own `timeout` applies.
+- `pid` is `null` in the events and results that carry it for a provided compiler.
+  `test.killCompiler` is `refused`: the client ends its own compiler. The compiler's process,
+  and so `registry.addins` and the environment add-ins see, is the client's.
 
 ### 5.10 `build`, `run`
 
@@ -825,7 +866,7 @@ views are not checked.
   must tolerate.
 - `capabilities` lists every method and event name served, plus feature tokens:
   `capture.vector`, `capture.alpha`, `capture.childWindows`, `capture.window`, `clock.fixed`,
-  `clock.timezone`, `substitutions`, `compiler.tap`, `web`, `registry`, `registry.addins`,
+  `clock.timezone`, `substitutions`, `compiler.tap`, `compiler.client`, `web`, `registry`, `registry.addins`,
   `clipboard.private`,
   `network.record`, `shell.intercept`, `projectOpens.hold`, `exitRequests.record`,
   `editor.hiddenRanges`, and each `test.<name>` served.

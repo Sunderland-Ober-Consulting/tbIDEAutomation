@@ -34,13 +34,12 @@ what this protocol replaces with named requests (`spec/DESIGN.md`, section 12).
 
 ## Working with its session
 
-- **tblaunch's session (`launcher-re 21`) makes every change to tblaunch**, on the owner's word.
+- **tblaunch's session (`tbLauncher-10`) makes every change to tblaunch**, on the owner's word.
   Nothing in tblaunch is changed from here.
-- **Its repository is being split first** (owner, 2026-12-25): `peload`, which does not depend on
-  twinBASIC, leaves for a repository of its own, done by `launcher-re 21` with `launcher-re 20`
-  (which works on `peload`), and is filtered out of the launcher repository's history. tblaunch's
-  public repository is tbLauncher.
-- **Briefing `launcher-re 21` on the backend waits for the owner's word**, which comes after that
-  split. Until then, send it nothing about this project.
+- **`peload` is in a repository of its own**,
+  [PELoader](https://github.com/Sunderland-Ober-Consulting/PELoader) (session `PELoader-10`), and
+  tbLauncher holds none of it. tblaunch's public repository is tbLauncher.
+- **This work is coordinated with `tbLauncher-10`**, and a message to it goes only on the owner's
+  word.
 - **tblaunch consumes this library by a path it is given**, never by a relative layout, as it
   already compiles sources from the documentation repository (`scripts/impexp/`, `scripts/broker/`).

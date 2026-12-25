@@ -50,7 +50,11 @@ documentation repository's `ide-automation` branch, where the design was done.
   for the current IDE, a `WebViewBackend`, lives in **tblaunch**, which already hosts the IDE's page
   in a WebView2 of its own, implements its host object, relays the compiler's sockets and serves a
   client-named pipe. tblaunch is given this library's path; it does not assume a layout. Wayne gets
-  the library, `SPEC.md` and the conformance suite, and writes a Skia backend.
+  the library, `SPEC.md` and the conformance suite, and writes a Skia backend. **A revision is
+  proposed and not taken** (`spec/DESIGN.md` section 12, "Proposed: the compiler link, and the
+  backend as a package of its own"; decision 20): the compiler link moves into the library, and
+  the `WebViewBackend` leaves tblaunch for a package of its own, which tblaunch picks through a
+  factory.
 - **Settings.** Isolation by a profile folder (`--profile`). The licence is read from the registry
   by default, but the client may give the registry's contents as a JSON structure when it connects
   the pipe, and the IDE then reads and writes that instead; the library keeps such a fake registry
@@ -66,7 +70,12 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`web.devtools` stays, read-only**: the embedded browser's DevTools protocol passed through for
   the Webpage pane and tool-window iframes, for reading, capturing and input only. An IDE whose web
   content is not a Chromium browser leaves the capability out.
-- **Every recommendation of `spec/DESIGN.md` section 13 was taken**, with the changes above.
+- **The compiler's source is the client's choice**, in `configure`: the IDE starts its own
+  compiler, or connects to one the client provides (`compiler.client`; `spec/DESIGN.md` decision
+  21). A stand-in compiler serves Wayne's own testing, and lets a launcher stand between the IDE
+  and its compiler.
+- **Every recommendation of `spec/DESIGN.md` section 13, decisions 1 to 19, was taken**, with the
+  changes above. Decision 20 is proposed and open.
 - **The specification is not published, and does not go to Wayne, until both hold**: the
   implementation on the current IDE runs, and the documentation's tools operate the IDE through the
   protocol alone, with no CDP left. Then it becomes public and properly documented.
@@ -76,11 +85,11 @@ documentation repository's `ide-automation` branch, where the design was done.
 | Repository | What it has to do with this one |
 |---|---|
 | [twinBASIC documentation](https://github.com/twinbasic/documentation) | the tools that use the protocol, and the source of `REQUIREMENTS.md`; its client, `scripts/lib/tb-automation.mjs`, stays there; its sessions write the public documentation once publishing is allowed |
-| [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `launcher-re 21`) | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from ([topics/tblaunch.md](topics/tblaunch.md)) |
+| [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `tbLauncher-10`) | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from ([topics/tblaunch.md](topics/tblaunch.md)) |
 | [tbSkiaSVGInterop](https://github.com/Sunderland-Ober-Consulting/tbSkiaSVGInterop) | writes the SVG of a vector capture from the recorded drawing; `SPEC.md` section 8.3 says what the IDE does for it |
 
-**Nothing in tblaunch changes from here**, and **briefing `launcher-re 21` on the backend waits
-for the owner's word**, which comes after tblaunch's repository is split from `peload`
+**Nothing in tblaunch changes from here.** This work is coordinated with tblaunch's session,
+`tbLauncher-10`, and a message to it goes only on the owner's word
 ([topics/tblaunch.md](topics/tblaunch.md)).
 
 ## Local checkouts and git
