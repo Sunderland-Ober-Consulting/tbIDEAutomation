@@ -1,7 +1,7 @@
 # IDE automation: what our tooling does to the IDE today
 
-Every way the repository's tooling operates or reads the IDE, so that the API in `SPEC.md` can be
-checked against it for completeness ([WIP.IdeAutomation.md](../WIP.IdeAutomation.md)). The API is
+Every way the twinBASIC documentation repository's tooling operates or reads the IDE, so that the
+API in `SPEC.md` can be checked against it for completeness ([WIP.md](../WIP.md)). The API is
 complete when every **[G]** and **[A]** item has a call, or a stated reason why it needs none.
 
 **Scope (owner, 2026-12-25): the API automates the whole IDE, arbitrary add-ins included, to the
@@ -10,19 +10,19 @@ through the IDE (tool windows, their iframes, buttons, shortcuts, widgets, hover
 designers) are real needs; a window an add-in opens on its own, such as the help add-in's
 detached window, is not the IDE's and is outside the API.
 
-Taken at commit `3f3fde90` (BETA 1064). The line numbers are that commit's; follow the function
-names when they have moved.
+Taken at the documentation repository's commit `3f3fde90` (BETA 1064). The line numbers are that
+commit's; follow the function names when they have moved.
 
 Tags on each item:
 - **[G]** A genuine need. Any IDE automation must meet it.
 - **[A]** A genuine need, but today's mechanism is WebView-specific. The new IDE needs an equivalent built another way.
 - **[W]** Exists only because of WebView2, CDP or JS limits. It needs no counterpart.
 
-Paths are relative to `D:\OCP\wc\twinBASIC-documentation`.
+Paths are relative to the documentation repository's root.
 
 ## 0. Prior art you should read first
 
-**tblaunch already has an IDE control channel written in tB.** tblaunch is the launcher repository. It hosts the install's IDE page in its own WebView2 window and exposes a named pipe (`--control <name>`), so a tool can operate the IDE without a DevTools port. It is specified in `.claude/launcher-re/src/launcher/CONTRACT.md` §2.8 (lines 514-862, contract v57). That directory is gitignored and exists only on the owner's machine.
+**tblaunch already has an IDE control channel written in tB.** tblaunch is the launcher program of [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher). It hosts the install's IDE page in its own WebView2 window and exposes a named pipe (`--control <name>`), so a tool can operate the IDE without a DevTools port. It is specified in tbLauncher's [`src/launcher/CONTRACT.md`](https://github.com/Sunderland-Ober-Consulting/tbLauncher/blob/main/src/launcher/CONTRACT.md) §2.8 (contract v57).
 
 What it already defines:
 - **Wire format:** one JSON object per line. A request is `{id, op}`; the answer is `{id, result}` or `{id, error, code}`. Events are `{event}`. The pipe sends a `hello` event first, carrying `contractVersion`.
@@ -658,4 +658,4 @@ Policy (owner): settle by condition, never by sleep. The new IDE should offer th
 - **SVG and annotations:** `scripts/svgshot/quiet.mjs`, `annotate.mjs`, `capture.mjs`, `snapshot-svg.mjs`
 - **Test kits:** `test/ide/starting-kit.mjs`, `projects-kit.mjs`, `building-kit.mjs`, `troubleshooting-kit.mjs`, `compiler-client.mjs`; `test/addin/hover.mjs`, `pages.mjs`, `scenario.mjs`
 - **Notes:** `WIP.Harness.md` (:276-475, :943-1000, :1125-1243), `WIP.Screenshots.md` (:107-302, :474-518, :787-896, :1427-1523)
-- **tblaunch contract (prior art, gitignored):** `.claude/launcher-re/src/launcher/CONTRACT.md` §2.8
+- **tblaunch contract (prior art):** tbLauncher's [`src/launcher/CONTRACT.md`](https://github.com/Sunderland-Ober-Consulting/tbLauncher/blob/main/src/launcher/CONTRACT.md) §2.8

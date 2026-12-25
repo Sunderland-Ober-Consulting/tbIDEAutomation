@@ -1,8 +1,7 @@
 # The IDE automation API --- design proposal
 
 A proposal for the API the Skia IDE is to offer the documentation's tools, written for the
-owner's decisions. The twinBASIC documentation repository's `WIP.IdeAutomation.md` holds the
-decisions already made and who does what; [REQUIREMENTS.md](REQUIREMENTS.md) holds what the tools do
+owner's decisions. This repository's [WIP.md](../WIP.md) holds the decisions already made; [REQUIREMENTS.md](REQUIREMENTS.md) holds what the tools do
 to the IDE today, each item tagged `[G]` (a genuine need), `[A]` (a genuine need met today by a
 WebView-specific mechanism) or `[W]` (a workaround needing no counterpart), with section 19 as
 the summary of needs; `SPEC.md` will hold the API itself once the shape proposed here is
@@ -11,12 +10,12 @@ the reasons for each choice, and [section 11](#11-completeness-against-requireme
 call meets each need of REQUIREMENTS.md section 19, or why none does. The owner accepted the
 proposal on 2026-12-25 with four changes (a JSON registry the client supplies, the
 `tbSkiaSVGInterop` bridge, tblaunch's move to a public repository of its own, and the API
-covering add-ins and embedded web content as far as the IDE reaches them), recorded in that
-`WIP.IdeAutomation.md` and folded in below; section 13 says which recommendation each decision
-took. The library this describes, `tbIDEAutomation`, and the bridge, `tbSkiaSVGInterop`, are
-each a repository of their own (owner); this file, `SPEC.md` and `REQUIREMENTS.md` move to the
-first. A file named here without a repository is the twinBASIC documentation repository's,
-where the tools live.
+covering add-ins and embedded web content as far as the IDE reaches them), recorded in
+`WIP.md` and folded in below; section 13 says which recommendation each decision took. The
+library this describes, `tbIDEAutomation`, and the bridge, `tbSkiaSVGInterop`, are each a
+repository of their own (owner); this file, `SPEC.md` and `REQUIREMENTS.md` are in the first. A
+file named here without a repository is the twinBASIC documentation repository's, where the
+tools live.
 
 What it rests on: the three owner's decisions (a protocol, not a script host; careful design
 first; dogfood on the current IDE, in twinBASIC); the lead's note of 2026-12-25 that the
@@ -933,8 +932,7 @@ the design: if most of the code written is backend, the API leaked the page.
 ## 13. Decisions for the owner
 
 Each with the recommendation above. **All taken on 2026-12-25 as recommended, except 4, 7, 9
-and 14, changed as each says** (the owner's words are in
-the documentation repository's `WIP.IdeAutomation.md`, "Decisions on the design"). The
+and 14, changed as each says** (recorded in this repository's `WIP.md`, "Decisions"). The
 ones marked **asks the launcher session** need that session's work and so the owner's word to it
 (any change to tblaunch is made by that session, never by us).
 
@@ -967,7 +965,7 @@ ones marked **asks the launcher session** need that session's work and so the ow
    without `peload`; the library is consumed by a given path, never today's layout (section 12).
    **Then changed again (owner):** the library, `tbIDEAutomation`, and the bridge,
    `tbSkiaSVGInterop`, are each a repository of their own, not folders of the documentation
-   repository; the specification and this file move to the first.
+   repository; the specification and this file are in the first.
 10. **A `test.*` domain of six named hooks (section 10) for the states no action reaches;
     nothing else of the page's internals.** Recommended: yes, those six, each listed in the
     spec; any refused means the picture or lane that needs it is taken another way or dropped.

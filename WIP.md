@@ -1,0 +1,123 @@
+# tbIDEAutomation --- Working Notes
+
+This file is the contract: what a session needs before touching anything here. `CLAUDE.md` is a
+gitignored forwarder to it (`@WIP.md`), never committed; it also imports the gitignored
+`LOCAL.md` (see [Local checkouts and git](#local-checkouts-and-git)).
+
+## Which file to open
+
+Notes that only one kind of work needs are in `topics/`, one file per topic. **None of them is
+loaded automatically**: open the one covering what you are about to change.
+
+| About to | Read first |
+|---|---|
+| work on the `WebViewBackend`, or anything tblaunch has to provide | [topics/tblaunch.md](topics/tblaunch.md) --- its control pipe, the prior art this protocol grew from, and how work with its session goes |
+
+**Where a note belongs: this file holds what every session must follow.** A rule or a fact that
+only one kind of work needs goes in the `topics/` file that work opens first, with a row in the
+table above. The reason for a rule goes with the rule. History goes nowhere: git keeps it.
+
+## What this repository is
+
+Wayne Phillips is moving the twinBASIC IDE off WebView2 onto a UI framework of his own, written in
+twinBASIC and drawn with Skia through tbSkia. The twinBASIC documentation's tools operate the IDE
+today over the Chrome DevTools Protocol, by reading the page's JavaScript objects and sending input
+to the page; none of that survives the move. This repository holds:
+
+- **`spec/SPEC.md`**: the protocol an IDE offers so that a program can operate it, read it and take
+  pictures of it over a named pipe. Written for the implementer of an IDE.
+- **`spec/DESIGN.md`**: why the protocol is shaped as it is, the alternatives weighed, the
+  decisions taken, and the questions for Wayne.
+- **`spec/REQUIREMENTS.md`**: everything the documentation's tools do to the IDE today, each item
+  tagged `[G]` (a real need), `[A]` (a real need met today by a WebView-specific mechanism) or
+  `[W]` (a workaround that needs no counterpart). The protocol is complete when every `[G]` and
+  `[A]` item has a call, or a stated reason why it needs none.
+- **To come**: the `tbIDEAutomation` library in twinBASIC (`src/`), and the conformance suite
+  (`test/`), which runs against any IDE by its pipe's name.
+
+The history of `spec/` before this repository existed came across from the twinBASIC
+documentation repository's `ide-automation` branch, where the design was done.
+
+## Decisions (owner, 2026-12-25)
+
+- **A protocol, not a script host.** The IDE listens on a named pipe, and tools control it through
+  that. Nothing runs JavaScript, or any other code, inside the IDE through the protocol.
+- **Dogfood: the protocol is implemented on top of the current IDE, in twinBASIC.** That shows the
+  protocol is complete, since the documentation's tools have to run on it, and gives Wayne a
+  whole, working implementation to take and adapt to his framework and Skia.
+- **The split.** `tbIDEAutomation` is a twinBASIC library that does not depend on the UI under it
+  (protocol, dispatch, model types, settling, substitution), with a backend interface. The backend
+  for the current IDE, a `WebViewBackend`, lives in **tblaunch**, which already hosts the IDE's page
+  in a WebView2 of its own, implements its host object, relays the compiler's sockets and serves a
+  client-named pipe. tblaunch is given this library's path; it does not assume a layout. Wayne gets
+  the library, `SPEC.md` and the conformance suite, and writes a Skia backend.
+- **Settings.** Isolation by a profile folder (`--profile`). The licence is read from the registry
+  by default, but the client may give the registry's contents as a JSON structure when it connects
+  the pipe, and the IDE then reads and writes that instead; the library keeps such a fake registry
+  as JSON, for tests and the like. **Add-ins see the fake registry too, as a goal**: specified now
+  (`registry.addins`), implemented later.
+- **Vector pictures** are SVG written by the IDE. The bridge from Skia's recorded drawing to SVG is
+  a separate project, **tbSkiaSVGInterop** (its own repository), so that Wayne does not have to
+  write it.
+- **Scope: the protocol automates the whole IDE, arbitrary add-ins included, to the extent that
+  the IDE interacts with them.** The Webpage pane and everything an add-in shows through the IDE
+  (tool windows and their iframes, buttons, shortcuts, editor widgets, hover providers, designers,
+  message boxes) are in. A window an add-in opens on its own, outside the IDE, is not.
+- **`web.devtools` stays, read-only**: the embedded browser's DevTools protocol passed through for
+  the Webpage pane and tool-window iframes, for reading, capturing and input only. An IDE whose web
+  content is not a Chromium browser leaves the capability out.
+- **Every recommendation of `spec/DESIGN.md` section 13 was taken**, with the changes above.
+- **The specification is not published, and does not go to Wayne, until both hold**: the
+  implementation on the current IDE runs, and the documentation's tools operate the IDE through the
+  protocol alone, with no CDP left. Then it becomes public and properly documented.
+
+## The repositories around this one
+
+| Repository | What it has to do with this one |
+|---|---|
+| [twinBASIC documentation](https://github.com/twinbasic/documentation) | the tools that use the protocol, and the source of `REQUIREMENTS.md`; its client, `scripts/lib/tb-automation.mjs`, stays there; its sessions write the public documentation once publishing is allowed |
+| [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `launcher-re 21`) | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from ([topics/tblaunch.md](topics/tblaunch.md)) |
+| [tbSkiaSVGInterop](https://github.com/Sunderland-Ober-Consulting/tbSkiaSVGInterop) | writes the SVG of a vector capture from the recorded drawing; `SPEC.md` section 8.3 says what the IDE does for it |
+
+**Nothing in tblaunch changes from here**, and **briefing `launcher-re 21` on the backend waits
+for the owner's word**, which comes after tblaunch's repository is split from `peload`
+([topics/tblaunch.md](topics/tblaunch.md)).
+
+## Local checkouts and git
+
+- **Repositories are named by their origins.** Where they are checked out on the owner's machine
+  is in `LOCAL.md`, which git ignores and `CLAUDE.md` also imports. A checkout's path never goes
+  into a committed file.
+- **This repository uses SHA-256 object names**, as tbLauncher and tbSkiaSVGInterop do. A SHA-1
+  repository, such as the documentation repository, cannot be fetched from: carry history across
+  with `git fast-export` in the source piped into `git fast-import` here, which writes every
+  object anew. `spec/`'s history came across that way.
+
+## Stages
+
+1. Requirements --- done (`spec/REQUIREMENTS.md`).
+2. Design --- done (`spec/DESIGN.md`).
+3. Specification --- `spec/SPEC.md` draft 3, protocol 1.0, every owner decision taken.
+4. The library here, and the `WebViewBackend` in tblaunch.
+5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
+   each run compared with its CDP run, until no tool uses CDP.
+6. Handing it to Wayne, and publishing the specification.
+
+## Rules
+
+- **The owner decides.** A decision marked (owner) is changed only on the owner's word.
+- **Running the IDE.** The documentation repository's rules for starting twinBASIC hold here
+  too, and its `WIP.md` and `WIP.Harness.md` have the reasons: BETA 1007 is the oldest build
+  anything runs; every IDE gets `--no-save-ide-settings --no-update-recent-files`, and never
+  `--reset-ide-settings`; an IDE or any twinBASIC program runs on a private desktop, never the
+  user's; desktops, slots and ports come from `tbbroker`, and nothing chooses a port; an IDE is
+  ended by its pid, never by image name. No install path is written into any file, because it
+  contains a user name.
+- **Nothing writes outside this repository and the temp folder.**
+- **A user name never reaches a committed file**, a commit message included.
+- **Wayne Phillips' own sources are never used**: not fetched, not looked for, not kept.
+- **Commits**: concise one-line messages; no `Co-Authored-By:` or "Generated with" trailer. Never
+  push without the owner's request. `gh` is read-only; anything that writes to GitHub is the owner's.
+- **Prose** is plain English for an international audience: active voice, present tense, one idea
+  per sentence, no imported metaphors, no vague compliments. State what the IDE does; do not report
+  having measured or observed it.
