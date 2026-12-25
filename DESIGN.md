@@ -8,8 +8,12 @@ WebView-specific mechanism) or `[W]` (a workaround needing no counterpart), with
 the summary of needs; `SPEC.md` will hold the API itself once the shape proposed here is
 settled. This file says *why* the API should be shaped as it is: the alternatives weighed and
 the reasons for each choice, and [section 11](#11-completeness-against-requirementsmd) says which
-call meets each need of REQUIREMENTS.md section 19, or why none does. Everything here is a
-proposal unless it quotes a decision.
+call meets each need of REQUIREMENTS.md section 19, or why none does. The owner accepted the
+proposal on 2026-12-25 with four changes (a JSON registry the client supplies, the
+`tbSkiaSVGInterop` bridge, tblaunch's move to a public repository of its own, and the API
+covering add-ins and embedded web content as far as the IDE reaches them), recorded in
+[WIP.IdeAutomation.md, Decisions on the design](../WIP.IdeAutomation.md#decisions-on-the-design-owner-2026-12-25)
+and folded in below; section 13 says which recommendation each decision took.
 
 What it rests on: the three owner's decisions (a protocol, not a script host; careful design
 first; dogfood on the current IDE, in twinBASIC); the lead's note of 2026-12-25 that the
@@ -34,10 +38,12 @@ and its control channel; nothing of Wayne Phillips' own sources was used or look
   client's `configure` *before the IDE reads a setting or shows a window*: the profile folder,
   the clock, the text substitutions, what happens on disconnect. Then `ready`. `quit` ends it;
   `exiting` is the last line.
-- **Settings isolation is a command-line fact, not a channel feature**: `--profile <dir>` puts
-  every piece of persistent state (options, layouts, keymaps, recents, project state, remembered
-  targets) in a folder of the client's, so an empty folder is the defaults and nothing of the
-  user's is read or written; `--addins <dir>` names the add-in roots. The registry, the
+- **Settings isolation is a fact of the run, not a feature a tool remembers to use**:
+  `--profile <dir>` puts every piece of file state in a folder of the client's, and
+  `configure.registry` gives the IDE the registry's contents as JSON, which it reads in place
+  of the real one and writes into instead of the real one (owner, D4); an empty profile and an
+  empty tree are the defaults, with the licence passed through from the real registry unless
+  the client says otherwise. `--addins <dir>` names the add-in roots. The real registry, the
   `.twinproj` association and the user's `%APPDATA%` are untouched in automation mode, and no
   error report leaves the process.
 - **Object model, two layers.** A generic *element tree* (automation id, role, name, bounds,
@@ -56,9 +62,18 @@ and its control channel; nothing of Wayne Phillips' own sources was used or look
 - **Capture is deterministic and vector-capable.** `capture.raster` of an element, a rectangle
   or the window at a scale, opaque or transparent with a kept set (cut-outs), drawn by software
   Skia: two captures of a still page are byte-identical. `capture.vector` gives an SVG with
-  text as text, each font named, images embedded, for the site's SVG pictures. The clock is the
-  client's and text substitutions (user name, virtual paths, build number) are applied as the
-  text is drawn, so a picture is private and stable by construction.
+  text as text, each font named, images embedded, for the site's SVG pictures; the SVG is
+  written by `tbSkiaSVGInterop`, a bridge we write from the framework's recorded drawing to
+  SVG, so that the IDE's part is to record (owner, D7). The clock is the client's and text
+  substitutions (user name, virtual paths, build number) are applied as the text is drawn, so a
+  picture is private and stable by construction.
+- **The API reaches everything the IDE shows, add-ins and embedded web content included**
+  (owner, D14): a tool window's content, an iframe in it, the Webpage pane, an add-in's buttons,
+  shortcuts, editor widgets, hover providers, designers and message boxes are in the element
+  tree, take input and are captured. A window an add-in opens on its own outside the IDE is
+  not the IDE's and is outside the API. Web content the IDE hosts is reached through the
+  `web` domain, an allow-listed pass-through to the embedded browser's own protocol for
+  reading, input and capture, never for running script.
 - **Modal state never blocks the channel.** The channel is served off the UI thread; UI work is
   queued and taken on it, inside any modal loop too; every dialog the IDE opens is an event with
   an answer call, and a native one (file picker, message box) goes through an indirection the
@@ -67,8 +82,10 @@ and its control channel; nothing of Wayne Phillips' own sources was used or look
   settling, substitution, capability negotiation), with a backend interface; the first backend
   is the WebView2 page, implemented in **tblaunch**, which already hosts the page, owns
   `hostAppObject`, relays the compiler's sockets, serves a client-named pipe with the right ACL
-  and dies with its client. Wayne takes the library, the spec and the conformance suite and
-  writes the second backend; the WebView2 backend is the throwaway.
+  and dies with its client (owner, D9; tblaunch is to become public in a repository of its own,
+  so the library is consumed by a path tblaunch is given, never by today's relative layout).
+  Wayne takes the library, the spec and the conformance suite and writes the second backend;
+  the WebView2 backend is the throwaway.
 - **Complete means every tool runs on it alone.** The conformance suite in `test/automation/`
   runs against any server by pipe name; the tools are ported one at a time (`tbbuild` and
   `tbrun`, then the lanes, then `shoot_docs` with `--svg`), each run compared with its CDP run,
@@ -95,15 +112,15 @@ fix at run time is not something an API should offer. And the pictures of *runni
 (`captureWindow`, through `tb_windows.py`) and of *Office hosts* are Windows' windows, which no
 IDE API reaches; they stay as they are.
 
-Two more are web content the IDE embeds, and they decide how complete "no CDP left" can be:
-the Webpage pane (a second WebView2 the host lays over the page) and the help add-in's own
-window (a WebView2 of *our* add-in). The Skia IDE will presumably still embed a WebView2 for web
-content. `capture.raster` can include such a child window as pixels (the IDE composites it, or
-takes its pixels through `PrintWindow`), and a vector capture of it is not possible from the
-IDE's side: those pictures are raster, or taken from a frozen copy as `showFrozen` does today.
-The help add-in's window is our own program: making it testable (a DevTools port of its own, or
-an automation channel of its own) is our work, outside this API. Both are noted for the lead,
-since REQUIREMENTS.md decides what is a real need.
+Two more are web content, and the owner decided them (D14): **the API automates the whole IDE,
+arbitrary add-ins included, to the extent that the IDE interacts with them.** So the Webpage
+pane (a second WebView2 the host lays over the page) and an iframe inside an add-in's tool
+window are inside the API, reached through the `web` domain (section 6), and so is everything
+else an add-in shows through the IDE. The help add-in's *detached* window, a WebView2 our own
+add-in opens outside the IDE, is not something the IDE interacts with, so it is outside the
+API: making it testable is our work on our add-in. The Skia IDE will presumably still embed a
+WebView2 for web content, which is why the `web` domain is a pass-through to that browser's own
+protocol rather than a second element model.
 
 ## 3. Principles
 
@@ -195,10 +212,11 @@ code and an `exiting` line on stderr), never a second instance.
   names it only from the second crash, in trace mode; the spec asks for it on every crash);
   `compiler.restarted {pid, arch}` for each restart; `compiler.safeMode` when the IDE gives up
   restarting (today's `nocompile` state, which a client must see, since a clean build and Safe
-  Mode look alike in the status bar). `ide.error {message, where}` for an unhandled error in the
-  UI itself. **No report leaves the process in automation mode**: the API's contract, not a
-  blocked address.
-- `ide.log {line}` carries what the IDE would write to its own log, for diagnosing a run.
+  Mode look alike in the status bar). **No report leaves the process in automation mode**: the
+  API's contract, not a blocked address.
+- `ide.log {line}` carries what the IDE would write to its own log, for diagnosing a run, and
+  `ide.internalError {message, where}` every unhandled error in the IDE's own code (today the
+  page's `error` and `unhandledrejection`, which the lanes collect and assert empty).
 
 ### Settings isolation, first class
 
@@ -207,21 +225,38 @@ stop most writes; a CDP hook answers `GetIDESetting` with the defaults for a lis
 has to be reviewed at every BETA; the registry tidy puts back what still leaks (`ProjectState`,
 the `.twinproj` association). The lanes add a private `APPDATA` to keep the user's add-ins out.
 
-**Recommendation: `--profile <dir>`.** In automation mode every piece of persistent state the
-IDE has lives under that folder: options, panel layouts, keyboard groups, recent lists, project
-state, remembered build targets, the dialog sections remembered, the window's geometry. An empty
-folder is a fresh install's state; the client pre-seeds what a scenario needs (a shot of the
-recent-projects list writes the list into the profile first). Nothing is read from or written to
-the registry or the user's profile; the file association is not registered; the licence is the
-one exception, read from the user's registry (LLVM needs it) and never written. `--addins <dir>`
-(repeatable) names the add-in roots in place of the install's and the user's folders, so a lane
-needs no copy of the install for that reason alone. The environment still reaches add-ins
-(`TB_ADDIN_TEST`), as today.
+**Decided (owner, D4): a profile folder, and a registry the client supplies as JSON.** Two
+stores, one rule each:
 
-Why a folder and not answers over the channel: a round trip per key puts the client in the
-IDE's start-up path, makes start-up wait on a pipe, and needs the list of keys the client knows,
-which is what breaks at every BETA. A folder is one argument, works with no client at all, and is
-what Wayne's new IDE would want anyway if it moves off the registry.
+- **`--profile <dir>`** holds every piece of state the IDE keeps in *files*: in the new IDE
+  presumably its options, layouts, keymaps and recents, if it moves them off the registry; in
+  the current IDE nothing, since it keeps everything in the registry. An empty folder is a fresh
+  install's. `--addins <dir>` (repeatable) names the add-in roots in place of the install's and
+  the user's folders, so a lane needs no copy of the install for that reason alone. The
+  environment still reaches add-ins (`TB_ADDIN_TEST`), as today.
+- **`configure.registry`** is the registry as the IDE sees it: a JSON tree mirroring the keys
+  the IDE reads (`HKCU\Software\VB and VBA Program Settings\twinBASIC_IDE` with its
+  `IDESettings`, `ProjectState`, `RecentlyOpened` and `Window` subkeys, `HKCU\Software\Classes`
+  for the association, and whatever else the IDE reads), each key an object of subkeys and
+  values, each value a string (the IDE's settings are `REG_SZ`) or `{type, data}` for another
+  type. **The IDE reads only from the tree, and every write goes into the tree and never to the
+  real registry.** The client reads the tree back at any time (`registry.read`), and
+  `registry.changed {key, value}` is an event, so a test that asserts "the IDE saved X under Y"
+  reads it there. The tree is kept by `tbAutomation` as a JSON structure, so the same fake
+  registry serves the library's own tests. A key path listed in `passThrough` is read from the
+  real registry, read-only, when the tree lacks it; the default list is the licence's keys,
+  since LLVM needs a licence, and `configure.licence: "none"` empties the list. A tree given
+  empty, with the default pass-through, is exactly today's run: defaults everywhere, the licence
+  real, nothing written anywhere real. For the current IDE the tree therefore *is* the
+  settings profile, and `tb-defaults.mjs`'s key list goes away: the IDE reads the tree for any
+  key it likes, and gets "no value" for what the client did not put there.
+
+Why a store and not answers over the channel: a round trip per key puts the client in the IDE's
+start-up path, makes start-up wait on a pipe, and needs the list of keys the client knows, which
+is what breaks at every BETA. A tree given once at `configure` costs one message, and a folder
+one argument. The IDE flushes a profile write before it answers the request that caused it, so
+a client that reads the folder sees the write; `settings.changed {key}` says when a setting
+changed by whatever route.
 
 ### What `configure` takes
 
@@ -236,7 +271,10 @@ member of it, each with a default that is the safe one for an unattended run:
 | `errorReporting` | always off in automation mode; not a member | the blocked `fetch` to the report address |
 | `network` | `"on"`, `"off"` (every request fails at once) or `"record"` (fails, and `network.requested {url}` is raised) | `Network.setBlockedURLs`, the XHR patches, `getPackages` dropped |
 | `clipboard` | `"system"` or `"private"` (default: a store of the IDE's own; `clipboard.get/set` read and write it) | the `navigator.clipboard` replacement |
-| `shell` | `"run"` or `"intercept"` (default: a shell command or a URL the IDE would open is not run, and `shell.requested {command | url}` is raised) | the `Shell` stub, tblaunch's `link` |
+| `registry` | `{tree, passThrough}` (above) | `tb-defaults.mjs`, the registry tidy, the recorded `SaveIDESetting`s of the kits |
+| `shell` | `"run"` or `"intercept"` (default: a shell command or a URL the IDE would run *on the user's behalf* is not run, and `shell.requested {command | url}` is raised). The IDE's own process management (ending its compiler, starting its helpers) is never a shell command in the new IDE and is never intercepted; today's kits let exactly `taskkill /PID n /F` through for that reason | the `Shell` stub, tblaunch's `link` |
+| `exitRequests` | `"honour"` (default) or `"record"` (File > Exit and the close box raise `ide.exitRequested {reason}` after the IDE's own save prompt, and the IDE stays) | the recorded `Exit` and `CloseWindow` |
+| `projectOpens` | `"honour"` (default) or `"hold"` (an open from any source raises `project.opening {path, source}` and waits for `project.proceed` or `project.cancel`) | `blockOpen` and the recorded `frontPageOpenProject`, `showNewProjectOptions`, `closeProject*` calls |
 | `clock` | `{fixed: "<ISO>"}` or `{start: "<ISO>"}`, with `timezone` | the `Date` replacement, `setTimezoneOverride`, the time rewrites |
 | `substitutions`, `forbidden` | section 8 | the shown-text rewrites and the user-name check |
 | `quiet` | `true` (default: no caret, animation, transition or tooltip fade) | `QUIET_CSS`, the tooltip timer fix |
@@ -246,7 +284,9 @@ member of it, each with a default that is the safe one for an unattended run:
 
 Each of these is also a request of its own (`ide.setClock`, `window.setClientSize`, ...) for a
 scenario that changes it mid-run. A command-line error in automation mode (a second positional
-argument, a bad flag) is an `exiting` line with the reason, never a message box.
+argument, a bad flag) is an `exiting` line with the reason, never a message box. The IDE's
+bitness is not part of the API: the shipped IDE is a 32-bit process that starts 32-bit and
+64-bit compilers, and tblaunch's IDE mode is the same.
 
 ### Ports, desktops and the broker
 
@@ -356,9 +396,11 @@ node: { handle, id, role, name, text, bounds: {x, y, w, h} (client px, 1x),
 
 | View | Read | Change |
 |---|---|---|
-| `ide` | ready, UI locked (today's `lockUICount` and overlay), responsive (answered off the UI thread), theme, zoom, pid | `theme.set` (returns once applied), `ide.setZoom` |
-| `window` | title and its history, state, bounds, client size, scale | `window.setClientSize`, `window.setState` |
-| `project` | path, dirty, closing, loaded, trace mode, settings (JSON), the files as the IDE holds them (`project.readFile`, `project.files` by folder: Sources, Resources, Packages, References, each with type), unsaved transactions | `project.open {path}` (the whole File > Open path, no dialog), `project.close {discard}`, `project.new`, `project.saveAll` (returns once written: today's "saving to disk [DONE]"), `project.saveAs`, `project.import {vbp}`, `project.export {dir}`, `project.setSettings`, `project.setTraceMode` |
+| `ide` | ready, UI locked (today's `lockUICount` and overlay), responsive (answered off the UI thread), theme, zoom, pid | `theme.set` (returns once applied), `ide.setZoom`; events `ide.exitRequested`, `ide.internalError`, `ide.log` |
+| `window` | title, state, bounds, client size, scale | `window.setClientSize`, `window.setState`; event `window.titleChanged {title}` (the history a test keeps today) |
+| `registry`, `settings` | the fake registry tree as it stands, writes included; the profile's settings | `registry.read {key}`, `registry.write {key, value}` (a test seeding mid-run); events `registry.changed {key, value}`, `settings.changed {key}` |
+| `web` | the embedded browsers the IDE hosts (the Webpage pane, an iframe in a tool window, an add-in's `iframe` element): each a frame with its host element, URL and bounds; `web.devtools {frame, method, params}` passes an allow-listed method of the browser's own DevTools protocol through (DOM, DOMSnapshot, CSS font queries, Page.captureScreenshot and resource content, Input dispatch, Emulation of media), never Runtime, Debugger or a script on new documents | `web.navigate {frame, url}` for the Webpage pane |
+| `project` | path, dirty, closing, loaded, trace mode, settings (JSON), the files as the IDE holds them (`project.readFile`, `project.files` by folder: Sources, Resources, Packages, References, each with type), unsaved transactions | `project.open {path}` (the whole File > Open path, no dialog), `project.close {discard}`, `project.new`, `project.saveAll` (returns once written: today's "saving to disk [DONE]"), `project.saveAs`, `project.import {vbp}`, `project.export {dir}`, `project.setSettings`, `project.setTraceMode`; events `project.opening {path, source}` (source: commandLine, menu, recent, card, dragDrop, api), with `project.proceed/cancel` under `configure.projectOpens: "hold"`, `project.opened`, `project.closed`, `project.saved` |
 | `explorer` | the Project Explorer's rows with their UI state: path, name, folder, collapsed, selected, shown, bounds; object or file view; the filter | `explorer.expand/collapse/select/reveal`, `explorer.setMode`, `explorer.setFilter`; rename, delete and drag through input |
 | `editor` | the active editor: file, text, cursor, selection, focus, scroll position, visible range; the tabs (name, file, selected, dirty, loading, bounds); markers, decorations, folding and breakpoints by line; the position of a line and column on screen (`editor.positionRect`); the open widgets (hover text and links, signature help, the completion rows, add-in widgets) | `editor.open {file, line, column}` (returns once the cursor is final), `editor.setCursor`, `editor.setSelection`, `editor.replace {range, text}`, `editor.setText`, `editor.undoTo {version}`, `editor.closeTab`, `editor.revealLine`, `editor.command {id}` (an editor's own command by id) |
 | `language` | the compiler's answers as the IDE asks them: `language.hover`, `language.definition`, `language.completion` (lazy too), `language.signatureHelp`, each at `{file, line, column}`; pending requests | |
@@ -382,6 +424,22 @@ A **list view** or a **tree** anywhere in the element tree (the console, the pro
 tool window's list, the explorer) gives its items as data: every item, with `visible: false` on
 the ones not drawn, so that the virtual-list lesson (11 of 120 lines scraped) is a rule of the
 model, not of each client.
+
+**Embedded web content** (D14). A WebView2 the IDE hosts appears in the element tree as one
+node of role `webContent` with the frame's id, and the `web` domain is how a client reads
+inside it: the browser's own DevTools protocol, which the host has in process
+(`CoreWebView2.CallDevToolsProtocolMethod` and its event receivers), passed through for an
+allow-list of domains. This is the one place the API carries another protocol, and it is
+deliberate: web content is a DOM and the DevTools protocol is its model; a second element
+model for it would be a translation Wayne would have to write and we would have to trust. The
+allow-list keeps the owner's rule: `Runtime`, `Debugger`, `Page.addScriptToEvaluateOnNewDocument`
+and anything else that runs script are refused with `unsupported`. Input to a frame goes
+through `web.devtools` as `Input.*` at the frame's own coordinates, which the IDE translates
+from client coordinates when the client asks `element.click` on an element inside the frame;
+a raster capture composites the frame's pixels; a vector capture of a target that holds a
+frame draws the frame's content from a DOM snapshot taken through `web.devtools`, by the
+converter this repository already has, so `capture.vector` of such a target is the IDE's SVG
+with the frame's SVG placed in it by the client, not by the IDE.
 
 Each view's answer carries `version`, which changes when the view changes, and each has a
 `<view>.changed {version}` event. A client that wants "the rows once the compile has ended" waits
@@ -538,15 +596,31 @@ What the spec requires of the SVG, whatever makes it:
 - the same bounds and scale as the raster of the same target, so the two can be judged against
   each other as `diffSvg` does now.
 
-How Wayne might make it: Skia's own SVG backend (`SkSVGCanvas`, in Skia's `svg` module) does
-nearly all of this from an `SkCanvas` interface, so if the IDE's widgets draw through a canvas
-interface, a vector capture is drawing the subtree into that canvas instead of the surface. It
-is not in the raster-only cut tbSkia ships, so it is a change to his Skia build, or a writer of
-his own over the framework's draw calls. The alternative, `capture.displayList`, a JSON list of
-draw operations the client converts, puts the SVG writer on our side and asks Wayne for less,
-but asks him for a serialisation he gains nothing from; and the raster backend's `SkPicture`
-cannot be read from twinBASIC without a serialiser either. **Recommendation: ask for SVG from
-the IDE**, with the display list as the fallback the spec names if SVG turns out too much.
+**Decided (owner, D7): SVG written by the IDE, and we write the bridge from the recorded
+drawing to SVG, `tbSkiaSVGInterop`, a small project of its own, so that Wayne does not have
+to.** What the bridge takes as input decides what the spec asks of the IDE, and the candidates
+are not equal:
+
+| Input | What it is | Why not, or why |
+|---|---|---|
+| A serialised `SkPicture` (`.skp`) | Skia's own recording, written by `SkPicture::serialize` | Its format is private to the Skia version that wrote it, and the raster-only cut tbSkia links (`tb-skia-raster-kit\dist-cut`, with no record of the Skia commit) may not carry the serialiser; a bridge reading it would have to be built against that very Skia. Not an input |
+| An `SkPicture` in memory, played back | tbSkia has `SkPictureRecorder` and `SkPicture.Playback(canvas)` | Playback draws into an `SkCanvas`; intercepting it means an `SkCanvas` subclass, which twinBASIC cannot make and the cut does not ship (`SkSVGCanvas` is Skia's `svg` module, not in a raster-only build). An input only if Wayne adds `SkSVGCanvas` to his build, in which case the bridge is thin |
+| **A display list recorded above Skia** | the framework's own draw calls, recorded by a canvas the framework draws into instead of the surface: one record per call (the paths, rectangles, text runs with typeface, size, glyph ids and positions, images, clips, transforms, paints), in a format the spec defines | Version-independent, needs no change to Skia, keeps text as text by construction, and is what a framework that wants to test its own drawing needs anyway. **The input** |
+
+So the spec asks the IDE for one thing: **draw a widget subtree through a canvas the IDE can
+swap**, the Skia surface for the screen and a recorder for a vector capture, where the recorder
+is a twinBASIC class of `tbSkiaSVGInterop` with the drawing calls of tbSkia's `SkCanvas` (a
+class rather than tbSkia's UDT, since a UDT's methods cannot be swapped under a caller). The
+bridge then writes the SVG: `<text>` runs with the font's family, weight and style and
+per-glyph positions, images as data URIs, clips, transforms and gradients as SVG's own, an
+effect SVG lacks drawn as a raster of its box and named in `unsupported`, and the list of font
+files and glyphs used, for the client's subsetting. `capture.vector` is the IDE calling the
+recorder on the target subtree and returning what the bridge wrote. The bridge also takes an
+in-memory `SkPicture` *if* the IDE's Skia carries `SkSVGCanvas`, by playing it back onto one
+and post-processing the result to the same conventions; that path is a capability of the
+bridge, not a requirement on the IDE. Where `tbSkiaSVGInterop` lives is open (the lead); it
+needs only tbSkia and the spec's display-list definition, and nothing of the current IDE, so
+it is built beside the dogfood, not after it.
 
 ### Substitutions and privacy
 
@@ -595,8 +669,12 @@ The contract for the Skia IDE:
    `dialogs` and `notifications` views like any other.
 4. **Native dialogs go through an indirection.** Where the IDE would call `MessageBoxW`,
    `GetOpenFileNameW` or a shell dialog, automation mode routes the call through a provider the
-   channel can answer: `dialog.opened {kind: "native", kind2: "messageBox" | "openFile" | "saveFile" | "folder", ...}`,
-   and the client's `dialog.answer {button | path}` is what the call returns; no window is shown.
+   channel can answer: `dialog.opened {kind: "native", picker, title, filter, initialFolder,
+   multi}`, with `picker` one of the IDE's own picker kinds, each named in the spec
+   (`chooseFolder`, `openFiles`, `openIconCursor`, `openImage`, `openPackage`, `openProject`,
+   `openProjectVBP`, `openTypeLibrary`, `saveProjectAs`, `messageBox`), and the client's
+   `dialog.answer {button | path | paths}` is what the call returns, an empty answer being
+   Cancel; no window is shown.
    A client may also queue answers ahead (`dialog.queueAnswer`), as tblaunch's `answerDialog`
    does, for a call the IDE makes synchronously on the UI thread, where asking the client first
    would deadlock the thread that must deliver the answer. Unanswered after a limit, the dialog
@@ -688,15 +766,19 @@ reason for none.
 | Input: real mouse, keyboard, double-click and drag through normal dispatch; hit-testing; press-landing feedback; hover timing | `input.*`, `element.click`, `element.hitTest {x, y}`, the result's `landedOn`, `configure.tooltipDelayMs` |
 | Waiting: frame presented, UI idle, animations done, dialog stable, menu open/closed, tab loaded, theme applied | `wait.idle`, `ui.frame`, `wait.change`, `console.wait` |
 | Capture: fixed logical size and scale; CPU deterministic, no LCD text; region PNG; transparent cut-outs; quiet mode; display-only substitution; clock and timezone; text tree with rects; element rects; vector export with real text and fonts; tooltips and drop-downs; window with frame | `configure.window`, `capture.raster`, `capture.vector`, `capture.text`, `capture.window`, `element.*` bounds, `configure.substitutions/clock/quiet` |
-| Add-ins: tool windows as content, buttons and shortcuts, embedded browser content, `TB_ADDIN_TEST` | `toolWindows` and the element tree; the environment, unchanged; embedded browsers: out, below |
+| Add-ins: tool windows as content, buttons and shortcuts, embedded browser content, `TB_ADDIN_TEST` | `toolWindows` and the element tree; the environment, unchanged; embedded browsers through `web` |
+| The test kits' interceptions (REQUIREMENTS.md section 3): Shell, Exit and CloseWindow, the window title, page errors, held opens, recorded settings, the pickers | `configure.shell/exitRequests/projectOpens/registry`, `window.titleChanged`, `ide.internalError`, `project.opening`, `registry.changed`, `dialog.opened {picker}` |
 
 **No call, by design**, each with its reason:
 
 - A project's `project.id`, its build path and its compiler options: set in the staged copy by
   the tool, as today; the IDE honours them.
-- An add-in's own settings (`SaveSetting`): the registry, snapshotted and restored by the lane
-  runner, outside the IDE.
-- Embedded web content (the Webpage pane, the help add-in's window): section 2.
+- An add-in's own settings (`SaveSetting`): registry writes, which under D4 land in the fake
+  tree when the add-in's process reads the tree too, and otherwise stay the lane runner's to
+  snapshot and restore. Whether the compiler's process (where an add-in runs) sees the fake
+  registry is a question for the spec: the IDE can hand it the tree, or the runner keeps its
+  snapshot. Proposed: the runner keeps its snapshot; the add-in's registry is not the IDE's.
+- The help add-in's detached window, opened by our add-in outside the IDE: section 2 (D14).
 - DevTools as a feature under test (`troubleshooting.test`): a WebView feature; the Skia IDE
   has it or not, and if it has a diagnostics console of its own, that is a command like any
   other.
@@ -750,7 +832,22 @@ Why the library lives in this repository: the owner's rule already has tblaunch 
 library and the conformance suite then travel together to Wayne, and a change to the protocol is
 one commit here. Why the backend lives in tblaunch: it is tblaunch's internals (the WebView2,
 `hostAppObject`, the relay) that it drives, and that is the launcher session's code to change,
-on the owner's word, as [WIP.md](../WIP.md) says of the two shared trees today.
+on the owner's word, as [WIP.md](../WIP.md) says of the two shared trees today. **tblaunch is to
+become public, in a repository of its own without `peload`** (owner, D9), so the arrangement
+must not assume today's layout, where tblaunch reaches this checkout by a relative path: the
+library is consumed by a path tblaunch is *given* at build time (`ide-automation/src/` of a
+checkout of this repository, or the `.twinpack` built from it), and nothing in the library
+names tblaunch's folders, or this repository's, from inside.
+
+The rule that some `shot-*` modules stay loadable in a page
+([WIP.Screenshots.md](../WIP.Screenshots.md#the-page-code-another-runner-loads-the-launcher-work))
+exists for tblaunch's in-page script runner, which the `cdp` op carries and the API replaces:
+the rule stands until `shoot_docs` is ported, and at the port the page-facing half of those
+modules either becomes the WebView backend's page readers (page knowledge belongs to the
+backend) or goes, and what is left is plain client code; the separate rule that tblaunch embeds
+the picture-comparison modules (`shot-change`, `shot-caption`, `shot-settle`, `png-decode`) is
+about comparing pictures, not the page, and can outlive the port. Changing either is the
+owner's word, at the port.
 
 What tblaunch already has of this: the pipe, the ACL, the client-named endpoint, the 20 s wait,
 the die-with-client rule, the JSON lines, `hello` with a contract version, `subscribe`,
@@ -789,9 +886,11 @@ the design: if most of the code written is backend, the API leaked the page.
 
 ## 13. Decisions for the owner
 
-Each with the recommendation above; the ones marked **asks the launcher session** need that
-session's work and so the owner's word to it (the lead's constraint: any change to tblaunch is
-made by that session, never by us).
+Each with the recommendation above. **All taken on 2026-12-25 as recommended, except 4, 7, 9
+and 14, changed as each says** (the owner's words are in
+[WIP.IdeAutomation.md](../WIP.IdeAutomation.md#decisions-on-the-design-owner-2026-12-25)). The
+ones marked **asks the launcher session** need that session's work and so the owner's word to it
+(any change to tblaunch is made by that session, never by us).
 
 1. **Transport: a named pipe, named by the client on the command line; no TCP.**
    Recommended: yes.
@@ -801,7 +900,9 @@ made by that session, never by us).
    Recommended: yes (tblaunch's rule, kept).
 4. **Settings isolation as `--profile <dir>` and `--addins <dir>`, with the licence read from the
    registry and nothing written to it, rather than per-key answers over the channel.**
-   Recommended: the folder.
+   Recommended: the folder. **Changed (owner):** the folder, and in addition the client may give
+   the registry's contents as JSON at `configure`, which the IDE reads instead of the real one
+   and writes into; `tbAutomation` keeps the tree. Section 4 says how the two stores relate.
 5. **The compile wait as the IDE's own `compile.started` / `compile.ended` events and
    `wait.idle {for: compiler}`, replacing the socket watch and the status-bar sampling.**
    Recommended: yes.
@@ -809,11 +910,15 @@ made by that session, never by us).
    the page rewrites of the user's folder, the build number and the console times.**
    Recommended: yes; the client keeps checking captures for the user name as a second guard.
 7. **Vector capture as SVG written by the IDE, with the font list; a display list as the named
-   fallback.** Recommended: SVG.
+   fallback.** Recommended: SVG. **Extended (owner):** SVG, "absolutely", and we write the bridge
+   from the recorded drawing to SVG, `tbSkiaSVGInterop`; section 8 says its input is a display
+   list recorded above Skia, and what that asks of the IDE.
 8. **Annotations and composites move out of the IDE and into `shoot_docs`, drawn over the
    captures from element bounds.** Recommended: yes, at the `shoot_docs` port.
 9. **The dogfood backend in tblaunch, the library in this repository, compiled into tblaunch as
    `impexp` and the broker's sources are.** Recommended: yes. **Asks the launcher session.**
+   **Taken, with a consequence (owner):** tblaunch becomes public in a repository of its own,
+   without `peload`; the library is consumed by a given path, never today's layout (section 12).
 10. **A `test.*` domain of five named hooks (section 10) for the states no action reaches;
     nothing else of the page's internals.** Recommended: yes, those five, each listed in the
     spec; any refused means the picture or lane that needs it is taken another way or dropped.
@@ -825,8 +930,11 @@ made by that session, never by us).
     there is one, stable across builds.** Recommended: yes, as the one convention the spec
     cannot do without.
 14. **The Webpage pane and the help add-in's own window are out of the API**: raster or frozen
-    pictures for the first; the add-in made testable by us for the second. Recommended: yes;
-    REQUIREMENTS.md marks them so.
+    pictures for the first; the add-in made testable by us for the second. Recommended: yes.
+    **Overridden (owner):** the API automates the whole IDE, arbitrary add-ins included, to
+    the extent that the IDE interacts with them. The Webpage pane and everything an add-in
+    shows through the IDE are in, through the `web` domain where it is web content (sections 2
+    and 6); the help add-in's detached window, opened outside the IDE, stays out.
 15. **The porting order** in section 12, each tool behind a flag until its runs agree, CDP
     removed with each port. Recommended: yes.
 16. **The conformance suite is part of what goes to Wayne.** Recommended: yes.
@@ -840,17 +948,12 @@ made by that session, never by us).
 
 ## 14. Open questions, for the lead and for Wayne
 
-For the lead, before `SPEC.md`:
-
-- Whether every `[A]` item of REQUIREMENTS.md section 3 (the host-call interceptions of the
-  test kits) is covered by `configure`'s switches and the `dialog`, `shell` and `network`
-  events, or whether a kit records something more; the kits are the place to check.
-- Whether tblaunch's IDE mode, 32-bit only today (the IDE's shell DLL is 32-bit), covers every
-  tool's needs; `--llvm` and win64 builds run through a 32-bit IDE today too, so presumably yes.
-- Whether the `shoot_docs` modules that another runner loads in the page (the list in
-  [WIP.Screenshots.md](../WIP.Screenshots.md#the-page-code-another-runner-loads-the-launcher-work))
-  are to be kept loadable in a page once the tool no longer runs code in one; the port makes most
-  of them plain client code.
+Answered by the lead (2026-12-25), and folded in above: the test kits' interceptions are covered
+once the Shell rule, `exitRequests`, `projectOpens`, the window-title event, `ide.internalError`
+and the picker kinds are in (section 4, 6 and 9); tblaunch's 32-bit IDE mode is enough, and the
+IDE's bitness is not part of the API; the page-loadable module rule ends with the in-page runner,
+at the port, on the owner's word (section 12). Still open for the lead: where `tbSkiaSVGInterop`
+lives, and whether an add-in's process sees the fake registry (section 11).
 
 For Wayne, once the owner sends the spec:
 
