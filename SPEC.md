@@ -1,0 +1,863 @@
+# twinBASIC IDE automation protocol --- specification, draft 3
+
+The protocol an IDE offers so that a program can operate it, read it and take pictures of it
+without a person at the keyboard. It is written for the implementer of an IDE; the reasons for
+its shape are in [DESIGN.md](DESIGN.md), and what the twinBASIC documentation's tools need of it
+in [REQUIREMENTS.md](REQUIREMENTS.md). Two implementations are meant to exist: the one in
+tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
+`tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
+either by its pipe's name.
+
+**Status: draft 3, 2026-12-25, protocol version 1.0; every owner decision taken.** A member
+marked *optional* is one an implementation may leave out and must then leave out of
+`capabilities`.
+
+## Conventions
+
+- Types are written as TypeScript-like shapes. `int` is a JSON integer, `number` a JSON number,
+  `base64` a string holding base64 without line breaks. A member marked `?` may be absent, and an
+  absent member means its default.
+- **Coordinates** are client pixels of the IDE's main window at scale 1, `x` to the right and `y`
+  down from the client area's top left, as numbers (fractions allowed). `Rect` is
+  `{x, y, w, h}`, `Point` is `{x, y}`. A capture's pixel size is its rect's size times `scale`.
+- **Places in code** are `{file, line, column}`, `line` and `column` counted from 1; `file` is
+  the IDE's own path for the file (`/<Project>/Sources/<name>` today). `Range` is
+  `{start: Place, end: Place}` with the same file.
+- **Severity** is the LSP's: `1` error, `2` warning, `3` info, `4` hint.
+- Strings are UTF-8 throughout. A path on disk is a Windows path as the IDE would show it.
+- Every request has `timeout?: int` milliseconds (default 30000) beside its own members, and
+  every answer below is the `result` member of the answer envelope.
+- `Version` is an `int` that grows whenever the thing it is attached to changes; two reads with
+  the same version are the same data.
+
+## 1. Starting an IDE in automation mode
+
+```
+twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--addins <dir>]...
+```
+
+- **`--automation <name>`** puts the IDE in automation mode and names its pipe,
+  `\\.\pipe\<name>`. The client chooses the name; it should carry the client's pid and a random
+  part. A name already in use ends the IDE with exit code 2 and one line on stderr.
+- **`--profile <dir>`** names the folder the IDE keeps every piece of file state in. The folder
+  may be empty; the IDE makes what it needs inside it and writes nothing else to the user's
+  profile. Required in automation mode.
+- **`--addins <dir>`**, repeatable, names the folders whose `win32\` and `win64\` subfolders hold
+  the add-ins to load, in place of the install's and the user's folders. With none given, no
+  add-in is loaded.
+- The one positional argument is a project to open; with none the IDE starts at its start page.
+- In automation mode the IDE: creates the pipe before it reads any setting or creates any
+  window; reads and writes the registry only as section 3's `registry` says; does not register
+  the `.twinproj` association; sends no error report and makes no network request the client
+  has not allowed (section 3); does not force the foreground or require it; shows no window the
+  client cannot answer (sections 5.5 and 7); reports a command-line error as an `exiting` event
+  and exit code 2, never a message box.
+- **The pipe**: byte mode, message boundaries by line (section 2); local clients only
+  (`PIPE_REJECT_REMOTE_CLIENTS`); a DACL granting access to the starting user alone. One client
+  at a time; a second connection is refused while one is open. The IDE waits 20 s for the
+  first client and exits with code 1 if none connects.
+- **Exit codes**: 0 after `quit {code: 0}` or an orderly exit; the code given to `quit`
+  otherwise; 1 the client left (under `onDisconnect: "exit"`) or never connected; 2 a bad
+  command line or a pipe that could not be made; 3 an internal failure before `ready`.
+- **The environment** is the client's business and reaches the IDE's children unchanged; the
+  IDE passes `TB_ADDIN_TEST` through to the compiler and so to add-ins.
+
+## 2. Framing
+
+- **One JSON object per line**, UTF-8, ended by `\n` (a `\r` before it is allowed), each way.
+  A line is at most 64 MB. A line that is not a JSON object ends the connection: what follows
+  it cannot be trusted. An unknown member is ignored.
+- **Request** `{"id": any, "method": string, "params"?: object}`. `id` is any JSON value the
+  client chooses and is returned as written.
+- **Answer** `{"id": any, "result": object}` or
+  `{"id": any, "error": {"code": string, "message": string, "data"?: object}}`. Answers may come
+  out of order.
+- **Event** `{"event": string, "seq": int, "params": object}`. `seq` starts at 1 and grows by one
+  over every event sent on the connection, whatever its name.
+- **Subscriptions.** Nothing is delivered until subscribed to, except `hello`, `ready` and
+  `exiting`. `subscribe {events: string[]}` and `unsubscribe {events: string[]}` take event
+  names or `"<domain>.*"`. Events are delivered in the order they happened.
+- **Concurrency.** Reads (any request not listed as an action) run at any time, several at once.
+  **Actions** --- `input.*`, `element.click`, `command.execute`, `menu.*` but `menu.items`,
+  `dialog.answer/setField/close`, `capture.*`, `build.start`, `compiler.restart/setTarget`,
+  `project.*` but reads, `editor.*` but reads, `debugger.*` but reads, `layout.*` but `layout.get`,
+  `designer.select/setProperty`, `options.set/reset`, `keymap.*` but reads, `theme.set`,
+  `web.navigate`, `test.*` --- run one at a time: a second action while one runs is refused with
+  `busy` and the running one's `id` in `data`.
+- **Time limits.** Every request has `timeout`. A request not finished by then is answered
+  `timeout`, with `data: {state: <the ide view>}`. A request that waits on the UI thread while it
+  is blocked is still answered within its limit.
+- **Large payloads.** Pictures and the SVG go as `base64` or `string` members of ordinary
+  answers; there is no binary frame.
+
+### 2.1 Errors
+
+| code | meaning | `data` |
+|---|---|---|
+| `invalidParams` | a member missing, of the wrong type or out of range | `{member}` |
+| `unknownMethod` | a method this protocol does not have | |
+| `unsupported` | a method or feature this implementation does not serve (not in `capabilities`) | `{capability}` |
+| `busy` | an action is running | `{id}` |
+| `timeout` | the request's `timeout` passed | `{state}` |
+| `notReady` | a request that needs the UI before `ready` and would not wait | |
+| `noSuchElement` | no element matches | `{selector}` |
+| `ambiguous` | a selector that must match one matches several | `{count}` |
+| `stale` | a handle whose element is gone | `{handle}` |
+| `notVisible` | the element is off screen or hidden and cannot be scrolled into view | `{handle}` |
+| `zeroSize` | the element has no size | `{handle}` |
+| `covered` | another element is at the point | `{by: Node}` |
+| `landedElsewhere` | the press landed outside the target | `{on: Node}` |
+| `noProject` | no project is open | |
+| `dialogOpen` | a modal state makes the request meaningless | `{dialog}` |
+| `compilerDown` | the compiler is not running or is in Safe Mode | `{state}` |
+| `notIdle` | `requireIdle` was asked and the UI is not idle | `{pending}` |
+| `unknownCommand` | `command.execute` of an id the IDE has not | `{id}` |
+| `disabled` | the command, menu item or button is disabled | |
+| `licencePending`, `uiLocked` | `build.start` cannot be taken yet | |
+| `forbidden` | a capture would draw a forbidden pattern | `{pattern, text}` |
+| `refused` | the IDE declines on grounds of its own; `message` says which | |
+| `webRefused` | a `web.devtools` method outside the allow-list | `{method}` |
+
+## 3. Lifecycle
+
+### 3.1 `hello` (event, first line, unsubscribed)
+
+```
+{ protocol: {major: 1, minor: 0}, ide: {build: int, version: string, product: string},
+  pid: int, capabilities: string[], arch: "win32" | "win64" }
+```
+
+`capabilities` lists every method and event name served, and the feature tokens of section 10.
+
+### 3.2 `configure` (request; the client's first)
+
+Must be the first request. Until it is answered the IDE has read no setting and created no
+window. All members optional; defaults are the safe ones.
+
+```
+{ onDisconnect?: "exit" | "stay",                       // default "exit"
+  firstRun?: boolean,                                   // default false
+  licence?: "registry" | "none",                        // default "registry"
+  registry?: { tree?: RegistryKey, passThrough?: string[] },
+  network?: "on" | "off" | "record",                    // default "record"
+  clipboard?: "system" | "private",                     // default "private"
+  shell?: "run" | "intercept",                          // default "intercept"
+  exitRequests?: "honour" | "record",                   // default "honour"
+  projectOpens?: "honour" | "hold",                     // default "honour"
+  clock?: { fixed?: string, start?: string, timezone?: string },
+  substitutions?: Substitution[], forbidden?: string[],
+  quiet?: boolean,                                      // default true
+  tooltipDelayMs?: int,
+  window?: { clientSize?: {w: int, h: int}, scale?: number, state?: "normal" | "maximized" },
+  recents?: { projects?: string[], vb6?: string[] } }
+-> { applied: string[] }                                // the members taken
+```
+
+- `firstRun: true`: the IDE behaves as on a fresh machine (the agreements, the error-reporting
+  question and the first-run options show), writing nothing. `false`: the agreements count as
+  given where the registry tree lacks them.
+- `licence: "none"`: the IDE runs as the unlicensed edition, the real key untouched; it empties
+  `passThrough`.
+- **`registry`.** `tree` is the registry as the IDE sees it; see 3.3. `passThrough` lists key
+  paths read from the real registry, read-only, where the tree lacks them; the default is the
+  licence's keys. The IDE writes only into the tree.
+- `network: "off"` fails every request at once; `"record"` fails it and raises
+  `network.requested {url, method}`; `"on"` lets it through. Error reports never leave the IDE in
+  automation mode whatever this says.
+- `clipboard: "private"`: the IDE's copy and paste use a store of its own, read and written by
+  `clipboard.*`.
+- `shell: "intercept"`: a command or URL the IDE would run on the user's behalf (a link, "open
+  containing folder", a help page) is not run and `shell.requested {command?, url?}` is raised.
+  The IDE's own process management (its compilers and helpers) is not a shell command and is
+  never intercepted.
+- `exitRequests: "record"`: File > Exit and the close box run the IDE's own save prompt and
+  then raise `ide.exitRequested {reason}` instead of exiting.
+- `projectOpens: "hold"`: every open, from any source, raises `project.opening` and waits for
+  `project.proceed` or `project.cancel` (section 5.7).
+- `clock.fixed` stops the IDE's wall clock at that instant; `clock.start` runs it from there;
+  `timezone` is an IANA name. The IDE's own displays of time (console timestamps, logs, history,
+  "time taken") read this clock. Nothing else does: the client's own timing is its own.
+- `substitutions`, `forbidden`: section 9.
+- `quiet: true`: no caret blink, no animation or transition, tooltips appear and vanish at once,
+  no hover effect from a parked pointer.
+- `window.scale` is the render scale the IDE lays out for (1 by default, whatever the monitor);
+  `clientSize` the client area in those units.
+
+Each member but `registry.tree` and `firstRun` can be changed later by the request of the same
+name under `ide.` (`ide.setClock`, `ide.setNetwork`, ...), with the same shape.
+
+### 3.3 The registry tree
+
+```
+RegistryKey = { [subkeyName: string]: RegistryKey, "": { [valueName: string]: RegistryValue } }
+RegistryValue = string | { type: "REG_SZ" | "REG_DWORD" | "REG_BINARY" | "REG_MULTI_SZ" | "REG_EXPAND_SZ", data: string | int | base64 | string[] }
+```
+
+A key's values sit under its `""` member; a plain string is a `REG_SZ`. A `REG_DWORD`'s `data`
+is an int, a `REG_QWORD`'s a string of decimal digits (JSON numbers do not hold 64 bits), a
+`REG_BINARY`'s base64, a `REG_MULTI_SZ`'s an array of strings. Any other type (`REG_NONE`,
+`REG_LINK`, the resource types) is refused with `invalidParams`. Key names are written as the
+IDE reads them, from the hive down: `{"HKEY_CURRENT_USER": {"Software": {...}}}`. **Key and
+value names compare case-insensitively**, as the registry's do, and keep the case they were
+written with; a tree with two names differing only in case is `invalidParams`. A `passThrough`
+entry is a key path with backslashes,
+`HKEY_CURRENT_USER\Software\VB and VBA Program Settings\twinBASIC_IDE\Licence` for one. The
+IDE reads from the tree exactly as it would from the registry: an absent key or value is "no
+value", which it treats as a fresh install does. Every write goes into the tree, which
+`registry.read` returns and `registry.changed` reports; the real registry is never written. The
+tree is kept by the implementation for the connection's life and is not persisted.
+
+**Add-ins and the tree** (capability `registry.addins`). An add-in runs in the compiler's
+process, and its `SaveSetting`, `GetSetting`, `GetAllSettings`, `DeleteSetting` and any other
+registry access it makes through the runtime go to the real registry unless redirected. The
+goal: when the client provides a tree, the compiler's process reads from and writes into that
+same tree, so that an add-in under test sees what the client seeded and the client sees, through
+`registry.read` and `registry.changed`, what the add-in wrote, and nothing reaches the real
+registry from either process. An implementation that serves this lists `registry.addins`; one
+that does not yet serve it leaves the token out, and then an add-in's reads and writes reach
+the real registry as before, which a client that tests add-ins must snapshot and put back
+itself. The IDE's own reads and writes go to the tree in either case.
+
+### 3.4 `ready` (event, unsubscribed)
+
+`{ project: string | null, window: {bounds: Rect, clientSize, scale} }` once the main window
+exists and the `ui` condition holds (section 6), and, for a project named on the command line,
+the `io` condition too: the project is loaded and its file tree complete. The first compile is
+not waited for; `compile.ended` says when it has ended. A request that needs the UI before
+`ready` waits for it unless it says `waitReady: false`, in which case it is `notReady`.
+
+### 3.5 `quit` (request) and `exiting` (event, unsubscribed)
+
+`quit {code?: int}` ends the IDE with that exit code, saving nothing and asking nothing. The last
+line on the pipe is `exiting {code, why: "quit" | "clientLeft" | "exit" | "failure" | "commandLine", message?}`.
+
+### 3.6 Crashes and health
+
+| event | params | when |
+|---|---|---|
+| `compiler.crashed` | `{pid, file: string | null, restarts: int}` | the compiler process ended other than by request; `file` names the file it was working on when known |
+| `compiler.restarted` | `{pid, arch, why: "request" | "crash" | "target"}` | a compiler started |
+| `compiler.safeMode` | `{}` | the IDE gave up restarting and compiles nothing |
+| `ide.internalError` | `{message, where}` | an unhandled error in the IDE's own code |
+| `ide.log` | `{line}` | a line of the IDE's own log |
+| `ide.exitRequested` | `{reason: "menu" | "closeBox" | "command"}` | under `exitRequests: "record"` |
+
+`ide.get` is answered from the channel's thread even when the UI thread does not respond, so a
+client can tell busy from dead.
+
+## 4. Types
+
+```
+Handle = int                                   // an element, valid until the element is destroyed
+Node = { handle, id: string, role: Role, name: string, text: string, bounds: Rect,
+         visible: boolean, enabled: boolean, focused: boolean, states: string[],
+         properties: object, childCount: int, frame?: string }
+Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuItem" | "tab" |
+       "tabStrip" | "list" | "listItem" | "tree" | "treeItem" | "editor" | "textBox" | "checkBox" |
+       "comboBox" | "dialog" | "statusBar" | "statusField" | "splitter" | "scrollBar" | "tooltip" |
+       "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "custom"
+Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
+             within?: Handle, visibleOnly?: boolean, nth?: int, last?: boolean }
+Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
+Item = { index: int, text: string, columns?: string[], visible: boolean, selected: boolean,
+         bounds: Rect | null, data?: object, children?: Item[], expanded?: boolean }
+```
+
+- **`id`** is the element's automation id: a dotted path of the control's place in the IDE,
+  given by the IDE to every control it names and stable across builds while the control exists
+  (`toolbar.build`, `menu.project.settings`, `panel.problems`, `dialog.projectSettings.ok`,
+  `statusBar.errorCount`, `editor.tabs`); an element given none has `<parent-id>/<role>[<n>]`,
+  stable within a session. The command a control runs, where there is one, is
+  `properties.command` (`tbBuild_Build`), never part of the id. An add-in's element keeps the id
+  the add-in gave it, prefixed by its tool window's id and a slash.
+- **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
+  `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`.
+- **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's
+  `file`, a list's `itemCount`, a tool window's `addin`.
+- A `Selector` with `text` matches the trimmed text exactly; `visibleOnly` (default true) takes
+  the matches on screen first; `nth` takes the n-th match (from 0), `last` the last.
+
+## 5. Domains
+
+Each table lists requests as `method {params} -> result` and events as `event {params}`.
+A request marked **A** is an action (section 2).
+
+### 5.1 `ide`, `window`, `registry`, `settings`, `clipboard`
+
+| request | result |
+|---|---|
+| `ide.get {}` | `{ ready, locked: boolean, responsive: boolean, theme: string, zoom: number, pid, compilerPid, project: string | null, version: Version }` |
+| `ide.setZoom {zoom}` **A** | `{}` |
+| `ide.setClock`, `ide.setNetwork`, `ide.setClipboard`, `ide.setShell`, `ide.setQuiet`, `ide.setTooltipDelay`, `ide.setSubstitutions`, `ide.setRecents`, `ide.setExitRequests`, `ide.setProjectOpens` | as `configure`'s member |
+| `window.get {}` | `{ title, state, bounds, clientSize, scale, version }` |
+| `window.setClientSize {w, h}` **A**, `window.setState {state}` **A** | `{}` after the layout settled |
+| `registry.read {key?}` | `{ tree: RegistryKey }`, the whole tree or the key named |
+| `registry.write {key, value: RegistryValue | null}` | `{}`; `null` deletes |
+| `settings.get {}` | `{ values: object, version }`: the profile's settings as the IDE holds them |
+| `clipboard.get {}` | `{ text: string | null, formats: string[] }` |
+| `clipboard.set {text}` | `{}` |
+
+| event | params |
+|---|---|
+| `window.titleChanged` | `{title}` |
+| `registry.changed` | `{key, name, value}` |
+| `settings.changed` | `{key}` |
+| `network.requested` | `{url, method}` under `network: "record"` |
+| `shell.requested` | `{command?, url?}` under `shell: "intercept"` |
+
+### 5.2 `element`
+
+| request | result |
+|---|---|
+| `element.find {selector, all?: boolean}` | `{ nodes: Node[] }`; with `all` false (default) the one best match, `noSuchElement` when none |
+| `element.describe {handle}` | `{ node: Node }` |
+| `element.tree {root?: Handle, depth?: int}` | `{ nodes: Node[], children: {[handle]: Handle[]} }` from the window or `root` |
+| `element.items {handle, from?: int, count?: int}` | `{ items: Item[], total: int, version }`: a list's or tree's items as data, drawn or not |
+| `element.bounds {handle}` | `{ bounds: Rect, visible: boolean, clipped: boolean }` |
+| `element.hitTest {x, y}` | `{ node: Node, path: Handle[] }`: the element at the point and its ancestors |
+| `element.scrollIntoView {handle}` **A** | `{ bounds }` |
+| `element.click {selector | handle, button?: "left" | "right" | "middle", clickCount?: int, modifiers?: Modifiers, waitMs?: int}` **A** | `{ node: Node, at: Point, landedOn: Node }` |
+| `element.hover {selector | handle}` **A** | `{ at: Point }` |
+| `element.wait {selector, state?: "present" | "visible" | "gone", timeout}` | `{ node: Node | null }` |
+
+`element.click` waits up to `waitMs` (default 5000) for the target to exist, have a size and be
+uncovered at its centre; scrolls it into view only when it is partly hidden or covered; moves
+the pointer to the centre, presses and releases; and reports the element the press landed on,
+failing with `landedElsewhere` when that is neither the target nor inside it. A target whose
+centre is covered by a scrollable ancestor's edge is scrolled; one covered by a sibling is
+`covered`. The release is not checked, because a control may act on the press and close.
+
+| event | params |
+|---|---|
+| `element.destroyed` | `{handle}` |
+
+### 5.3 `input`
+
+```
+Modifiers = { ctrl?: boolean, shift?: boolean, alt?: boolean, win?: boolean }
+```
+
+| request | result |
+|---|---|
+| `input.pointer {action: "move" | "down" | "up" | "click" | "doubleClick" | "wheel", x, y, button?, clickCount?, modifiers?, deltaX?, deltaY?}` **A** | `{}` |
+| `input.drag {from: Point, to: Point, steps?: int, button?, modifiers?, holdMs?: int}` **A** | `{}`: move, press, `steps` intermediate moves, release |
+| `input.key {action: "down" | "up" | "press", key: string, code: string, vk?: int, modifiers?}` **A** | `{}`; `press` is down then up |
+| `input.text {text, delayMs?: int}` **A** | `{}`: one key press per character, with the shift state each needs |
+| `input.lastPress {}` | `{ at: Point, landedOn: Node | null, when: int }` |
+
+Injected input enters the IDE where the operating system's messages are translated into the
+framework's pointer and key events: after the message loop, before hit testing and focus. A
+widget cannot tell injected from real input; a shortcut matched on a key-down and key-up pair
+fires; the pointer's position persists between calls (a `move` then a `down` is a press at the
+moved-to point); the window need not be the foreground window nor on a visible desktop. `key`
+and `code` are the names a US keyboard gives (`"a"`, `"KeyA"`; `"Enter"`, `"Enter"`; `"F9"`,
+`"F9"`), `vk` the virtual key where it matters. Modifiers go down before the key and come up
+after it, in reverse.
+
+### 5.4 `command`, `menu`
+
+| request | result |
+|---|---|
+| `command.list {}` | `{ commands: {id, caption, enabled, keys: string[]}[], version }` |
+| `command.get {id}` | `{ id, caption, enabled, keys }` or `unknownCommand` |
+| `command.execute {id, args?: any[]}` **A** | `{ dispatched: true }`; `unknownCommand`, `disabled` |
+| `menu.bar {}` | `{ items: MenuItem[] }` |
+| `menu.items {}` | `{ open: MenuItem[][] }`: each open menu's items, outermost first; empty when none is open |
+| `menu.open {path: string[]}` **A** | `{ items: MenuItem[] }` as a user would: a press on the bar item, a hover on each submenu item |
+| `menu.invoke {path: string[]}` **A** | `{}`: `menu.open` then a click on the last |
+| `menu.close {}` **A** | `{}` |
+
+```
+MenuItem = { text, enabled, checked?: boolean, keys?: string, submenu: boolean, separator: boolean, bounds: Rect | null, id?: string, command?: string }
+```
+
+A context menu is opened with `input.pointer {action: "click", button: "right"}` and read with
+`menu.items`. `menu.changed {}` is the event.
+
+### 5.5 `dialog`, `notification`
+
+```
+Dialog = { handle: Handle, kind: "dialog" | "messageBox" | "progress" | "native" | "startPage",
+           title, text, buttons: {caption, default: boolean, enabled: boolean, bounds}[],
+           fields: {id, label, kind: "text" | "check" | "combo" | "list" | "path", value, bounds}[],
+           bounds: Rect, modal: boolean,
+           picker?: Picker, pickerArgs?: {title?, filter?, initialFolder?, multi?: boolean} }
+Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPackage" |
+         "openProject" | "openProjectVBP" | "openTypeLibrary" | "saveProjectAs" | "messageBox"
+```
+
+| request | result |
+|---|---|
+| `dialog.list {}` | `{ dialogs: Dialog[], version }`, bottom to top |
+| `dialog.wait {title?, kind?, timeout}` | `{ dialog: Dialog }` |
+| `dialog.answer {handle, button?: string, path?: string, paths?: string[]}` **A** | `{}`: a click on the button by caption, or the picker's answer; an empty answer is Cancel |
+| `dialog.setField {handle, field, value}` **A** | `{}` |
+| `dialog.close {handle}` **A** | `{}`: the close box or Escape |
+| `dialog.queueAnswer {picker, answer: string | string[] | ""}` | `{}`: the next native call of that kind takes this answer without an event's round trip |
+| `dialog.startPage {}` | `{ sections: {id, title, items: {name, path, bounds, selected}[]}[], search: string, focused: string | null }`: the New / Open Project dialog's content |
+| `notification.list {}` | `{ notifications: {handle, text, buttons: string[], bounds}[] }` |
+| `notification.press {handle, button}` **A**, `notification.dismiss {handle}` **A** | `{}` |
+
+| event | params |
+|---|---|
+| `dialog.opened` | `{dialog: Dialog}` |
+| `dialog.closed` | `{handle, answer?: string}` |
+| `notification.shown` | `{handle, text}` |
+
+A native call the IDE makes on its UI thread (a picker, a message box) blocks that thread until
+answered; `dialog.opened` is raised for it and `dialog.answer` answers it, the channel being
+served from another thread (section 7). An unanswered native call is cancelled after its
+`timeout` (the IDE's default 60 s) and `dialog.closed {answer: ""}` says so.
+
+| event | params |
+|---|---|
+| `splash.shown` | `{}` the start-up splash is up (held by `test.holdStage {stage: "splash"}`) |
+
+### 5.6 `layout`, `toolWindow`
+
+| request | result |
+|---|---|
+| `layout.get {}` | `{ panels: {id, title, shown, docked: boolean, side?: string, bounds, z: int, addin?: string}[], active: string, saved: string[], version }` |
+| `layout.show {panel}` **A**, `layout.hide {panel}` **A** | `{ bounds }` once drawn and still |
+| `layout.float {panel, rect}` **A** | `{}` |
+| `layout.dock {panel, target: string, side: "left" | "right" | "top" | "bottom" | "tab"}` **A** | `{}` |
+| `layout.set {name}` **A**, `layout.reset {}` **A** | `{}` |
+| `toolWindow.list {}` | `{ windows: {id, title, addin, visible, docked, bounds, root: Handle}[] }` |
+| `toolWindow.show {id}` **A**, `toolWindow.hide {id}` **A** | `{}` |
+
+A tool window's content is in the element tree under `root`; a `listview` or
+`virtuallistview` in it answers `element.items`; an `iframe` in it is a `webContent` node
+(section 5.16). `layout.changed {}` is the event.
+
+### 5.7 `project`, `explorer`
+
+| request | result |
+|---|---|
+| `project.get {}` | `{ path: string | null, id: string | null, loaded, dirty, closing, traceMode, target: "win32" | "win64" | "nocompile", unsavedTransactions: int, version }` |
+| `project.settings {}` | `{ settings: object }` the project's Settings as JSON |
+| `project.setSettings {settings: object}` **A** | `{}` as the Project Settings dialog applies them |
+| `project.files {folder?: string}` | `{ items: {path, name, type: "folder" | "twin" | "bas" | "cls" | "frm" | "designer" | "json" | "resource" | "package" | "reference" | "other", packagesFolder?: boolean}[] }` |
+| `project.readFile {path}` | `{ text?: string, data?: base64 }` as the IDE holds it, saved or not |
+| `project.open {path}` **A** | `{}` once `project.opened`; the whole File > Open path with no dialog |
+| `project.close {discard?: boolean}` **A** | `{}` once closed; `discard` answers the save prompt |
+| `project.new {template, name, folder}` **A** | `{ path }` |
+| `project.saveAll {}` **A** | `{}` once every file is on disk |
+| `project.saveAs {path}` **A** | `{}` |
+| `project.import {path}` **A** | `{}`: a `.vbp` or files, with the dialogs the IDE shows answered by the client |
+| `project.export {dir}` **A** | `{ files: string[] }` |
+| `project.setTraceMode {on: boolean}` **A** | `{}` |
+| `project.proceed {}` **A**, `project.cancel {}` **A** | `{}` under `projectOpens: "hold"` |
+| `explorer.get {}` | `{ rows: Item[], mode: "object" | "file", filter: string, selected: string[], version }`; an `Item`'s `data` is `{path, type}` |
+| `explorer.expand {path}` **A**, `explorer.collapse {path}` **A**, `explorer.select {paths}` **A**, `explorer.reveal {path}` **A** | `{ bounds }` |
+| `explorer.setMode {mode}` **A**, `explorer.setFilter {text}` **A** | `{}` |
+
+| event | params |
+|---|---|
+| `project.opening` | `{path, source: "commandLine" | "menu" | "recent" | "startPage" | "dragDrop" | "api"}` |
+| `project.opened` | `{path}` once loaded and the file tree complete |
+| `project.closed` | `{path}` |
+| `project.saved` | `{files: string[]}` |
+| `project.dirtyChanged` | `{dirty}` |
+
+### 5.8 `editor`, `language`
+
+```
+EditorState = { file: string | null, kind: "code" | "designer" | "other" | null, line, column,
+                selection: Range | null, selectedText, lineText, lineCount, focused, scrollTop: int,
+                visibleRange: {firstLine, lastLine}, version }
+Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect | null }
+```
+
+| request | result |
+|---|---|
+| `editor.get {}` | `EditorState` |
+| `editor.text {file?}` | `{ text, version }` |
+| `editor.tabs {}` | `{ tabs: Tab[], recentlyClosed: string[] }` |
+| `editor.open {file, line?, column?}` **A** | `EditorState` once the cursor is final: the editor's own reveal and decoration work after an open has ended |
+| `editor.setCursor {line, column}` **A**, `editor.setSelection {range}` **A** | `EditorState` |
+| `editor.replace {range, text}` **A**, `editor.setText {text}` **A** | `{ version }` once the compiler has acknowledged the edit |
+| `editor.undoTo {version}` **A** | `{ version }` |
+| `editor.closeTab {handle}` **A**, `editor.selectTab {handle}` **A** | `{}` |
+| `editor.revealLine {line, at?: "top" | "center"}` **A** | `{}` |
+| `editor.setHiddenRanges {ranges: {firstLine, lastLine}[] | null}` **A** *optional, capability `editor.hiddenRanges`* | `{}`: the lines are left out of the editor's layout, so a code picture shows two places of a file as one; `null` shows all. Without the capability the client composes such a picture from two captures |
+| `editor.positionRect {line, column}` | `{ rect: Rect, visible: boolean }` |
+| `editor.find {text, nth?: int}` | `{ places: Place[] }` |
+| `editor.decorations {firstLine?, lastLine?}` | `{ lines: {line, breakpoint: boolean, marker?: {severity, message}, excluded: boolean, folded: boolean, bookmark: boolean, classes: string[]}[] }` |
+| `editor.widgets {}` | `{ hover?: {text, links: string[], bounds}, signatureHelp?: {signatures: string[], active: int, parameter: int}, completion?: {rows: {label, kind, detail}[], selected: int, bounds}, addin: {id, bounds, root: Handle}[] }` |
+| `editor.command {id, args?}` **A** | `{}`: an editor command by its own id |
+| `language.hover {file, line, column}` | `{ markdown: string | null }` |
+| `language.definition {file, line, column}` | `{ places: Place[] }` |
+| `language.completion {file, line, column, lazy?: boolean}` | `{ items: {label, kind, detail, insertText}[], incomplete: boolean }` |
+| `language.signatureHelp {file, line, column}` | `{ signatures, active, parameter }` |
+| `language.pending {}` | `{ count: int }` requests to the compiler not yet answered |
+
+| event | params |
+|---|---|
+| `editor.changed` | `{file, version}` |
+| `editor.editAcknowledged` | `{file, version}` the compiler has taken the edit |
+| `editor.revealed` | `{file, line}` an open's reveal ended |
+| `editor.tabsChanged` | `{}` |
+
+### 5.9 `problems`, `compile`, `compiler`
+
+```
+Problem = { severity: 1 | 2 | 3 | 4, code: string, message, file, line, column }
+Counts = { errors, warnings, infos, hints }
+```
+
+| request | result |
+|---|---|
+| `problems.get {}` | `{ counts: Counts, rows: Problem[], seq: int, filters: {hints, infos}, version }`: counts and rows from one state |
+| `problems.setFilters {hints?, infos?}` **A** | `{}` |
+| `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, loaded: boolean, error?: string}[], addinsRoot: string, version }` |
+| `compiler.restart {}` **A** | `{ pid }` once the new compiler has compiled the project |
+| `compiler.setTarget {target: "win32" | "win64" | "nocompile"}` **A** | `{ pid }` once compiled; `nocompile` with no project open puts the IDE in Safe Mode on purpose, and a target with none takes it out |
+| `compiler.tapDetail {on: boolean}` *capability `compiler.tap`* | `{}`: whether the tap's events carry the request's `params` and the answer's `body` (JSON channels only; a binary channel's are base64) |
+| `compiler.endpoints {}` *optional, capability `test.compilerEndpoints`* | section 5.17 |
+
+Rows of files with the same base name are ordered by their full names; every other row keeps
+the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filters aside.
+
+| event | params |
+|---|---|
+| `compile.started` | `{seq, pid}` |
+| `compile.ended` | `{seq, pid, counts, rows: Problem[], ms, files: string[]}` once the compiler has answered for every file of the project |
+| `compiler.request` | `{channel: "root" | "fs" | "language" | "debugger", id, method, ms, params?}` *capability `compiler.tap`*; `params` is sent when the subscription was made with `compiler.tapDetail {on: true}` |
+| `compiler.response` | `{channel, id, ok, ms, body?}` *capability `compiler.tap`*; `body` likewise |
+| `compiler.licence` | `{set, edition}` |
+| `compiler.services` | `{state, text}` |
+
+The sequence number grows by one per compile of one compiler process; a compile the IDE joins
+to an earlier one (the compiler's first two) is one sequence number. A compile from before a
+restart never completes after it.
+
+### 5.10 `build`, `run`
+
+| request | result |
+|---|---|
+| `build.start {kind?: "build" | "clean"}` **A** | `{ started: true }`; `licencePending` while the licence is not validated, `uiLocked` while a modal or progress box holds the UI, `compilerDown` |
+| `build.get {}` | `{ last: {kind, ok, output: string | null, refusal: string | null, phases: {name, ms}[], log: string[]} | null }` |
+
+| event | params |
+|---|---|
+| `build.started` | `{kind}` |
+| `build.ended` | `{kind, ok, output, refusal, log}` |
+| `run.started` | `{what: "runAfterBuild" | "debug" | "preview", pid?: int}` |
+| `run.ended` | `{what, exitCode?: int}` |
+
+### 5.11 `console`
+
+```
+ConsoleLine = { id: int, kind: "print" | "ide" | "error" | "link" | "input" | "other", time: string, text: string }
+```
+
+| request | result |
+|---|---|
+| `console.lines {since?: int, count?: int}` | `{ lines: ConsoleLine[], first: int, last: int, cleared: int, version }`: `since` is a line id (exclusive); `cleared` counts clears so far |
+| `console.clear {}` **A** | `{}` |
+| `console.execute {text}` **A** | `{ lines: ConsoleLine[] }` once the run has ended (the IDE's "time taken" line) |
+| `console.setTimestamps {on}` **A** | `{}` |
+| `console.input {}` | `{ text, completion: {rows: string[], selected} | null }` |
+| `console.wait {since: int, pattern?: string, regex?: boolean, quietMs?: int, timeout}` | `{ line: ConsoleLine | null, quiet: boolean }`: the first line after `since` matching `pattern`, or `quiet: true` once no line came for `quietMs` |
+
+`text` is exactly what was printed, white space kept. A line continued (`Debug.Print x;` then
+more) keeps its id and raises `console.appended`.
+
+| event | params |
+|---|---|
+| `console.line` | `{line: ConsoleLine}` |
+| `console.appended` | `{id, text}` |
+| `console.cleared` | `{lines: ConsoleLine[], by: "program" | "command" | "projectClose"}` with the lines erased |
+
+### 5.12 `debugger`
+
+```
+TreeRow = { path: string[], name, value: string, type: string, expanded: boolean, hasChildren: boolean, editable: boolean, children?: TreeRow[] }
+```
+
+| request | result |
+|---|---|
+| `debugger.get {}` | `{ running, paused, place: Place | null, reason: string | null, errorPanel: {header, text, frame: int, buttons: string[], bounds} | null, callStack: {frame: int, text, place}[], stackReady: boolean, version }` |
+| `debugger.variables {expand?: string[][]}` | `{ rows: TreeRow[] }` with the given paths expanded |
+| `debugger.watches {}` | `{ rows: TreeRow[] }` |
+| `debugger.addWatch {expression}` **A**, `debugger.clearWatches {}` **A** | `{}` |
+| `debugger.expand {panel: "variables" | "watches" | "callStack", path}` **A** | `{ row: TreeRow }` |
+| `debugger.setValue {panel, path, value}` **A** | `{ row }` |
+| `debugger.breakpoints {}` | `{ breakpoints: Place[] }` |
+| `debugger.setBreakpoint {file, line}` **A**, `debugger.clearBreakpoint {file, line}` **A**, `debugger.clearBreakpoints {}` **A** | `{ breakpoints }` once the editor's margin shows it |
+| `debugger.evaluate {expression, context: "repl" | "test"}` **A** | `{ ok: boolean, value?: string, message?: string, error?: {description, lineNumber?} }`; `test` runs a `[TestCase]` as the test runner does |
+| `debugger.hover {file, line, column}` **A** | `{ text: string | null }`: the debug hover's value at a place while paused |
+| `debugger.errorPanel.press {button}` **A** | `{}` after the panel has stopped moving |
+| `debugger.memory.show {expression}` **A** | `{ rows: {address, bytes: string, text}[] }` |
+| `debugger.memory.get {}` | `{ rows, address: string }` |
+
+Run, stop, step and break are `command.execute` of the IDE's commands (`tbDebug_StartOrContinue`,
+`tbDebug_Stop`, `tbDebug_StepInto`, `tbDebug_StepOut`, `tbDebug_BreakInto`,
+`tbDebug_RunOrPreview`, `tbDebug_ToggleBreakpoint`).
+
+| event | params |
+|---|---|
+| `debugger.changed` | `{running, paused, place}` |
+| `debugger.stopped` | `{place, reason}` |
+| `debugger.errorPanel` | `{shown: boolean}` |
+
+### 5.13 `designer`
+
+| request | result |
+|---|---|
+| `designer.get {}` | `{ kind: "form" | "report" | "custom" | null, file, controls: {name, type, bounds, properties: object, selected}[], zoom: number, grid: boolean, id: string, version }` |
+| `designer.select {names: string[]}` **A** | `{}` |
+| `designer.setProperty {control, name, value}` **A** | `{}` |
+| `designer.properties {}` | `{ rows: TreeRow[], alphabetic: boolean }`: the Properties panel |
+| `designer.toolbox {}` | `{ tiles: {name, bounds, group}[] }` |
+
+Moving and sizing a control, the context menus and the toolbox are operated by `input.*` and
+`element.click`; a custom designer (an add-in's) exposes its content in the element tree.
+
+### 5.14 `options`, `keymap`, `theme`
+
+| request | result |
+|---|---|
+| `options.get {}` | `{ options: {name, value, default, differs: boolean, schema?: object}[], version }` |
+| `options.set {values: object}` **A** | `{}` applied as the Options dialog applies |
+| `options.reset {}` **A** | `{}` |
+| `keymap.get {}` | `{ groups: {name, active, custom: boolean, bindings: {command, keys}[]}[] }` |
+| `keymap.setActive {groups: string[]}` **A**, `keymap.bind {group, command, keys}` **A** | `{}` |
+| `theme.get {}` | `{ name, group: "dark" | "light", colours: object }` |
+| `theme.set {name}` **A** | `{}` once applied and drawn |
+| `theme.list {}` | `{ themes: {name, group, custom: boolean}[] }` |
+
+| event | params |
+|---|---|
+| `options.changed` | `{names: string[]}` |
+| `theme.changed` | `{name, group}` |
+
+### 5.15 `wait`
+
+| request | result |
+|---|---|
+| `wait.idle {for?: Condition[], quietMs?: int, timeout}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
+| `wait.change {view: string, from: Version, quietMs?: int, timeout}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long |
+| `wait.event {event: string, timeout}` | `{ event, params } | { timedOut: true }` |
+| `wait.frames {count: int, timeout}` | `{ frame }` after `count` frames presented |
+
+```
+Condition = "ui" | "compiler" | "debugger" | "io" | "editor" | "licence" | "unlocked" | "all"
+```
+
+Section 6 defines each condition. `ui.frame {n}` is the event for frames presented.
+
+### 5.16 `capture`, `web`
+
+```
+Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
+```
+
+| request | result |
+|---|---|
+| `capture.raster {target, scale?: 1 | 2 | number, background?: "theme" | "transparent" | string, keep?: Handle[], exclude?: Handle[], requireIdle?: boolean, theme?: "dark" | "light"}` **A** | `{ png: base64, bounds: Rect, scale, substituted: {pattern, count}[] }` |
+| `capture.vector {target, keep?, exclude?, theme?}` **A** *capability `capture.vector`* | `{ svg: string, bounds, fonts: {family, weight, style, file, glyphs: int[]}[], images: int, unsupported: string[], substituted }` |
+| `capture.text {target}` | `{ runs: {text, bounds, font: {family, size, weight, style}, clipped: boolean, node: Handle}[] }` |
+| `capture.window {frame?: boolean, hwnd?: int}` **A** | `{ png, bounds, frameBounds }`: a top-level window of the IDE's process, the main one by default |
+| `web.frames {}` | `{ frames: {id, host: Handle, url, bounds, kind: "webpagePane" | "toolWindow" | "addinElement"}[] }` |
+| `web.devtools {frame, method, params?}` | `{ result }` of the browser's DevTools method |
+| `web.subscribe {frame, events: string[]}` | `{}`: the browser's events as `web.event {frame, method, params}` |
+| `web.navigate {frame, url}` **A** | `{}` for the Webpage pane |
+
+- **Raster.** The layout is at scale 1 and the pixels at `scale`; the drawing is software
+  rasterisation with grey-level antialiasing, so two captures of a still state are identical.
+  `background: "transparent"` draws only `keep` (and their subtrees) on alpha 0; `exclude` hides
+  subtrees; a colour string draws on that colour. `theme` switches for the capture and back. A
+  `webContent` node in the target is composited from the browser's pixels. `requireIdle` fails
+  with `notIdle` rather than capture a moving page. Bounds are snapped outward to whole pixels.
+- **Vector.** Section 8.2 says what the SVG must hold. `fonts` lists each font file drawn with
+  and the glyph ids used, for subsetting. A `webContent` node is a blank rectangle in the SVG
+  with `data-web-frame="<id>"`; the client draws the frame from a snapshot taken through
+  `web.devtools` and places it.
+- **`web.devtools`** passes a method through to the embedded browser's DevTools protocol for
+  that frame, **for reading, input and capture only**: nothing on the list changes the page.
+  The methods allowed, one by one:
+  - reading the document: `DOM.enable`, `DOM.disable`, `DOM.getDocument`,
+    `DOM.getFlattenedDocument`, `DOM.describeNode`, `DOM.querySelector`, `DOM.querySelectorAll`,
+    `DOM.getAttributes`, `DOM.getOuterHTML`, `DOM.getBoxModel`, `DOM.getContentQuads`,
+    `DOM.getNodeForLocation`, `DOM.getFrameOwner`, `DOM.pushNodesByBackendIdsToFrontend`,
+    `DOMSnapshot.enable`, `DOMSnapshot.disable`, `DOMSnapshot.captureSnapshot`;
+  - reading styles and fonts: `CSS.enable`, `CSS.disable`, `CSS.getPlatformFontsForNode`,
+    `CSS.getComputedStyleForNode`, `CSS.getMatchedStylesForNode`, `CSS.getInlineStylesForNode`;
+  - the accessibility tree: `Accessibility.enable`, `Accessibility.disable`,
+    `Accessibility.getFullAXTree`, `Accessibility.getPartialAXTree`, `Accessibility.queryAXTree`;
+  - capture and resources: `Page.enable`, `Page.disable`, `Page.captureScreenshot`,
+    `Page.getLayoutMetrics`, `Page.getFrameTree`, `Page.getResourceTree`,
+    `Page.getResourceContent`;
+  - input: `Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`, `Input.insertText`,
+    `Input.dispatchDragEvent`, `Input.setInterceptDrags`;
+  - media for a capture: `Emulation.setEmulatedMedia`.
+
+  Everything else is `webRefused`: `Runtime`, `Debugger`, `Fetch`, `Network`, `Emulation`
+  otherwise, `Page.navigate`, `Page.reload`, `Page.addScriptToEvaluateOnNewDocument`,
+  `DOM.setAttributeValue`, `DOM.setOuterHTML`, `DOM.removeNode`, `DOM.setNodeValue`,
+  `DOM.setFileInputFiles`, `DOM.resolveNode`, `DOM.requestNode` among them. The events of the
+  domains above (`DOM.*`, `Page.loadEventFired`, `Page.frameNavigated`) may be subscribed to.
+  `Input.*` coordinates are the frame's own; `element.click` on an element inside a frame does
+  the translation. An IDE whose embedded web content is not a Chromium browser with a DevTools
+  protocol does not list the `web` capability; its `webContent` nodes are then captured as
+  pixels and operated by `input.*` at their bounds, and nothing inside them is readable.
+
+### 5.17 `test` (optional, each a capability)
+
+| request | result |
+|---|---|
+| `test.showNotification {text, buttons?: string[]}` | `{ handle }` |
+| `test.setRecentlyClosedTabs {files: string[]}` | `{}` |
+| `test.killCompiler {}` | `{ pid }`: ends the compiler process as a crash would |
+| `test.holdStage {stage: "splash" | "connectFileSystem" | "loadProject" | "startCompiler" | "licence"}` | `{}`: the IDE pauses at that stage next time (the splash stays up; the file system is not connected, which shows the LIMITED badge; ...), until `test.releaseStage` |
+| `test.releaseStage {}` | `{}` |
+| `test.holdResponse {channel, method, count?: int}` | `{}`: the next `count` (default 1) answers of that method from the compiler are held before the IDE sees them, each raising `test.responseHeld {channel, id, method}` |
+| `test.releaseResponses {}` | `{ released: int }`: the held answers are delivered in order |
+| `test.compilerEndpoints {}` | `{ channels: {name, url, key?}[] }` |
+
+Served only in automation mode, listed in `capabilities` as `test.<name>`.
+
+## 6. Idle conditions
+
+`wait.idle` holds until every condition in `for` (default `["ui"]`) has held for `quietMs`
+(default 100 ms) without a break, or until `timeout`.
+
+| condition | holds when |
+|---|---|
+| `ui` | the input queue is empty; no layout is dirty; no paint is pending; no animation or transition is running; no deferred UI work is queued; the frame counter has not advanced in `quietMs`; no tooltip is appearing or fading |
+| `compiler` | the compiler is running (not `down`, not `safeMode`: either fails the wait at once, `pending: ["compiler"]` with `data.state`); no compile is in flight; the last `compile.ended` is at least 300 ms old; no restart is in progress |
+| `debugger` | not between a run, continue, step or break request and its stop or end; the call stack and variables are populated when paused |
+| `io` | no project load, save, import or export in progress; the file tree is complete |
+| `editor` | no reveal or decoration work from an open is pending; every edit has been acknowledged |
+| `licence` | the licence has been validated |
+| `unlocked` | no modal dialog, native call or progress box holds the UI |
+| `all` | every one of the above |
+
+A `Version` on a view changes only when the view's data changes, never on a redraw.
+
+## 7. Threads and modal states
+
+The rule an implementation is most likely to get wrong, so it is stated on its own:
+
+1. **The channel is served off the UI thread.** A thread reads lines and a thread writes them;
+   neither runs UI code. A request that needs the UI is posted to the UI thread's queue and
+   taken there; one that does not (`ide.get`, `dialog.list`, `registry.read`, `wait.*`,
+   `console.lines`, `element.describe` of a cached node, `subscribe`) is answered from the
+   channel's thread against the implementation's own model, which the UI thread keeps current.
+2. **The UI thread takes the queue inside every loop it runs**, its main message loop and any
+   nested loop a modal dialog, a menu or a drag runs. So `dialog.answer`, `menu.items`,
+   `input.*` and `capture.*` work while a modal dialog is up, and a native call the IDE makes
+   (a message box, a picker) is answered from the queue (section 5.5). In-window modal layers
+   with no nested loop are the simpler design and the one recommended.
+3. **A blocked UI thread blocks no answer.** When the UI thread does not take the queue within a
+   request's `timeout`, the request is answered `timeout` with `data.state`, and `ide.get`
+   reports `responsive: false`. Nothing on the channel waits without a limit.
+4. **No window is shown that the client cannot answer**: every message box, picker and prompt,
+   the IDE's own or the operating system's, goes through the dialog model.
+5. **The UI thread takes at most a bounded slice of channel work per turn** (50 ms, as tblaunch
+   does), so that timers, paints and input get their turn and `wait.idle`'s `ui` condition can
+   hold while the channel is busy.
+
+## 8. Capture formats
+
+### 8.1 Raster
+
+PNG, 8-bit RGBA, the size `bounds` times `scale`. Alpha is 255 everywhere for an opaque
+background. Text is drawn with grey-level antialiasing, never subpixel. The same state at the
+same size gives the same bytes.
+
+### 8.2 Vector (SVG)
+
+The SVG of a target is written from the framework's recorded drawing by `tbSkiaSVGInterop`
+(section 8.3). It must satisfy:
+
+- `width`, `height` and `viewBox` equal to the raster's `bounds` at scale 1, so that the two
+  can be laid over each other.
+- Every text run is a `<text>` (or `<tspan>`) with `font-family`, `font-weight`, `font-style`
+  and `font-size`, the glyphs' `x` positions one by one, and the text as characters; never
+  text as paths. Where a glyph has no character (a ligature, an icon font), `data-glyphs`
+  carries the glyph ids.
+- Fills, strokes, gradients, clips, transforms, opacity and blend modes as SVG's own. An
+  effect SVG has no construct for (a blur, a colour matrix on a group) is drawn as an `<image>`
+  of its box and named in `unsupported`.
+- Images as `<image>` with a `data:` URI of their own pixels, PNG.
+- No `<script>`, no external reference, no `<foreignObject>`.
+- The `fonts` list beside it names each font file used, with the glyph ids, for the client to
+  subset.
+
+### 8.3 What the IDE does for a vector capture
+
+The IDE draws a widget subtree through a canvas it can swap: for the screen, the Skia surface;
+for `capture.vector`, the recorder `tbSkiaSVGInterop` provides, a class carrying the drawing
+calls of tbSkia's `SkCanvas`. The IDE's whole obligation is to draw the target subtree into the
+recorder it is handed, with the same calls, clips and transforms as for the screen, and to
+return what the bridge wrote. The recorder's record, its format (`tbdl`) and how the SVG is
+written from it are the `tbSkiaSVGInterop` repository's specification, not this one's; an
+implementation that records on its own writes that format. The bridge also takes an in-memory
+`SkPicture` where the IDE's Skia has `SkSVGCanvas`, by playing it back onto one; that is the
+bridge's option, not a requirement on the IDE.
+
+## 9. Substitutions
+
+`configure.substitutions` is a list applied in order to every text run as it is laid out for
+drawing (`where` holds `"draw"`), and, when `where` holds `"views"`, to the text members of the
+views' answers. A substitution never changes the IDE's own state: a path shown as another path
+is still read back by the IDE as the real one. `find` is a literal unless `regex` is true; a
+regular expression is ECMAScript's syntax, with `$1` groups in `replace`. Each capture's
+`substituted` reports which rules fired and how often.
+
+Substitutions are the route for everything a picture must show fixed that is neither a clock
+reading nor a state the client sets: the tool's folder as a virtual path, the build number
+(`BETA 1064` as `BETA 1234`, `0.15.1064` as `0.15.1234`), the status bar's memory counters, an
+object's or a variable's address in the debugger and the memory pane, a designer's
+`FormDesignerId`, and a measured duration such as the console's `(time taken: 0.0021175s)`,
+which a fixed clock does not fix, since it is a difference of two readings.
+
+`forbidden` is a list of literals or `/regex/` strings; a capture whose drawn text matches one
+fails with `forbidden`, naming the pattern and the text, before any pixel is returned. The
+views are not checked.
+
+## 10. Capabilities and versioning
+
+- `hello.protocol` is `{major, minor}`. A client refuses a `major` it does not know. Within a
+  major, a later `minor` only adds: methods, events, optional members, enum values the client
+  must tolerate.
+- `capabilities` lists every method and event name served, plus feature tokens:
+  `capture.vector`, `capture.alpha`, `capture.childWindows`, `capture.window`, `clock.fixed`,
+  `clock.timezone`, `substitutions`, `compiler.tap`, `web`, `registry`, `registry.addins`,
+  `clipboard.private`,
+  `network.record`, `shell.intercept`, `projectOpens.hold`, `exitRequests.record`,
+  `editor.hiddenRanges`, and each `test.<name>` served.
+- A request for a method or feature not listed is `unsupported`; a client decides by the list,
+  never by the build number.
+
+## 11. Conformance
+
+The conformance suite of the `tbIDEAutomation` repository runs against a server by pipe name
+and asserts, among the rest:
+
+- modal states (section 7): with a message box of the IDE's own open, and again with a native
+  picker call pending on the UI thread, `ide.get`, `dialog.list` and `wait.idle {for:
+  ["unlocked"]}` answer within their limits, `dialog.answer` closes the box and the picker's
+  caller gets the answer given, and no request hangs past its `timeout`;
+
+- framing: an unknown method is `unknownMethod`; an unknown member is ignored; answers carry the
+  `id` as written; `seq` is gapless per connection;
+- lifecycle: no window exists before `configure` is answered; `ready` follows; `quit` gives
+  `exiting` as the last line and the exit code asked; closing the pipe ends the IDE under
+  `onDisconnect: "exit"`; the real registry and the user's profile are byte-identical before
+  and after a run;
+- determinism: two `capture.raster` of a still state are identical; a view read twice between
+  two `wait.idle` is identical; `problems.get` after `compile.ended` has counts equal to the
+  rows;
+- input: a click on a covered element is `covered`; `element.click` on the Build button starts a
+  build; a key pair fires an add-in shortcut; a right click opens a context menu read by
+  `menu.items`;
+- isolation: with `network: "record"` a package-server request is `network.requested` and
+  nothing leaves; with `shell: "intercept"` a link is `shell.requested`; a `SaveIDESetting` the
+  IDE makes appears in `registry.read` and nowhere real;
+- capture: a `forbidden` word in the clip fails the capture; `capture.vector`'s text runs match
+  `capture.text`'s; the SVG at scale 1 and the PNG at scale 2 agree to the judge's bar.
+
+The same suite runs against the Skia IDE unchanged.
