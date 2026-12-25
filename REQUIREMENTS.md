@@ -4,6 +4,12 @@ Every way the repository's tooling operates or reads the IDE, so that the API in
 checked against it for completeness ([WIP.IdeAutomation.md](../WIP.IdeAutomation.md)). The API is
 complete when every **[G]** and **[A]** item has a call, or a stated reason why it needs none.
 
+**Scope (owner, 2026-12-25): the API automates the whole IDE, arbitrary add-ins included, to the
+extent that the IDE interacts with them.** So the Webpage pane and everything an add-in shows
+through the IDE (tool windows, their iframes, buttons, shortcuts, widgets, hover providers,
+designers) are real needs; a window an add-in opens on its own, such as the help add-in's
+detached window, is not the IDE's and is outside the API.
+
 Taken at commit `3f3fde90` (BETA 1064). The line numbers are that commit's; follow the function
 names when they have moved.
 
