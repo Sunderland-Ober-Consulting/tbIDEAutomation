@@ -548,23 +548,30 @@ watched by the client.
 |---|---|
 | `compiler.provide {id, endpoint: CompilerEndpoint}` | `{}`: the IDE connects to that compiler for the request `id` of `compiler.wanted` |
 | `compiler.refuse {id, message?}` | `{}`: the IDE treats it as a compiler that failed to start |
+| `compiler.launch {id}` | `{}`: the IDE starts that compiler itself, as under `source: "launch"` |
 
 | event | params |
 |---|---|
-| `compiler.wanted` | `{id, arch, why: "start" | "request" | "crash" | "target", main: boolean}`: the IDE would start a compiler now, and waits for `compiler.provide` or `compiler.refuse` with that `id` |
+| `compiler.wanted` | `{id, arch, why: "start" | "request" | "crash" | "target", main: boolean}`: the IDE would start a compiler now, and waits for `compiler.provide`, `compiler.refuse` or `compiler.launch` with that `id` |
 | `compiler.released` | `{id}`: the IDE has closed every connection to that compiler and does not use it again |
 
 - The IDE raises `compiler.wanted` for every compiler it would start: the main one at start-up,
   at a restart, after a crash and at a change of target, and any compiler it starts beside the
   main one (`main: false`). `configure`'s `first` answers the first `compiler.wanted` of the main
   compiler, which is then not raised.
+- `compiler.launch` lets a client provide only some compilers: a stand-in for the main one with
+  the real compiler beside it, or the other way round. A compiler the IDE starts this way is the
+  IDE's own: it has a `pid`, `test.killCompiler` reaches it, its process ending is a crash, and
+  the IDE ends its process when it stops using it. Its restarts raise `compiler.wanted` again, so
+  the client chooses each time.
 - The IDE connects to a provided compiler as it connects to one it started: it opens the root
   channel at `endpoint`, and every other channel where that compiler says. It sends it what it
   would send its own compiler, the licence included under `licence: "registry"`.
-- The IDE never starts, ends or waits for a compiler process. Where it would end its compiler
-  (a restart, a change of target, its own exit), it closes its connections and raises
-  `compiler.released`. When every connection to a compiler closes from the compiler's side, the
-  IDE treats it as a crash: `compiler.crashed`, then `compiler.wanted` with `why: "crash"`, and
+- The IDE never starts, ends or waits for a provided compiler's process. Where it would end a
+  compiler (a restart, a change of target, its own exit), it closes its connections to a provided
+  one, ends the process of one it launched, and raises `compiler.released` for either. When every
+  connection to a provided compiler closes from the compiler's side, the IDE treats it as a
+  crash: `compiler.crashed`, then `compiler.wanted` with `why: "crash"`, and
   Safe Mode after as many restarts as for a compiler of its own.
 - Until a `compiler.wanted` is answered, `compiler.get` says `starting` and the `compiler` idle
   condition does not hold. The IDE sets no time limit; the client's own `timeout` applies.

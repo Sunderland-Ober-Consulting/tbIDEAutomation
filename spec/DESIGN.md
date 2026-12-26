@@ -1124,7 +1124,10 @@ ones marked **asks the launcher session** need that session's work and so the ow
     request because the IDE starts its compiler before `ready`, and a choice made later would
     meet a compiler already running. With a provided compiler the IDE asks for each compiler it
     would start (`compiler.wanted`) and never starts or ends a process, so restarts, crashes,
-    targets and a compiler beside the main one all go through the client.
+    targets and a compiler beside the main one all go through the client. The client may answer
+    one request with `compiler.launch`, and the IDE then starts that compiler itself, so a test
+    can replace the main compiler and keep the real one beside it, or the other way round
+    (owner, 2026-12-26).
 
 ## 14. Open questions, for the lead and for Wayne
 
