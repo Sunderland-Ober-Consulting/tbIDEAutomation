@@ -204,10 +204,13 @@ Class IaCompileRule
     End Function
 
     ' Whether the done compile is settled now, given the compiler's state (asked first) and then
-    ' the bytes it sent that are not read yet.
-    Public Function SettleNow(ByVal nowMs As Double, ByVal idle As IaIdleState, ByVal unread As Long) As IaSettleState
+    ' the bytes it sent that are not read yet. owed: the caller still waits for an answer the
+    ' compiler owes it (tblaunch serve's `threads` request, which an idle compiler can answer up to
+    ' 0.2 s late); only the limit settles the compile then. The link owes nothing, and leaves it
+    ' false.
+    Public Function SettleNow(ByVal nowMs As Double, ByVal idle As IaIdleState, ByVal unread As Long, Optional ByVal owed As Boolean = False) As IaSettleState
         If Not mDone Then Return iaSettleWait
-        If unread = 0 Then
+        If unread = 0 And Not owed Then
             If idle = iaIdleYes Then Return iaSettleIdle
             If idle = iaIdleUnknown Then
                 Dim last As Double = mDoneMs

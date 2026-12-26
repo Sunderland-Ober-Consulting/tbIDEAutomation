@@ -484,6 +484,19 @@ Module CompilerTests
     End Sub
 
     [TestCase]
+    Public Sub Rule_AnOwedAnswerLeavesOnlyTheLimit()
+        Dim r As New IaCompileRule
+        r.ReadTree IaJson.Parse("[{""name"":""A.twin""}]")
+        r.NoteStarted """00000000"""
+        r.NotePublished 0, "twinbasic:/A.twin", IaJson.NewObject()
+        Assert.Strict.IsTrue r.CheckDone(0)
+        Assert.Strict.AreEqual CLng(iaSettleWait), CLng(r.SettleNow(5, iaIdleYes, 0, True))
+        Assert.Strict.AreEqual CLng(iaSettleWait), CLng(r.SettleNow(500, iaIdleUnknown, 0, True))
+        Assert.Strict.AreEqual CLng(iaSettleIdle), CLng(r.SettleNow(5, iaIdleYes, 0))
+        Assert.Strict.AreEqual CLng(iaSettleLimit), CLng(r.SettleNow(10000, iaIdleYes, 0, True))
+    End Sub
+
+    [TestCase]
     Public Sub Version_IsTheLibrarysOwn()
         Assert.Strict.AreEqual CStr(IaLibraryMajor) & "." & CStr(IaLibraryMinor) & "." & CStr(IaLibraryPatch), IaLibraryVersion
     End Sub

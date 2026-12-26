@@ -12,9 +12,18 @@
 '
 ' Threads. The transport calls IaCompilerLink on the thread that serves the pipe: the thread that
 ' calls IaServer and IaPipeHost.Pump, which in tblaunch is the form's loop (and, for tblaunch
-' serve, the loop of its own compiler client). Nothing in the link waits, and the link calls the
-' transport back (IaCompilerFeed) only from inside a call the transport made, or from a request
-' the server hands it, on that same thread.
+' serve, the loop of its own compiler client). Nothing in the link waits. The link calls the
+' transport back (IaCompilerFeed) on that same thread, and only from these places:
+'
+'   CanHold     from FromCompiler, HoldNext and HoldMethod
+'   Release     from ReleaseAll (test.releaseResponses, a request the server hands the link)
+'   IdleState   from Tick only
+'   Unread      from Tick only
+'
+' So IdleState and Unread never come from inside FromCompiler, FromIde, Skipped, Opened or
+' Closed: a transport may answer them from state it must not read inside its own handlers
+' (tblaunch's RelayUnread). A transport that cannot hold answers CanHold false on every channel;
+' test.holdResponse is then refused, and nothing else changes.
 '
 ' Time. Every call carries nowMs, the transport's time in the milliseconds of the server's
 ' IaClock: the same clock, from any origin. The link uses only differences between two times,
