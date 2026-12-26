@@ -1,0 +1,571 @@
+' IaMenu.twin: the command and menu domains (SPEC.md section 5.4).
+'
+'   IaCommand        a command of the IDE, as the backend describes it
+'   IaCommandTable   what a backend gives of its commands: it implements this beside IaIdeBackend
+'   IaCommands       command.list, command.get and command.execute over a table
+'   IaMenuItem       an item of the menu bar or of an open menu (SPEC.md section 5.4, MenuItem)
+'   IaMenuModel      what a backend gives of its menus: it implements this beside IaIdeBackend
+'   IaMenus          menu.bar and menu.items over a model; menu.open, menu.invoke and menu.close
+'                    as a user would, through the input domain, when the backend takes input
+'
+' The library does the reading of params, the JSON and the errors; the backend only answers what
+' its commands and menus are. A backend that implements IaCommandTable has the server serve
+' command.list, command.get and command.execute. It calls IaServer.Changed "command.list" when a
+' command is added or removed, or its caption, enabled state or keys change.
+'
+' A backend that implements IaMenuModel has the server serve menu.bar and menu.items, and, when it
+' implements IaInputSink too, menu.open, menu.invoke and menu.close. Those press the bar item, move
+' the pointer onto each submenu item and click the last, as a user would, and wait for each menu to
+' open through the model. The backend lists menu.changed in its Capabilities, and emits it when a
+' menu opens or closes or the bar's items change.
+
+' A command (SPEC.md section 5.4, command.list).
+[COMCreatable(False)]
+Class IaCommand
+    Public Id As String
+    Public Caption As String
+    Public Enabled As Boolean
+    ' The key combinations bound to it, as strings ("Ctrl+B"); empty for none.
+    Public Keys As Collection
+
+    Private Sub Class_Initialize()
+        Set Keys = New Collection
+        Enabled = True
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "caption", IaJson.NewString(Caption)
+        v.SetMember "enabled", IaJson.NewBool(Enabled)
+        Dim k As IaValue = IaJson.NewArray()
+        Dim s As Variant
+        For Each s In Keys
+            k.AddItem IaJson.NewString(CStr(s))
+        Next
+        v.SetMember "keys", k
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its commands.
+Class IaCommandTable
+    ' Every command, as IaCommand, in the IDE's order.
+    Public Function Commands() As Collection
+    End Function
+
+    ' The command of this id, or Nothing when the IDE has none.
+    Public Function CommandById(ByVal id As String) As IaCommand
+    End Function
+
+    ' Runs the command, as the IDE's own menu or button would: the library has checked that it
+    ' exists and is enabled. args is an array, empty when the request gave none. The command
+    ' runs on from the IDE's queue; the request is answered once it is dispatched.
+    Public Sub Execute(ByVal id As String, ByVal args As IaValue)
+    End Sub
+End Class
+
+' command.list, command.get and command.execute, each answered at once.
+[COMCreatable(False)]
+Class IaCommands
+    Private mTable As IaCommandTable
+    Private mServer As IaServer
+
+    Friend Sub Init(ByVal table As IaCommandTable, ByVal server As IaServer)
+        Set mTable = table
+        Set mServer = server
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("command.list", "command.get", "command.execute")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Select Case method
+            Case "command.list", "command.get", "command.execute"
+                Return True
+        End Select
+        Return False
+    End Function
+
+    Friend Sub Handle(ByVal c As IaCall)
+        Select Case c.Method
+            Case "command.list"
+                Dim list As IaValue = IaJson.NewArray()
+                Dim cmd As IaCommand
+                For Each cmd In mTable.Commands()
+                    list.AddItem cmd.ToJson()
+                Next
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "commands", list
+                r.SetMember "version", IaJson.NewInt(mServer.Version("command.list"))
+                c.Respond r
+            Case "command.get"
+                Dim found As IaCommand
+                If Not Lookup(c, found) Then Exit Sub
+                c.Respond found.ToJson()
+            Case "command.execute"
+                Dim target As IaCommand
+                If Not Lookup(c, target) Then Exit Sub
+                Dim args As IaValue = c.Params.Member("args")
+                If args Is Nothing Then
+                    Set args = IaJson.NewArray()
+                ElseIf args.Kind <> iaArray Then
+                    IaMenuWire.Invalid c, "args", "args must be an array"
+                    Exit Sub
+                End If
+                If Not target.Enabled Then
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "id", IaJson.NewString(target.Id)
+                    c.Fail IaWire.ErrDisabled, "the command " & target.Id & " is disabled", d
+                    Exit Sub
+                End If
+                mTable.Execute target.Id, args
+                Dim ok As IaValue = IaJson.NewObject()
+                ok.SetMember "dispatched", IaJson.NewBool(True)
+                c.Respond ok
+        End Select
+    End Sub
+
+    ' The command the request's id names; false, with the request answered, when there is none.
+    Private Function Lookup(ByVal c As IaCall, ByRef cmd As IaCommand) As Boolean
+        Dim v As IaValue = c.Params.Member("id")
+        If v Is Nothing Then
+            IaMenuWire.Invalid c, "id", "id is required"
+            Return False
+        End If
+        If v.Kind <> iaString Then
+            IaMenuWire.Invalid c, "id", "id must be a string"
+            Return False
+        End If
+        Set cmd = mTable.CommandById(v.StrValue)
+        If cmd Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "id", IaJson.NewString(v.StrValue)
+            c.Fail IaWire.ErrUnknownCommand, "the IDE has no command " & v.StrValue, d
+            Return False
+        End If
+        Return True
+    End Function
+End Class
+
+' An item of the menu bar or of an open menu (SPEC.md section 5.4, MenuItem).
+[COMCreatable(False)]
+Class IaMenuItem
+    ' As drawn, without an accelerator's marker.
+    Public Text As String
+    Public Enabled As Boolean
+    ' Whether checked is written: true for an item that can be checked.
+    Public Checkable As Boolean
+    Public Checked As Boolean
+    ' The key combination shown beside it, "" for none.
+    Public Keys As String
+    Public Submenu As Boolean
+    Public Separator As Boolean
+    ' Where it is drawn; Nothing, null, when it is not.
+    Public Bounds As IaRect
+    ' The automation id, "" for none; the command it runs, "" for none.
+    Public Id As String
+    Public CommandId As String
+
+    Private Sub Class_Initialize()
+        Enabled = True
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "text", IaJson.NewString(Text)
+        v.SetMember "enabled", IaJson.NewBool(Enabled)
+        If Checkable Then v.SetMember "checked", IaJson.NewBool(Checked)
+        If Len(Keys) > 0 Then v.SetMember "keys", IaJson.NewString(Keys)
+        v.SetMember "submenu", IaJson.NewBool(Submenu)
+        v.SetMember "separator", IaJson.NewBool(Separator)
+        If Bounds Is Nothing Then
+            v.SetMember "bounds", IaJson.NewNull()
+        Else
+            v.SetMember "bounds", Bounds.ToJson()
+        End If
+        If Len(Id) > 0 Then v.SetMember "id", IaJson.NewString(Id)
+        If Len(CommandId) > 0 Then v.SetMember "command", IaJson.NewString(CommandId)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its menus.
+Class IaMenuModel
+    ' The menu bar's items, as IaMenuItem, left to right.
+    Public Function Bar() As Collection
+    End Function
+
+    ' The open menus, outermost first, each a Collection of IaMenuItem, top to bottom; empty when
+    ' none is open. A context menu is the outermost when it is open.
+    Public Function OpenMenus() As Collection
+    End Function
+End Class
+
+' The helpers the command and menu domains share.
+Module IaMenuWire
+    [MustBeQualified]
+    Public Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    [MustBeQualified]
+    Public Function ItemsJson(ByVal items As Collection) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim it As IaMenuItem
+        For Each it In items
+            a.AddItem it.ToJson()
+        Next
+        Return a
+    End Function
+End Module
+
+' The menu requests. menu.bar and menu.items are answered at once; menu.open, menu.invoke and
+' menu.close are actions that run over several ticks, one at a time.
+'
+' menu.open {path, waitMs?} first closes any open menu, as menu.close does. Then it presses the
+' bar item path(0) and waits for its menu to open; for each next name, it finds the item in the
+' menu last opened, moves the pointer onto it, and waits for its submenu. menu.invoke {path,
+' waitMs?} opens all of the path but the last name, and clicks the last item. Each item must be
+' found, enabled and drawn within waitMs of the request's start, and each menu must open or close
+' within it; when it is not, the request fails with the reason last found.
+[COMCreatable(False)]
+Class IaMenus
+    Implements IaInputDriver
+
+    Private mModel As IaMenuModel
+    Private mInput As IaInput
+    Private mClock As IaClock
+
+    ' The request running, and what it is.
+    Private mCall As IaCall
+    Private mWhat As String
+    Private mPath As Collection
+    Private mWaitUntil As Double
+    ' "close", "target", "opening" or "clicked".
+    Private mPhase As String
+    ' The index in mPath of the item being found or opened, from 0; the bar's is 0.
+    Private mDepth As Long
+    ' close: the number of menus open when the last Escape was sent, -1 for none sent.
+    Private mEscapedAt As Long
+    ' While the input domain runs steps of this request.
+    Private mDriving As Boolean
+    Private mGoing As Boolean
+    Private mAgain As Boolean
+    ' Why the request cannot go on yet: an error of SPEC.md section 2.1, with its data.
+    Private mProblemCode As String
+    Private mProblemMessage As String
+    Private mProblemData As IaValue
+
+    ' inputDomain is Nothing when the backend takes no input; then only the reads are served.
+    Friend Sub Init(ByVal model As IaMenuModel, ByVal inputDomain As IaInput, ByVal clock As IaClock)
+        Set mModel = model
+        Set mInput = inputDomain
+        Set mClock = clock
+    End Sub
+
+    Friend Function Methods() As Variant
+        If mInput Is Nothing Then Return Array("menu.bar", "menu.items")
+        Return Array("menu.bar", "menu.items", "menu.open", "menu.invoke", "menu.close")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "menu.bar"
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "items", IaMenuWire.ItemsJson(mModel.Bar())
+                c.Respond r
+                Exit Sub
+            Case "menu.items"
+                Dim openList As IaValue = IaJson.NewArray()
+                Dim m As Collection
+                For Each m In mModel.OpenMenus()
+                    openList.AddItem IaMenuWire.ItemsJson(m)
+                Next
+                Dim ri As IaValue = IaJson.NewObject()
+                ri.SetMember "open", openList
+                c.Respond ri
+                Exit Sub
+        End Select
+        If Not mCall Is Nothing Or mInput.Running Then
+            c.Fail IaWire.ErrBusy, "a menu request or input is running"
+            Exit Sub
+        End If
+        Reset
+        Dim w As Long = 5000
+        If c.Method <> "menu.close" Then
+            If Not ReadPath(c) Then Exit Sub
+            If Not ReadWait(c, w) Then Exit Sub
+        End If
+        Set mCall = c
+        mWhat = c.Method
+        mWaitUntil = mClock.NowMs() + w
+        mPhase = "close"
+        mEscapedAt = -1
+        Go
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Or mDriving Then Exit Sub
+        Go
+    End Sub
+
+    ' The connection ended: the input domain drops its steps, and nothing more is sent.
+    Friend Sub Abandon()
+        Reset
+    End Sub
+
+    Private Sub Reset()
+        Set mCall = Nothing
+        mWhat = ""
+        Set mPath = Nothing
+        mPhase = ""
+        mDepth = 0
+        mDriving = False
+        mProblemCode = ""
+        Set mProblemData = Nothing
+    End Sub
+
+    Private Sub IaInputDriver_InputEnded()
+        mDriving = False
+        If Not mCall Is Nothing Then Go
+    End Sub
+
+    ' Takes the request as far as it can go now. A step the input domain finishes at once comes
+    ' back here through InputEnded, which asks for one more turn instead of going deeper.
+    Private Sub Go()
+        If mGoing Then
+            mAgain = True
+            Exit Sub
+        End If
+        mGoing = True
+        Do
+            mAgain = False
+            If mCall Is Nothing Or mDriving Then Exit Do
+            Turn
+        Loop While mAgain
+        mGoing = False
+    End Sub
+
+    ' One look at the menus, for the phase the request is in.
+    Private Sub Turn()
+        Dim menus As Collection = mModel.OpenMenus()
+        Select Case mPhase
+            Case "close"
+                If menus.Count = 0 Then
+                    If mWhat = "menu.close" Then
+                        Finish
+                        Exit Sub
+                    End If
+                    mPhase = "target"
+                    mDepth = 0
+                    mAgain = True
+                ElseIf mEscapedAt < 0 Or menus.Count < mEscapedAt Then
+                    ' one Escape for each menu, each once the one before has closed a menu
+                    mEscapedAt = menus.Count
+                    Drive mInput.KeySteps("Escape", "Escape", 27)
+                Else
+                    SetProblem IaWire.ErrRefused, "the menus did not close: " & menus.Count & " open after Escape", Nothing
+                    WaitOrFail
+                End If
+            Case "target"
+                Target menus
+            Case "opening"
+                If menus.Count >= mDepth + 1 Then
+                    mDepth = mDepth + 1
+                    If mWhat = "menu.open" And mDepth = mPath.Count Then
+                        Dim r As IaValue = IaJson.NewObject()
+                        r.SetMember "items", IaMenuWire.ItemsJson(menus(mDepth))
+                        Finish r
+                        Exit Sub
+                    End If
+                    mPhase = "target"
+                    mAgain = True
+                Else
+                    SetProblem IaWire.ErrRefused, "the menu of " & PathText(mDepth) & " did not open", PathData(mDepth)
+                    WaitOrFail
+                End If
+            Case "clicked"
+                Finish
+        End Select
+    End Sub
+
+    ' Finds the item at mDepth, in the bar or in the menu last opened, and presses, moves onto or
+    ' clicks it.
+    Private Sub Target(ByVal menus As Collection)
+        Dim shown As Collection
+        If mDepth = 0 Then
+            Set shown = mModel.Bar()
+        ElseIf menus.Count >= mDepth Then
+            Set shown = menus(mDepth)
+        Else
+            ' a menu the path went through has closed
+            SetProblem IaWire.ErrRefused, "the menu of " & PathText(mDepth - 1) & " closed", PathData(mDepth - 1)
+            WaitOrFail
+            Exit Sub
+        End If
+        Dim it As IaMenuItem = Find(shown, mPath(mDepth + 1))
+        If it Is Nothing Then
+            SetProblem IaWire.ErrNoSuchElement, "no menu item " & PathText(mDepth), PathData(mDepth)
+            WaitOrFail
+            Exit Sub
+        End If
+        If Not it.Enabled Then
+            SetProblem IaWire.ErrDisabled, "the menu item " & PathText(mDepth) & " is disabled", PathData(mDepth)
+            WaitOrFail
+            Exit Sub
+        End If
+        Dim drawn As Boolean
+        If Not it.Bounds Is Nothing Then drawn = Not it.Bounds.IsEmpty()
+        If Not drawn Then
+            SetProblem IaWire.ErrNotVisible, "the menu item " & PathText(mDepth) & " is not drawn", PathData(mDepth)
+            WaitOrFail
+            Exit Sub
+        End If
+        Dim cx As Double = it.Bounds.X + it.Bounds.W / 2
+        Dim cy As Double = it.Bounds.Y + it.Bounds.H / 2
+        If mWhat = "menu.invoke" And mDepth = mPath.Count - 1 Then
+            mPhase = "clicked"
+            Drive mInput.ClickSteps(cx, cy)
+            Exit Sub
+        End If
+        If Not it.Submenu Then
+            Dim fc As IaCall = mCall
+            Dim named As String = PathText(mDepth)
+            Reset
+            IaMenuWire.Invalid fc, "path", "the menu item " & named & " has no submenu"
+            Exit Sub
+        End If
+        mPhase = "opening"
+        If mDepth = 0 Then
+            Drive mInput.ClickSteps(cx, cy)
+        Else
+            Drive mInput.HoverSteps(cx, cy)
+        End If
+    End Sub
+
+    Private Sub Drive(ByVal steps As Collection)
+        mDriving = True
+        mInput.Drive steps, Me
+    End Sub
+
+    ' The item whose text, with the white space at both ends removed, is the name; never a
+    ' separator.
+    Private Function Find(ByVal shown As Collection, ByVal name As String) As IaMenuItem
+        Dim it As IaMenuItem
+        For Each it In shown
+            If Not it.Separator Then
+                If StrComp(Trim$(it.Text), name, vbBinaryCompare) = 0 Then Return it
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    Private Sub SetProblem(ByVal code As String, ByVal message As String, ByVal data As IaValue)
+        mProblemCode = code
+        mProblemMessage = message
+        Set mProblemData = data
+    End Sub
+
+    ' Stays for the next tick until the wait ends, and then fails with the problem.
+    Private Sub WaitOrFail()
+        If mClock.NowMs() < mWaitUntil Then Exit Sub
+        Dim c As IaCall = mCall
+        Dim code As String = mProblemCode
+        Dim message As String = mProblemMessage
+        Dim data As IaValue = mProblemData
+        Reset
+        c.Fail code, message, data
+    End Sub
+
+    Private Sub Finish(Optional ByVal r As IaValue = Nothing)
+        Dim c As IaCall = mCall
+        Reset
+        If r Is Nothing Then Set r = IaJson.NewObject()
+        c.Respond r
+    End Sub
+
+    ' The path up to and including the name at depth, as text and as {path}.
+    Private Function PathText(ByVal depth As Long) As String
+        Dim s As String
+        Dim i As Long
+        For i = 1 To depth + 1
+            If i > 1 Then s = s & " > "
+            s = s & mPath(i)
+        Next
+        Return """" & s & """"
+    End Function
+
+    Private Function PathData(ByVal depth As Long) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim i As Long
+        For i = 1 To depth + 1
+            a.AddItem IaJson.NewString(mPath(i))
+        Next
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "path", a
+        Return d
+    End Function
+
+    Private Function ReadPath(ByVal c As IaCall) As Boolean
+        Dim v As IaValue = c.Params.Member("path")
+        If v Is Nothing Then
+            IaMenuWire.Invalid c, "path", "path is required"
+            Return False
+        End If
+        If v.Kind <> iaArray Then
+            IaMenuWire.Invalid c, "path", "path must be an array of strings"
+            Return False
+        End If
+        If v.Count = 0 Then
+            IaMenuWire.Invalid c, "path", "path must name at least one item"
+            Return False
+        End If
+        Set mPath = New Collection
+        Dim i As Long
+        Dim p As IaValue
+        For i = 0 To v.Count - 1
+            Set p = v.ItemAt(i)
+            If p.Kind <> iaString Then
+                IaMenuWire.Invalid c, "path", "path must be an array of strings"
+                Return False
+            End If
+            If Len(p.StrValue) = 0 Then
+                IaMenuWire.Invalid c, "path", "a name in path must not be empty"
+                Return False
+            End If
+            mPath.Add p.StrValue
+        Next
+        Return True
+    End Function
+
+    Private Function ReadWait(ByVal c As IaCall, ByRef w As Long) As Boolean
+        Dim v As IaValue = c.Params.Member("waitMs")
+        If v Is Nothing Then Return True
+        If v.Kind <> iaNumber Or Not v.IsInteger Then
+            IaMenuWire.Invalid c, "waitMs", "waitMs must be an integer"
+            Return False
+        End If
+        If v.IntValue < 0 Or v.IntValue > 600000 Then
+            IaMenuWire.Invalid c, "waitMs", "waitMs must be 0 to 600000"
+            Return False
+        End If
+        w = CLng(v.IntValue)
+        Return True
+    End Function
+End Class

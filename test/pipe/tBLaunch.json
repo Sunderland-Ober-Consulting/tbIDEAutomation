@@ -71,6 +71,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaInput.twin",
       "Sources/Library/IaInput.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaMenu.twin",
+      "Sources/Library/IaMenu.twin"
     ]
   ]
 }

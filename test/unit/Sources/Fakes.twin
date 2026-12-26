@@ -492,3 +492,256 @@ Class FakeInput
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with commands and menus that answer the input as a user's would: a press on a bar
+' item opens or closes its menu, a move onto a submenu item opens its submenu, a release on a
+' leaf item runs it and closes every menu, and Escape closes the innermost menu. Its input steps
+' are recorded by Input, which has no element tree.
+'
+'   bar   File 0,0 40x20 (submenu) | Edit 40,0 40x20 (submenu) | Help 80,0 40x20 (disabled) |
+'         Run 120,0 40x20 (leaf)
+'   File  New 0,20 100x20 (Ctrl+N, menu.file.new, tbFile_New) | separator 0,40 100x4 |
+'         Recent 0,44 100x20 (submenu) | Exit 0,64 100x20 | Hidden (leaf, not drawn)
+'   File > Recent   One 100,44 100x20 | Two 100,64 100x20
+'   Edit  Undo 40,20 100x20 (disabled) | Word wrap 40,40 100x20 (checked)
+Class FakeMenus
+    Implements IaIdeBackend
+    Implements IaInputSink
+    Implements IaCommandTable
+    Implements IaMenuModel
+
+    Public Input As New FakeInput
+    ' The open menus' paths, outermost first: "File", "File>Recent".
+    Public Opened As New Collection
+    ' The leaf items run, by path ("File>Exit"), and the commands executed ("tbBuild_Build []").
+    Public Invoked As New Collection
+    Public Executed As New Collection
+    ' A move onto a submenu item opens nothing until OpenPending.
+    Public DelaySubmenus As Boolean
+    ' Escape closes nothing.
+    Public EscapeIgnored As Boolean
+    Private mPending As String
+    Private mCommands As New Collection
+    Private mMenus As New Collection
+
+    Private Sub Class_Initialize()
+        Dim bar As New Collection
+        bar.Add MakeItem("File", 0, 0, 40, 20, True)
+        bar.Add MakeItem("Edit", 40, 0, 40, 20, True)
+        Dim help As IaMenuItem = MakeItem("Help", 80, 0, 40, 20, True)
+        help.Enabled = False
+        bar.Add help
+        bar.Add MakeItem("Run", 120, 0, 40, 20, False)
+        mMenus.Add bar, "m"
+        Dim file As New Collection
+        Dim nw As IaMenuItem = MakeItem("New", 0, 20, 100, 20, False)
+        nw.Keys = "Ctrl+N"
+        nw.Id = "menu.file.new"
+        nw.CommandId = "tbFile_New"
+        file.Add nw
+        Dim sep As IaMenuItem = MakeItem("", 0, 40, 100, 4, False)
+        sep.Separator = True
+        file.Add sep
+        file.Add MakeItem("Recent", 0, 44, 100, 20, True)
+        file.Add MakeItem("Exit", 0, 64, 100, 20, False)
+        Dim hidden As IaMenuItem = MakeItem("Hidden", 0, 0, 0, 0, False)
+        Set hidden.Bounds = Nothing
+        file.Add hidden
+        mMenus.Add file, "mFile"
+        Dim recent As New Collection
+        recent.Add MakeItem("One", 100, 44, 100, 20, False)
+        recent.Add MakeItem("Two", 100, 64, 100, 20, False)
+        mMenus.Add recent, "mFile>Recent"
+        Dim edit As New Collection
+        Dim undo As IaMenuItem = MakeItem("Undo", 40, 20, 100, 20, False)
+        undo.Enabled = False
+        edit.Add undo
+        Dim wrap As IaMenuItem = MakeItem("Word wrap", 40, 40, 100, 20, False)
+        wrap.Checkable = True
+        wrap.Checked = True
+        edit.Add wrap
+        mMenus.Add edit, "mEdit"
+        Dim b As New IaCommand
+        b.Id = "tbBuild_Build"
+        b.Caption = "Build"
+        b.Keys.Add "Ctrl+F7"
+        mCommands.Add b, "c" & b.Id
+        Dim s As New IaCommand
+        s.Id = "tbDebug_Stop"
+        s.Caption = "Stop"
+        s.Enabled = False
+        mCommands.Add s, "c" & s.Id
+    End Sub
+
+    Private Function MakeItem(ByVal t As String, ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+            ByVal hasSubmenu As Boolean) As IaMenuItem
+        Dim it As New IaMenuItem
+        it.Text = t
+        Set it.Bounds = New IaRect
+        it.Bounds.SetTo x, y, w, h
+        it.Submenu = hasSubmenu
+        Return it
+    End Function
+
+    ' The pending submenu opens.
+    Public Sub OpenPending()
+        If Len(mPending) > 0 Then Opened.Add mPending
+        mPending = ""
+    End Sub
+
+    ' The open menus' paths, joined by " | ".
+    Public Function OpenText() As String
+        Dim s As String
+        Dim p As Variant
+        For Each p In Opened
+            If Len(s) > 0 Then s = s & " | "
+            s = s & p
+        Next
+        Return s
+    End Function
+
+    Private Sub CloseFrom(ByVal level As Long)
+        Do While Opened.Count > level
+            Opened.Remove Opened.Count
+        Loop
+    End Sub
+
+    ' The item of the open menus at the point: its level (from 1) and path; 0 for none.
+    Private Function ItemAt(ByVal x As Double, ByVal y As Double, ByRef path As String, ByRef found As IaMenuItem) As Long
+        Dim level As Long
+        Dim m As Collection
+        Dim it As IaMenuItem
+        For level = Opened.Count To 1 Step -1
+            Set m = mMenus("m" & Opened(level))
+            For Each it In m
+                If Not it.Bounds Is Nothing And Not it.Separator Then
+                    If it.Bounds.HoldsPoint(x, y) Then
+                        path = Opened(level) & ">" & it.Text
+                        Set found = it
+                        Return level
+                    End If
+                End If
+            Next
+        Next
+        Return 0
+    End Function
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        Dim path As String
+        Dim it As IaMenuItem
+        Dim level As Long = ItemAt(s.X, s.Y, path, it)
+        Select Case s.Kind
+            Case "move"
+                If level > 0 Then
+                    CloseFrom level
+                    mPending = ""
+                    If it.Submenu Then
+                        If DelaySubmenus Then mPending = path Else Opened.Add path
+                    End If
+                End If
+            Case "down"
+                If level = 0 Then
+                    For Each it In mMenus("m")
+                        If it.Bounds.HoldsPoint(s.X, s.Y) And it.Enabled Then
+                            If Opened.Count > 0 Then
+                                CloseFrom 0
+                            ElseIf it.Submenu Then
+                                Opened.Add it.Text
+                            Else
+                                Invoked.Add it.Text
+                            End If
+                        End If
+                    Next
+                End If
+            Case "up"
+                If level > 0 Then
+                    If Not it.Submenu And it.Enabled Then
+                        Invoked.Add path
+                        CloseFrom 0
+                    End If
+                End If
+        End Select
+        Dim sink As IaInputSink = Input
+        sink.Pointer s
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        If s.Kind = "down" And s.Key = "Escape" And Not EscapeIgnored Then
+            If Opened.Count > 0 Then Opened.Remove Opened.Count
+            mPending = ""
+        End If
+        Dim sink As IaInputSink = Input
+        sink.Key s
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        Dim sink As IaInputSink = Input
+        sink.ScrollIntoView s
+    End Sub
+
+    Private Function IaMenuModel_Bar() As Collection
+        Return mMenus("m")
+    End Function
+
+    Private Function IaMenuModel_OpenMenus() As Collection
+        Dim r As New Collection
+        Dim p As Variant
+        For Each p In Opened
+            r.Add mMenus("m" & p)
+        Next
+        Return r
+    End Function
+
+    Public Function FindCommand(ByVal id As String) As IaCommand
+        On Error Resume Next
+        Set FindCommand = mCommands("c" & id)
+        Err.Clear
+    End Function
+
+    Private Function IaCommandTable_Commands() As Collection
+        Return mCommands
+    End Function
+
+    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
+        Return FindCommand(id)
+    End Function
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
+        Executed.Add id & " " & IaJson.Serialize(args)
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Input
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Input
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Input
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Input
+        b.Ended code, exitIde
+    End Sub
+End Class

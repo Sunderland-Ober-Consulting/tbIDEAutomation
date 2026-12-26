@@ -3,6 +3,7 @@
 '
 '   IaInputStep   one pointer event, key event or scroll, handed to the backend
 '   IaInputSink   what a backend gives for input: it implements this beside IaIdeBackend
+'   IaInputDriver another domain that has steps run for it (the menus)
 '   IaKeys        what a US keyboard sends for a key or a character
 '   IaInput       the input requests: steps in order, delays, the aim rule of element.click,
 '                 and the last press
@@ -114,6 +115,13 @@ Class IaInputSink
     ' Scrolls whatever holds the element so that all of it is in view, or as much as fits, and
     ' calls Done once the scroll has ended; Fail when nothing can bring it into view.
     Public Sub ScrollIntoView(ByVal s As IaInputStep)
+    End Sub
+End Class
+
+' Another domain that has the input domain run steps for it (IaInput.Drive): the menus.
+Class IaInputDriver
+    ' Every step has been taken.
+    Public Sub InputEnded()
     End Sub
 End Class
 
@@ -232,6 +240,8 @@ Class IaInput
 
     ' The request running, and what it is.
     Private mCall As IaCall
+    ' The domain whose steps run, instead of a request's (Drive).
+    Private mDriver As IaInputDriver
     Private mWhat As String
     ' Its steps, the position of the next, the step the backend holds, and the end of a wait.
     Private mSteps As Collection
@@ -298,8 +308,41 @@ Class IaInput
 
     ' Whether a request is running: the host's Tick reaches Tick while one is.
     Friend Property Get Running() As Boolean
-        Return Not mCall Is Nothing
+        Return Not mCall Is Nothing Or Not mDriver Is Nothing
     End Property
+
+    ' Runs steps for another domain, as a request's: the last press is kept, and the driver's
+    ' InputEnded is called once every step has been taken, then or later.
+    Friend Sub Drive(ByVal steps As Collection, ByVal driver As IaInputDriver)
+        If Running Then Err.Raise 5, "IaInput.Drive", "input is running"
+        Reset
+        Set mDriver = driver
+        Run steps
+    End Sub
+
+    ' A move onto the point, and a left press and release there.
+    Friend Function ClickSteps(ByVal px As Double, ByVal py As Double) As Collection
+        Dim steps As New Collection
+        steps.Add PointerStep("move", px, py, "", 0, 0)
+        steps.Add PointerStep("down", px, py, "left", 1, 0)
+        steps.Add PointerStep("up", px, py, "left", 1, 0)
+        Return steps
+    End Function
+
+    ' A move onto the point.
+    Friend Function HoverSteps(ByVal px As Double, ByVal py As Double) As Collection
+        Dim steps As New Collection
+        steps.Add PointerStep("move", px, py, "", 0, 0)
+        Return steps
+    End Function
+
+    ' A key's down and up, with no modifier.
+    Friend Function KeySteps(ByVal keyName As String, ByVal codeName As String, ByVal vk As Long) As Collection
+        Dim steps As New Collection
+        steps.Add KeyStep("down", keyName, codeName, vk, 0)
+        steps.Add KeyStep("up", keyName, codeName, vk, 0)
+        Return steps
+    End Function
 
     ' Takes a request: answers it at once when its params are wrong or it needs no step, and
     ' otherwise starts its steps.
@@ -308,7 +351,7 @@ Class IaInput
             LastPress c
             Exit Sub
         End If
-        If Not mCall Is Nothing Then
+        If Running Then
             c.Fail IaWire.ErrBusy, "input is running"
             Exit Sub
         End If
@@ -344,7 +387,7 @@ Class IaInput
 
     ' The host's tick: ends a wait step, and tries the aim again.
     Friend Sub Tick()
-        If mCall Is Nothing Then Exit Sub
+        If Not Running Then Exit Sub
         If mAiming Then
             If mClock.NowMs() >= mNextTry Then Aim
         ElseIf mHeld Is Nothing And mWaitEnd > 0 Then
@@ -363,6 +406,7 @@ Class IaInput
 
     Private Sub Reset()
         Set mCall = Nothing
+        Set mDriver = Nothing
         mWhat = ""
         Set mSteps = Nothing
         Set mHeld = Nothing
@@ -391,7 +435,7 @@ Class IaInput
         If mIssuing Then Exit Sub
         mIssuing = True
         Dim s As IaInputStep
-        Do While Not mCall Is Nothing
+        Do While Running
             If mNext > mSteps.Count Then
                 mIssuing = False
                 StepsEnded
@@ -462,6 +506,12 @@ Class IaInput
 
     ' Every step has been taken: the answer.
     Private Sub StepsEnded()
+        If Not mDriver Is Nothing Then
+            Dim driver As IaInputDriver = mDriver
+            Reset
+            driver.InputEnded
+            Exit Sub
+        End If
         Dim c As IaCall = mCall
         Dim what As String = mWhat
         Dim r As IaValue = IaJson.NewObject()

@@ -9,6 +9,8 @@ Module Kit
     Public TreeFake As FakeTree
     ' The backend of BeginInput, whose Tree is TreeFake.
     Public InputFake As FakeInput
+    ' The backend of BeginMenus, whose Input is InputFake.
+    Public MenusFake As FakeMenus
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -58,18 +60,39 @@ Module Kit
         Server.SignalReady
     End Sub
 
+    ' A started, configured and ready server whose backend has commands and menus and takes
+    ' input, but has no element tree.
+    Public Sub BeginMenus()
+        Set MenusFake = New FakeMenus
+        Set InputFake = MenusFake.Input
+        Set TreeFake = InputFake.Tree
+        Set Backend = TreeFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(MenusFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
     Public Function Send(ByVal line As String) As Boolean
         Return Server.ReceiveLine(line)
     End Function
 
-    ' The member at a dotted path of a line's JSON, serialized; "" when it is absent.
+    ' The member at a dotted path of a line's JSON, serialized; "" when it is absent. A part that
+    ' is a number indexes an array, from 0.
     Public Function Field(ByVal line As String, ByVal path As String) As String
         Dim v As IaValue = IaJson.Parse(line)
         Dim p As Variant
         For Each p In Split(path, ".")
-            If v.Kind <> iaObject Then Return ""
-            Set v = v.Member(p)
-            If v Is Nothing Then Return ""
+            If v.Kind = iaArray And IsNumeric(p) Then
+                If CLng(p) < 0 Or CLng(p) >= v.Count Then Return ""
+                Set v = v.ItemAt(CLng(p))
+            Else
+                If v.Kind <> iaObject Then Return ""
+                Set v = v.Member(p)
+                If v Is Nothing Then Return ""
+            End If
         Next
         Return IaJson.Serialize(v)
     End Function

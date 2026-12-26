@@ -170,6 +170,10 @@ Class IaServer
     Private mElements As IaElements
     ' The input domain, when the backend implements IaInputSink; Nothing otherwise.
     Private mInput As IaInput
+    ' The command and menu domains, when the backend implements IaCommandTable and
+    ' IaMenuModel; Nothing otherwise.
+    Private mCommands As IaCommands
+    Private mMenus As IaMenus
 
     ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
     ' host has none.
@@ -265,6 +269,28 @@ Class IaServer
                 mInput.Init inputSink, tree, mElements, mClock
             End If
             For Each own In mInput.Methods()
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
+        ' the command and menu domains (IaMenu.twin), with menu.open, invoke and close when there
+        ' is input
+        Set mCommands = Nothing
+        If TypeOf mBackend Is IaCommandTable Then
+            Dim table As IaCommandTable = mBackend
+            Set mCommands = New IaCommands
+            mCommands.Init table, Me
+            For Each own In mCommands.Methods()
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
+        Set mMenus = Nothing
+        If TypeOf mBackend Is IaMenuModel Then
+            Dim model As IaMenuModel = mBackend
+            Set mMenus = New IaMenus
+            mMenus.Init model, mInput, mClock
+            For Each own In mMenus.Methods()
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
             Next
@@ -475,6 +501,10 @@ Class IaServer
         If mEnded Or mCalls.Count = 0 Then Exit Sub
         If Not mInput Is Nothing Then
             If mInput.Running Then mInput.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mMenus Is Nothing Then
+            If mMenus.Running Then mMenus.Tick
             If mEnded Then Exit Sub
         End If
         Dim now As Double = mClock.NowMs()
@@ -1030,6 +1060,18 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mCommands Is Nothing Then
+            If mCommands.Serves(c.Method) Then
+                mCommands.Handle c
+                Exit Sub
+            End If
+        End If
+        If Not mMenus Is Nothing Then
+            If mMenus.Serves(c.Method) Then
+                mMenus.Begin c
+                Exit Sub
+            End If
+        End If
         mBackend.Handle c
         Exit Sub
     Failed:
@@ -1159,6 +1201,7 @@ Class IaServer
 
     Private Sub EndConnection()
         mEnded = True
+        If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
         Dim c As IaCall
         For Each c In mCalls

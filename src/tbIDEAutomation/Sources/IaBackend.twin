@@ -11,7 +11,8 @@
 ' A backend may implement more beside IaIdeBackend, and the server then serves that domain
 ' itself: IaElementTree (IaElement.twin) for the element.* reads and element.wait, and
 ' IaInputSink (IaInput.twin) for input.*, with element.click, hover and scrollIntoView when it
-' has the tree too.
+' has the tree too; IaCommandTable (IaMenu.twin) for command.*; and IaMenuModel (IaMenu.twin)
+' for menu.bar and menu.items, with menu.open, invoke and close when it has the sink too.
 '
 ' The library checks configure's members and the requests of SPEC.md section 5.1 that change
 ' them before the backend sees any, and keeps them in IaServer.Config (IaConfig.twin), where the

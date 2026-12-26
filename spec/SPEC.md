@@ -110,10 +110,10 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches | `{selector}` |
+| `noSuchElement` | no element matches; no menu item has the name | `{selector}`; `{path}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element is gone | `{handle}` |
-| `notVisible` | the element is off screen or hidden and cannot be scrolled into view | `{handle}` |
+| `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item is not drawn | `{handle}`; `{path}` |
 | `zeroSize` | the element has no size | `{handle}` |
 | `covered` | another element is at the point | `{by: Node}` |
 | `landedElsewhere` | the press landed outside the target | `{on: Node}` |
@@ -122,7 +122,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `compilerDown` | the compiler is not running or is in Safe Mode | `{state}` |
 | `notIdle` | `requireIdle` was asked and the UI is not idle | `{pending}` |
 | `unknownCommand` | `command.execute` of an id the IDE has not | `{id}` |
-| `disabled` | the command, menu item or button is disabled | |
+| `disabled` | the command, menu item or button is disabled | `{id}` of a command; `{path}` of a menu item |
 | `licencePending`, `uiLocked` | `build.start` cannot be taken yet | |
 | `forbidden` | a capture would draw a forbidden pattern | `{pattern, text}` |
 | `refused` | the IDE declines on grounds of its own; `message` says which | |
@@ -416,19 +416,31 @@ win, and releases them after, in reverse. `input.key` `down` presses the modifie
 |---|---|
 | `command.list {}` | `{ commands: {id, caption, enabled, keys: string[]}[], version }` |
 | `command.get {id}` | `{ id, caption, enabled, keys }` or `unknownCommand` |
-| `command.execute {id, args?: any[]}` **A** | `{ dispatched: true }`; `unknownCommand`, `disabled` |
+| `command.execute {id, args?: any[]}` **A** | `{ dispatched: true }` once the command is posted to the IDE's queue; `unknownCommand`, `disabled` |
 | `menu.bar {}` | `{ items: MenuItem[] }` |
 | `menu.items {}` | `{ open: MenuItem[][] }`: each open menu's items, outermost first; empty when none is open |
-| `menu.open {path: string[]}` **A** | `{ items: MenuItem[] }` as a user would: a press on the bar item, a hover on each submenu item |
-| `menu.invoke {path: string[]}` **A** | `{}`: `menu.open` then a click on the last |
-| `menu.close {}` **A** | `{}` |
+| `menu.open {path: string[], waitMs?: int}` **A** | `{ items: MenuItem[] }`, the last menu opened, as a user would: a press on the bar item, a hover on each submenu item |
+| `menu.invoke {path: string[], waitMs?: int}` **A** | `{}`: `menu.open` of all but the last name, then a click on the last item |
+| `menu.close {}` **A** | `{}` once no menu is open: Escape, once for each open menu |
 
 ```
 MenuItem = { text, enabled, checked?: boolean, keys?: string, submenu: boolean, separator: boolean, bounds: Rect | null, id?: string, command?: string }
 ```
 
+`path` names items by their `text`, with the white space at both ends removed, case included;
+a separator matches no name. `path[0]` is an item of the menu bar, and each later name is an
+item of the menu the one before opened. `menu.open` and `menu.invoke` first close every open
+menu, as `menu.close` does. Each item is moved onto at the centre of its `bounds`; the bar item
+is pressed and released there with the left button, and the last item of `menu.invoke` is
+clicked there. Every item but the last of `menu.invoke` must have a submenu, or the request
+fails `invalidParams` with `member: "path"`. Within `waitMs` (default 5000) of the request's
+start each item must be found, enabled and drawn, and each menu must open, or close for
+Escape; when one is not, the request fails with the reason it last found: `noSuchElement`,
+`disabled` or `notVisible` with `{path}`, the names up to the item; or `refused` when a menu
+did not open (with `{path}` up to its item) or did not close.
+
 A context menu is opened with `input.pointer {action: "click", button: "right"}` and read with
-`menu.items`.
+`menu.items`; `menu.close` closes it.
 
 | event | params |
 |---|---|

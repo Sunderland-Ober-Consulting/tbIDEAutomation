@@ -1,0 +1,305 @@
+' The command and menu domains over a backend's command table and menu model (SPEC.md section
+' 5.4): the reads, command.execute's checks, and menu.open, menu.invoke and menu.close as input.
+' FakeMenus (Fakes.twin) describes the menus.
+
+[TestFixture]
+Module MenuTests
+    Private Function Steps() As String
+        Return Kit.InputFake.TakeSteps()
+    End Function
+
+    Private Function Lines(ParamArray parts() As Variant) As String
+        Dim s As String
+        Dim p As Variant
+        For Each p In parts
+            If Len(s) > 0 Then s = s & vbLf
+            s = s & p
+        Next
+        Return s
+    End Function
+
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}")
+        Kit.Send "{""id"":1,""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' A MenuItem's JSON with no keys, id or command.
+    Private Function ItemJson(ByVal t As String, ByVal x As Long, ByVal y As Long, ByVal w As Long, ByVal h As Long, _
+            Optional ByVal submenu As Boolean = False) As String
+        Return "{""text"":""" & t & """,""enabled"":true,""submenu"":" & LCase$(CStr(submenu)) & ",""separator"":false," & _
+            """bounds"":{""x"":" & x & ",""y"":" & y & ",""w"":" & w & ",""h"":" & h & "}}"
+    End Function
+
+    Private Function ClickAt(ByVal at As String) As String
+        Return Lines("move " & at, "down left 1 " & at, "up left 1 " & at)
+    End Function
+
+    Private Function Escape() As String
+        Return Lines("key down Escape Escape 27", "key up Escape Escape 27")
+    End Function
+
+    [TestCase]
+    Public Sub Capabilities_ATableAndAModelWithInputAddTheirMethods()
+        Kit.BeginMenus
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """input.lastPress"",""command.list"",""command.get"",""command.execute""," & _
+            """menu.bar"",""menu.items"",""menu.open"",""menu.invoke"",""menu.close""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """element.") = 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub CommandList_AnswersEveryCommandWithTheViewsVersion()
+        Kit.BeginMenus
+        Request "command.list"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""commands"":[{""id"":""tbBuild_Build"",""caption"":""Build"",""enabled"":true,""keys"":[""Ctrl+F7""]}," & _
+            "{""id"":""tbDebug_Stop"",""caption"":""Stop"",""enabled"":false,""keys"":[]}],""version"":0}}", Kit.Sink.LastLine
+        Kit.Server.Changed "command.list"
+        Request "command.list"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub CommandGet_AnswersOneOrUnknownCommand()
+        Kit.BeginMenus
+        Request "command.get", "{""id"":""tbBuild_Build""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""id"":""tbBuild_Build"",""caption"":""Build"",""enabled"":true,""keys"":[""Ctrl+F7""]}}", Kit.Sink.LastLine
+        Request "command.get", "{""id"":""tbNope""}"
+        Assert.Strict.AreEqual "unknownCommand", Kit.LastCode()
+        Assert.Strict.AreEqual "{""id"":""tbNope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "command.get"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub CommandExecute_DispatchesWithItsArgs()
+        Kit.BeginMenus
+        Request "command.execute", "{""id"":""tbBuild_Build""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""dispatched"":true}}", Kit.Sink.LastLine
+        Request "command.execute", "{""id"":""tbBuild_Build"",""args"":[1,""a""]}"
+        Assert.Strict.AreEqual 2, Kit.MenusFake.Executed.Count
+        Assert.Strict.AreEqual "tbBuild_Build []", Kit.MenusFake.Executed(1)
+        Assert.Strict.AreEqual "tbBuild_Build [1,""a""]", Kit.MenusFake.Executed(2)
+    End Sub
+
+    [TestCase]
+    Public Sub CommandExecute_RefusesADisabledCommandAndBadArgs()
+        Kit.BeginMenus
+        Request "command.execute", "{""id"":""tbDebug_Stop""}"
+        Assert.Strict.AreEqual "disabled", Kit.LastCode()
+        Assert.Strict.AreEqual "{""id"":""tbDebug_Stop""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "command.execute", "{""id"":""tbBuild_Build"",""args"":1}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "command.execute", "{""id"":""tbNope""}"
+        Assert.Strict.AreEqual "unknownCommand", Kit.LastCode()
+        Assert.Strict.AreEqual 0, Kit.MenusFake.Executed.Count
+    End Sub
+
+    [TestCase]
+    Public Sub MenuBar_AnswersTheBarsItems()
+        Kit.BeginMenus
+        Request "menu.bar"
+        Assert.Strict.AreEqual "[" & ItemJson("File", 0, 0, 40, 20, True) & "," & ItemJson("Edit", 40, 0, 40, 20, True) & "," & _
+            Replace$(ItemJson("Help", 80, 0, 40, 20, True), """enabled"":true", """enabled"":false") & "," & _
+            ItemJson("Run", 120, 0, 40, 20) & "]", Kit.Field(Kit.Sink.LastLine, "result.items")
+    End Sub
+
+    [TestCase]
+    Public Sub MenuItems_IsEmptyWithNoMenuOpen()
+        Kit.BeginMenus
+        Request "menu.items"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""open"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub MenuItems_WritesEveryMemberOfAnItem()
+        Kit.BeginMenus
+        Kit.MenusFake.Opened.Add "File"
+        Kit.MenusFake.Opened.Add "Edit"
+        Request "menu.items"
+        Assert.Strict.AreEqual "{""text"":""New"",""enabled"":true,""keys"":""Ctrl+N"",""submenu"":false,""separator"":false," & _
+            """bounds"":{""x"":0,""y"":20,""w"":100,""h"":20},""id"":""menu.file.new"",""command"":""tbFile_New""}", _
+            Kit.Field(Kit.Sink.LastLine, "result.open.0.0")
+        Assert.Strict.AreEqual "{""text"":"""",""enabled"":true,""submenu"":false,""separator"":true,""bounds"":{""x"":0,""y"":40,""w"":100,""h"":4}}", _
+            Kit.Field(Kit.Sink.LastLine, "result.open.0.1")
+        Assert.Strict.AreEqual "{""text"":""Hidden"",""enabled"":true,""submenu"":false,""separator"":false,""bounds"":null}", _
+            Kit.Field(Kit.Sink.LastLine, "result.open.0.4")
+        Assert.Strict.AreEqual "{""text"":""Word wrap"",""enabled"":true,""checked"":true,""submenu"":false,""separator"":false," & _
+            """bounds"":{""x"":40,""y"":40,""w"":100,""h"":20}}", Kit.Field(Kit.Sink.LastLine, "result.open.1.1")
+    End Sub
+
+    [TestCase]
+    Public Sub Open_PressesTheBarItemAndAnswersItsMenu()
+        Kit.BeginMenus
+        Request "menu.open", "{""path"":[""File""]}"
+        Assert.Strict.AreEqual ClickAt("20,10"), Steps()
+        Assert.Strict.AreEqual "File", Kit.MenusFake.OpenText()
+        Assert.Strict.AreEqual ItemJson("Recent", 0, 44, 100, 20, True), Kit.Field(Kit.Sink.LastLine, "result.items.2")
+    End Sub
+
+    [TestCase]
+    Public Sub Open_MovesOntoEachSubmenuItem()
+        Kit.BeginMenus
+        Request "menu.open", "{""path"":[""File"",""Recent""]}"
+        Assert.Strict.AreEqual Lines(ClickAt("20,10"), "move 50,54"), Steps()
+        Assert.Strict.AreEqual "File | File>Recent", Kit.MenusFake.OpenText()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""items"":[" & ItemJson("One", 100, 44, 100, 20) & "," & _
+            ItemJson("Two", 100, 64, 100, 20) & "]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Open_ClosesTheMenusOpenFirst()
+        Kit.BeginMenus
+        Request "menu.open", "{""path"":[""File"",""Recent""]}"
+        Steps
+        Request "menu.open", "{""path"":[""Edit""]}"
+        Assert.Strict.AreEqual Lines(Escape(), Escape(), ClickAt("60,10")), Steps()
+        Assert.Strict.AreEqual "Edit", Kit.MenusFake.OpenText()
+    End Sub
+
+    [TestCase]
+    Public Sub Open_WaitsForASubmenuThatOpensLater()
+        Kit.BeginMenus
+        Kit.MenusFake.DelaySubmenus = True
+        Dim before As Long = Kit.Sink.Count
+        Request "menu.open", "{""path"":[""File"",""Recent""]}"
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.Clock.Now = 1500
+        Kit.Server.Tick
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.MenusFake.OpenPending
+        Kit.Server.Tick
+        Assert.Strict.AreEqual ItemJson("Two", 100, 64, 100, 20), Kit.Field(Kit.Sink.LastLine, "result.items.1")
+    End Sub
+
+    [TestCase]
+    Public Sub Open_FailsWhenTheSubmenuDoesNotOpenInTime()
+        Kit.BeginMenus
+        Kit.MenusFake.DelaySubmenus = True
+        Dim before As Long = Kit.Sink.Count
+        Request "menu.open", "{""path"":[""File"",""Recent""],""waitMs"":100}"
+        Kit.Clock.Now = 1099
+        Kit.Server.Tick
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.Clock.Now = 1100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":[""File"",""Recent""]}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
+    Public Sub Open_FailsOnAnItemNotFoundDisabledOrWithoutSubmenu()
+        Kit.BeginMenus
+        Request "menu.open", "{""path"":[""File"",""Nope""],""waitMs"":0}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":[""File"",""Nope""]}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "menu.open", "{""path"":[""Help""],""waitMs"":0}"
+        Assert.Strict.AreEqual "disabled", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":[""Help""]}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "menu.open", "{""path"":[""File"",""Exit""]}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """path""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Open_WaitsForAnItemUntilWaitMs()
+        Kit.BeginMenus
+        Dim before As Long = Kit.Sink.Count
+        Request "menu.open", "{""path"":[""File"",""Nope""],""waitMs"":50}"
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.Clock.Now = 1050
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Open_ChecksThePath()
+        Kit.BeginMenus
+        Request "menu.open"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "menu.open", "{""path"":[]}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "menu.open", "{""path"":[""File"",""""]}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "menu.open", "{""path"":[""File"",1]}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "menu.open", "{""path"":[""File""],""waitMs"":-1}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Invoke_ClicksTheLastItem()
+        Kit.BeginMenus
+        Request "menu.invoke", "{""path"":[""File"",""Recent"",""Two""]}"
+        Assert.Strict.AreEqual Lines(ClickAt("20,10"), "move 50,54", ClickAt("150,74")), Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "File>Recent>Two", Kit.MenusFake.Invoked(1)
+        Assert.Strict.AreEqual "", Kit.MenusFake.OpenText()
+    End Sub
+
+    [TestCase]
+    Public Sub Invoke_ClicksABarItemOfOne()
+        Kit.BeginMenus
+        Request "menu.invoke", "{""path"":[""Run""]}"
+        Assert.Strict.AreEqual ClickAt("140,10"), Steps()
+        Assert.Strict.AreEqual "Run", Kit.MenusFake.Invoked(1)
+    End Sub
+
+    [TestCase]
+    Public Sub Invoke_FailsOnAnItemNotDrawnOrDisabled()
+        Kit.BeginMenus
+        Request "menu.invoke", "{""path"":[""File"",""Hidden""],""waitMs"":0}"
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Request "menu.invoke", "{""path"":[""Edit"",""Undo""],""waitMs"":0}"
+        Assert.Strict.AreEqual "disabled", Kit.LastCode()
+        Assert.Strict.AreEqual 0, Kit.MenusFake.Invoked.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Invoke_KeepsTheLastPress()
+        Kit.BeginMenus
+        Request "menu.invoke", "{""path"":[""File"",""Exit""]}"
+        Request "input.lastPress"
+        Assert.Strict.AreEqual "{""x"":50,""y"":74}", Kit.Field(Kit.Sink.LastLine, "result.at")
+    End Sub
+
+    [TestCase]
+    Public Sub Invoke_WaitsForAHeldStep()
+        Kit.BeginMenus
+        Kit.InputFake.HoldSteps = True
+        Request "menu.invoke", "{""path"":[""Run""]}"
+        Assert.Strict.AreEqual 1, Kit.InputFake.Held.Count
+        Kit.Server.Tick
+        Assert.Strict.AreEqual 1, Kit.InputFake.Held.Count
+        Dim i As Long
+        For i = 1 To 3
+            Kit.InputFake.Held(i).Done
+        Next
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Close_PressesEscapeForEachMenu()
+        Kit.BeginMenus
+        Kit.MenusFake.Opened.Add "File"
+        Kit.MenusFake.Opened.Add "File>Recent"
+        Request "menu.close"
+        Assert.Strict.AreEqual Lines(Escape(), Escape()), Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "menu.close"
+        Assert.Strict.AreEqual "", Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Close_FailsWhenEscapeClosesNothing()
+        Kit.BeginMenus
+        Kit.MenusFake.EscapeIgnored = True
+        Kit.MenusFake.Opened.Add "File"
+        Request "menu.close"
+        Assert.Strict.AreEqual Escape(), Steps()
+        Kit.Clock.Now = 6000
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+End Module
