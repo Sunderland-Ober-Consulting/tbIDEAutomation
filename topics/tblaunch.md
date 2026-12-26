@@ -32,6 +32,24 @@ documentation repository's client for it is `scripts/lib/tb-ide-control.mjs`.
 Its semantic events are what this protocol keeps. Its `cdp` op, a script host by another name, is
 what this protocol replaces with named requests (`spec/DESIGN.md`, section 12).
 
+**The channel stays until the documentation's tools are on the protocol** (owner, 2026-12-26).
+The documentation repository reaches it only when a run asks for it: a lane given a
+`pipeLauncher` (`scripts/lib/tb-lane.mjs`, `scripts/lib/tb-ide-control.mjs`), which
+`shoot_docs --pipe-launcher`, `shot_ab --pipe-launcher` and `shot_review`'s pipe option set;
+`scripts/lib/tblaunch-install.mjs` finds the installed tblaunch and its client module. Every other
+run uses the DevTools port. That repository's session finds that screenshotting loses nothing
+without the channel (2026-12-26). tbLauncher's own jobs still use it: `jobs/docs-shots-pipe.job.json`
+and `jobs/pipe-order.job.json` run the documentation's `shoot_docs --pipe-launcher`, through
+`experiments/docs-shots/setups-run.mjs --pipe`. Its session finds neither needed as a check on
+tblaunch (2026-12-26). But tblaunch's own tests and probes start `ide --control`: the `webview-ide`
+`control-*` units, `window-toggle`, `control-pipe`, `control-crash`, `compiler-race` and the
+other probes, `control-lanes` and `fold-hold`, and the refusal cases of `landing`. So the order is:
+1. tblaunch's session gives up the two jobs;
+2. the documentation's tools drop `--pipe-launcher` and their pipe client;
+3. tblaunch drops `--control`, once its own tests and probes drive the IDE over the protocol, or
+   are retired. That changes tblaunch's channel code (`IdeControl.twin` and the option's
+   handling), since the protocol's front end serves a pipe too.
+
 ## Working with its session
 
 - **tblaunch's session (`tbLauncher-10`) makes every change to tblaunch**, on the owner's word.

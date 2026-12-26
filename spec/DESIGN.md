@@ -852,31 +852,48 @@ against eleven of our lanes.
 
 ### The split
 
+*Decision 20 (owner, 2026-12-26) gave it this shape; "The compiler link, and the backends" below
+has the reasons.*
+
 ```
 tbIDEAutomation (library, twinBASIC, a repository of its own)
   Protocol      lines, envelopes, ids, errors, seq, subscriptions, limits
   Dispatch      method registry, capability list, hello/configure/ready, timeouts, the one-action rule
   Model         the node and view types and their JSON; selectors; handles
-  Settle        the idle conditions as a state machine fed by the backend; versions; wait.*
+  Settle        the idle conditions as a state machine fed by the backend and CompilerLink;
+                versions; wait.*
   Substitute    the find/replace and forbidden rules over text runs
   Capture       the capture requests' validation and results (the pixels come from the backend)
-  IAutomationBackend   what a UI has to give: enumerate the tree, hit-test, inject input, run a
-                       command, read each view, raster/vector a subtree, report idle state, raise
-                       the events, answer dialogs
-tblaunch (the owner's launcher repository)
-  WebViewBackend : IAutomationBackend   over its WebView2 (DevTools protocol in process) and its
-                   page readers (the `tb-std` code), hostAppObject and the relay
+  CompilerLink  decodes the compiler's channels; the compile rounds, pending requests, edit
+                versions; the compile, tap and process events; held answers
+  ICompilerFeed        what a transport gives CompilerLink
+  IIdeBackend          what a UI gives: the tree, hit-testing, input, commands, the views, raster
+                       and vector capture of a subtree, the UI's idle state and events, dialogs,
+                       and the IDE's own actions on its compiler
+  IIdeBackendFactory   a name, and Create(options) returning an IIdeBackend
+tbLauncher (the owner's launcher repository): the front end and every backend
+  tblaunch      reads the command line, picks a factory (--backend <name>), creates the backend,
+                feeds CompilerLink from its relay, and hands both to the library
+  WebView backend      stand-alone: tblaunch's IDE mode, hosting the IDE's pages itself in a
+                       WebView2 of its own, with hostAppObject and the page readers
+  twinBASIC.exe backend   hosts the IDE in the shipped twinBASIC.exe and automates it from
+                       outside; only if time allows
+  scripted backend     no IDE behind it, with a scripted ICompilerFeed; for testing the library
+                       and the conformance suite
 Wayne's IDE
-  SkiaBackend : IAutomationBackend      over his framework
+  SkiaBackend : IIdeBackend   over his framework, created directly; feeds CompilerLink from his
+                       own compiler client
 ```
 
 Why the library is a repository of its own (owner): the spec, the library and the conformance
 suite travel together to Wayne, a change to the protocol is one commit there, and neither the
 documentation repository nor tblaunch owns it. tblaunch already compiles two trees of the
 documentation repository (`scripts/impexp/`, `scripts/broker/`) from a path it is given, so the
-pattern of consuming a library by path exists. Why the backend lives in tblaunch: it is
-tblaunch's internals (the WebView2, `hostAppObject`, the relay) that it drives, and that is the
-launcher session's code to change, on the owner's word. **tblaunch is to become public, in a
+pattern of consuming a library by path exists. Why the backends live in the tbLauncher
+repository: the WebView backend is tblaunch's IDE mode (the WebView2, `hostAppObject`, the page
+server), the relay that feeds `CompilerLink` is tblaunch's, and that is the launcher session's code
+to change, on the owner's word; and one repository for the front end and every backend adds no
+new repository (owner, 2026-12-26). **tblaunch is to become public, in a
 repository of its own without `peload`** (owner, D9), so the arrangement must not assume any
 of today's layouts: the library is consumed by a path tblaunch is *given* at build time (a
 checkout of the `tbIDEAutomation` repository, or the `.twinpack` built from it), and nothing in
@@ -904,25 +921,25 @@ is `cdp`, a script host by another name. The port of each tool is then: replace 
 ### What is reusable and what is throwaway
 
 Reusable by Wayne, by construction: the library (every line of it is backend-agnostic, which
-the suite proves by running the same tests against both backends), `SPEC.md`, the conformance
-suite, and the Node client. Throwaway: `WebViewBackend`, every page reader in it (today's
-`tb-std.js` and our `scripts/lib` page code), and the CDP capture path. The ratio is the test of
+the suite proves by running the same tests against both backends), `CompilerLink` in it, since
+the compiler interface stays, `SPEC.md`, the conformance suite, and the Node client. Throwaway:
+the WebView backend, every page reader in it (today's `tb-std.js` and our `scripts/lib` page
+code), the twinBASIC.exe backend if it is written, and the CDP capture path. The ratio is the test of
 the design: if most of the code written is backend, the API leaked the page.
 
-### Proposed: the compiler link, and the backend as a package of its own
+### The compiler link, and the backends
 
-*Proposed on 2026-12-25 from two remarks of the owner. Not taken: decision 20 in section 13 is the
-question, and until it is taken "The split" above stands.*
+*Decision 20, taken (owner, 2026-12-26). "The split" above is its result.*
 
 **What prompts it.** First, the backend has two parts: the IDE's UI, and the link between the IDE
 and its compiler. Wayne keeps the compiler interface in the new IDE (owner), so the second part
 stays as it is, and only the first changes. A launcher can still place itself between the IDE and
-the compiler, as tblaunch does today. Second, the owner wants the `WebViewBackend` out of
-tblaunch, in a package of its own, with tblaunch choosing a backend through a factory.
+the compiler, as tblaunch does today. Second, the owner wants the backend apart from tblaunch's
+front end, with tblaunch choosing a backend through a factory.
 
-**What the split above files in the wrong place.** It puts under `IAutomationBackend` everything
-the IDE learns from the traffic with its compiler, because tblaunch's relay is where that traffic
-passes today, and "What is reusable and what is throwaway" then counts it as throwaway. Much of
+**What a single backend interface files in the wrong place.** One `IAutomationBackend` would take in
+everything the IDE learns from the traffic with its compiler, because tblaunch's relay is where
+that traffic passes today, and all of it would then count as throwaway. Much of
 `SPEC.md` comes from that traffic and from nothing in the UI:
 
 | What the traffic gives | `SPEC.md` |
@@ -940,29 +957,19 @@ The library holds it once, the conformance suite checks it against both IDEs, an
 not write it again. What stays with the UI is what the IDE decides: Safe Mode
 (`compiler.safeMode`), when to restart, which target to build for, and when to start a build.
 
-**The proposed split.**
+**The library's half in detail.**
 
 ```
-tbIDEAutomation (library)
-  Protocol, Dispatch, Model, Settle, Substitute, Capture      as in "The split" above
-  CompilerLink   decodes the channels (root, fs, language, debugger; formImage and liveBackup
-                 pass through it too, and the tap reports the first four); keeps the compile rounds,
-                 the pending requests and the edit versions; feeds Settle; raises the compile,
-                 tap and process events; holds answers for test.holdResponse
-  ICompilerFeed  what a transport gives CompilerLink: each frame in either direction with its
-                 channel, the compiler process starting and ending, holding and releasing an answer
-  IIdeBackend    what a UI gives: IAutomationBackend less the compiler. The tree, hit-testing,
-                 input, commands, the views, raster and vector capture of a subtree, the UI's idle
-                 state, the UI's events, dialogs; and the IDE's own actions on its compiler
-                 (compiler.restart, compiler.setTarget, build.start, Safe Mode)
-  IIdeBackendFactory   a name, and Create(options) returning an IIdeBackend
-WebView backend (a package of its own)
-  WebViewBackend : IIdeBackend, and its factory: the WebView2, hostAppObject, the page readers
-tblaunch
-  reads the command line, picks a factory (--backend <name>), creates the backend, feeds
-  CompilerLink from its relay, and hands both to the library
-Wayne's IDE
-  SkiaBackend : IIdeBackend, created directly; feeds CompilerLink from its own compiler client
+CompilerLink   decodes the channels (root, fs, language, debugger; formImage and liveBackup
+               pass through it too, and the tap reports the first four); keeps the compile rounds,
+               the pending requests and the edit versions; feeds Settle; raises the compile,
+               tap and process events; holds answers for test.holdResponse
+ICompilerFeed  what a transport gives CompilerLink: each frame in either direction with its
+               channel, the compiler process starting and ending, holding and releasing an answer
+IIdeBackend    a single backend interface less the compiler. The tree, hit-testing, input,
+               commands, the views, raster and vector capture of a subtree, the UI's idle state,
+               the UI's events, dialogs; and the IDE's own actions on its compiler
+               (compiler.restart, compiler.setTarget, build.start, Safe Mode)
 ```
 
 **Who feeds CompilerLink.** Both ways use the same interface.
@@ -979,7 +986,7 @@ Wayne's IDE
 
 **The process that serves the pipe holds both halves.** If a launcher held `CompilerLink` and the
 IDE held `IIdeBackend` in another process, one of them would pass the other's requests on, and
-merge its events and idle conditions across the processes. The proposal does not do that.
+merge its events and idle conditions across the processes. The split does not do that.
 tblaunch holds both halves, since it hosts the page and relays the frames. A launcher between
 Wayne's IDE and its compiler serves tooling only (logging, fault injection, recording the
 traffic), and does not serve the automation pipe.
@@ -990,26 +997,44 @@ describing what the IDE reports and never the wire, so a change to the wire chan
 `CompilerLink` alone. The tap events carry methods and bodies as the wire has them, as decision 19
 already says.
 
-**The backend as a package.** The WebView backend is not an adapter. It is the WebView2 host: the
-WebView2, `hostAppObject`, the page server and the page readers. Moving it out of tblaunch moves
-tblaunch's IDE mode into the package. The relay stays in tblaunch, because `tblaunch serve` uses
-it too; in IDE mode it is the `ICompilerFeed`. The other arrangement, a package that calls back
+**The backends, and where they live.** The WebView backend is not an adapter. It is the
+WebView2 host: the WebView2, `hostAppObject`, the page server and the page readers, which is
+tblaunch's IDE mode today. The relay stays in tblaunch's front end, because `tblaunch serve` uses
+it too; in IDE mode it is the `ICompilerFeed`. The other arrangement, a backend that calls back
 into a host interface tblaunch implements, needs two interfaces kept in step, with the page
-knowledge split across them; the proposal does not take it. The package is thrown away later and
-this repository goes to Wayne, so the package lives in the tbLauncher repository or in a
-repository of its own; **asks the launcher session**.
+knowledge split across them; the split does not take it. **The tbLauncher repository carries the
+front end and every backend** (owner, 2026-12-26), so that the move adds no repository; how it
+arranges them is the launcher session's. This repository goes to Wayne and holds no backend.
 
-**Two backends in tblaunch during the move.** The factory lets tblaunch carry more than one
-backend, chosen by `--backend`. A `SkiaBackend` cannot be one of them: it runs inside Wayne's IDE,
-over his framework. The candidates:
+The factory lets tblaunch carry more than one backend, chosen by `--backend`. A `SkiaBackend`
+cannot be one of them: it runs inside Wayne's IDE, over his framework. The backends (owner,
+2026-12-26):
 
-1. *The `--control` channel kept beside the protocol*, over the same WebView2, so that a tool's
-   protocol run and its CDP run compare on the same IDE (the porting order below). This is a
-   second front end over one backend, not a second backend, and the factory does not need it.
-2. *A backend for the shipped `twinBASIC.exe` over its DevTools port*: the seat weighed and set
-   aside in "The three seats, weighed".
-3. *A scripted backend with no IDE behind it*, with a scripted feed for `CompilerLink`, for the
-   library's own tests and for testing the conformance suite itself.
+1. *The WebView backend*, stand-alone: tblaunch hosts the IDE's pages itself, as its IDE mode
+   does today.
+2. *A twinBASIC.exe backend*: the shipped `twinBASIC.exe` hosts the IDE, and the backend
+   automates it from outside, over its DevTools port, the seat weighed and set aside in "The
+   three seats, weighed". A secondary concern: written only if time allows.
+3. *A scripted backend with no IDE behind it*, with a scripted `ICompilerFeed`, for the library's
+   own tests and for testing the conformance suite itself.
+
+**The `--control` channel stays until the documentation's tools are on the protocol.** It is a
+second front end over the WebView backend, not a backend, and the factory does not need it. The
+documentation repository's screenshot tools can run over it (`shoot_docs --pipe-launcher`,
+`shot_ab`, `shot_review`), and it is not taken away from them before they are ported to the
+protocol over tblaunch's implementation (owner, 2026-12-26). The documentation repository's
+session finds that its tools lose nothing without it (2026-12-26): no published picture or
+comparison depends on it, and the port gives the same pictures. The channel's one advantage, the
+settings script put in before the page loads, costs reliability under load if it goes, not
+correctness, since a setup whose page ran no hook fails and is retried. tbLauncher's two jobs
+that run `shoot_docs --pipe-launcher` (`docs-shots-pipe`, `pipe-order`) are not needed as a check
+on tblaunch either, its session finds. But tblaunch's own tests and probes drive the IDE over
+`--control`: the `webview-ide` control units, `window-toggle`, `control-lanes`, `compiler-race`
+and the other probes beside a raw compiler client. So the order is: those two jobs go, the
+documentation's tools drop the pipe, and tblaunch drops `--control` only once its own tests and
+probes drive the IDE over the protocol, or are retired. The protocol's front end in tblaunch
+serves a pipe as `--control` does, so dropping `--control` changes tblaunch's channel code; it is
+not a deletion alone.
 
 **What it changes in the count of reusable code.** `CompilerLink` moves from throwaway to
 reusable, and the throwaway part shrinks to the UI half of the WebView backend. By the ratio test
@@ -1017,14 +1042,13 @@ of "What is reusable and what is throwaway", the split improves.
 
 **What it asks of others.**
 
-- Of the launcher session, on the owner's word: tblaunch's IDE mode moved into a package, its
-  relay offered as an `ICompilerFeed`, and the `--backend` switch.
+- Of the launcher session, on the owner's word: tblaunch's IDE mode made the WebView backend,
+  its relay offered as an `ICompilerFeed`, the `--backend` switch, and the scripted backend.
 - Of Wayne: a hook at his compiler client's send and receive, and `compiler.client` (decision 21;
   section 14).
 
-**If it is taken**, it replaces "The split" and changes "What is reusable and what is throwaway",
-decision 9, and the "The split" decision in `WIP.md`. `SPEC.md` does not change: the one thing
-it needed, a compiler the client provides, is decision 21, taken.
+`SPEC.md` does not change: the one thing the split needed, a compiler the client provides, is
+decision 21.
 
 ### Checking it: the conformance suite and the ports
 
@@ -1049,7 +1073,7 @@ it needed, a compiler the client provides, is decision 21, taken.
 ## 13. Decisions for the owner
 
 Each with the recommendation above. **All taken on 2026-12-25 as recommended, except 4, 7, 9
-and 14, changed as each says, and 20, which is open; the owner took 21, added later the same day** (recorded in this repository's `WIP.md`, "Decisions"). The
+and 14, changed as each says; the owner took 21, added later the same day, and 20, with changes, on 2026-12-26** (recorded in this repository's `WIP.md`, "Decisions"). The
 ones marked **asks the launcher session** need that session's work and so the owner's word to it
 (any change to tblaunch is made by that session, never by us).
 
@@ -1082,7 +1106,8 @@ ones marked **asks the launcher session** need that session's work and so the ow
    without `peload`; the library is consumed by a given path, never today's layout (section 12).
    **Then changed again (owner):** the library, `tbIDEAutomation`, and the bridge,
    `tbSkiaSVGInterop`, are each a repository of their own, not folders of the documentation
-   repository; the specification and this file are in the first.
+   repository; the specification and this file are in the first. **Then changed by decision
+   20:** the backends live in the tbLauncher repository, behind a factory tblaunch picks from.
 10. **A `test.*` domain of six named hooks (section 10) for the states no action reaches;
     nothing else of the page's internals.** Recommended: yes, those six, each listed in the
     spec; any refused means the picture or lane that needs it is taken another way or dropped.
@@ -1111,11 +1136,13 @@ ones marked **asks the launcher session** need that session's work and so the ow
     the IDE's own calls to its compiler**, the add-in SDK having none. Recommended: yes.
 19. **The compiler's request/response tap is a subscribable event; the raw endpoints are a
     test hook.** Recommended: yes.
-20. **The compiler link in the library, and the WebView backend as a package of its own that
-    tblaunch picks through a factory** (section 12, "Proposed: the compiler link, and the backend
-    as a package of its own"). Recommended: yes. **Asks the launcher session.** Open: which
-    second backend, if any, tblaunch carries during the move, and where the WebView backend's
-    package lives.
+20. **The compiler link in the library, and the backends behind a factory that tblaunch picks
+    from** (section 12, "The compiler link, and the backends"). Recommended: yes. **Asks the
+    launcher session.** **Taken (owner, 2026-12-26)**, with the two open questions answered: the
+    tbLauncher repository carries the front end and every backend, so no repository is added; the
+    backends are the stand-alone WebView backend, a twinBASIC.exe backend only if time allows,
+    and a scripted backend for testing; the `--control` channel stays until the documentation's
+    tools are on the protocol.
 21. **The client chooses, in `configure`, whether the IDE starts its own compiler or connects to
     one the client provides** (`SPEC.md` section 3.2, and section 5.9, "A compiler the client
     provides"; capability `compiler.client`). **Taken (owner, 2026-12-25).** A stand-in compiler
@@ -1138,7 +1165,7 @@ IDE's bitness is not part of the API; the page-loadable module rule ends with th
 at the port, on the owner's word (section 12). `tbSkiaSVGInterop` is a repository of its own
 (owner). An add-in's process seeing the fake registry is a specified goal, `registry.addins`,
 implemented later (owner; section 4). The `web` domain stays, read-only as the spec writes it
-(owner). Decision 20 is open.
+(owner). Decision 20 is taken, with its two open questions answered (owner, 2026-12-26).
 
 For Wayne, once the owner sends the spec:
 

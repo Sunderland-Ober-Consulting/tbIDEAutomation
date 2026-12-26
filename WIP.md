@@ -45,16 +45,22 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **Dogfood: the protocol is implemented on top of the current IDE, in twinBASIC.** That shows the
   protocol is complete, since the documentation's tools have to run on it, and gives Wayne a
   whole, working implementation to take and adapt to his framework and Skia.
-- **The split.** `tbIDEAutomation` is a twinBASIC library that does not depend on the UI under it
-  (protocol, dispatch, model types, settling, substitution), with a backend interface. The backend
-  for the current IDE, a `WebViewBackend`, lives in **tblaunch**, which already hosts the IDE's page
-  in a WebView2 of its own, implements its host object, relays the compiler's sockets and serves a
-  client-named pipe. tblaunch is given this library's path; it does not assume a layout. Wayne gets
-  the library, `SPEC.md` and the conformance suite, and writes a Skia backend. **A revision is
-  proposed and not taken** (`spec/DESIGN.md` section 12, "Proposed: the compiler link, and the
-  backend as a package of its own"; decision 20): the compiler link moves into the library, and
-  the `WebViewBackend` leaves tblaunch for a package of its own, which tblaunch picks through a
-  factory.
+- **The split** (`spec/DESIGN.md` section 12; decision 20, taken 2026-12-26).
+  `tbIDEAutomation` is a twinBASIC library that does not depend on the UI under it: protocol,
+  dispatch, model types, settling, substitution, and the compiler link (`CompilerLink`, fed
+  through an `ICompilerFeed`), since Wayne keeps the compiler interface. A UI gives it an
+  `IIdeBackend`, made by an `IIdeBackendFactory`. **The tbLauncher repository carries the front
+  end and every backend**, so that no repository is added: tblaunch picks a backend with
+  `--backend`, feeds `CompilerLink` from its relay, and is given this library's path, never a
+  layout. The backends are the stand-alone WebView backend (tblaunch's IDE mode, hosting the
+  IDE's pages itself), a twinBASIC.exe backend that automates the shipped IDE from outside, only
+  if time allows, and a scripted backend for testing. Wayne gets the library, `SPEC.md` and the
+  conformance suite, and writes a Skia backend.
+- **tblaunch's `--control` channel stays until the documentation's tools are on the protocol**,
+  since the screenshot tools run over it. The documentation's tools lose nothing without it, and
+  tbLauncher's two jobs that run them over it (`docs-shots-pipe`, `pipe-order`) are not needed;
+  but tblaunch's own tests and probes drive the IDE over `--control`, so the channel goes only once
+  they run over the protocol, or are retired.
 - **Settings.** Isolation by a profile folder (`--profile`). The licence is read from the registry
   by default, but the client may give the registry's contents as a JSON structure when it connects
   the pipe, and the IDE then reads and writes that instead; the library keeps such a fake registry
@@ -75,7 +81,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   21). A stand-in compiler serves Wayne's own testing, and lets a launcher stand between the IDE
   and its compiler.
 - **Every recommendation of `spec/DESIGN.md` section 13, decisions 1 to 19, was taken**, with the
-  changes above. Decision 20 is proposed and open.
+  changes above. Decision 20 was taken on 2026-12-26, as the split above says.
 - **The specification is not published, and does not go to Wayne, until both hold**: the
   implementation on the current IDE runs, and the documentation's tools operate the IDE through the
   protocol alone, with no CDP left. Then it becomes public and properly documented.
