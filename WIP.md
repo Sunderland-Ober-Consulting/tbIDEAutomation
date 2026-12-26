@@ -144,6 +144,17 @@ documentation repository's `ide-automation` branch, where the design was done.
   Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
   tbLauncher's notes count a load failure: `tools/run-tests.mjs` runs the unit tests and runs such
   a case again, up to twice, with `--only`. Any other failure is not run again.
+- **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
+  `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
+  `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
+  started directly opens on the desktop it runs on, the user's**, since only `run --exe` leases
+  a desktop itself. Then `test/replay/capture.js` edits a file
+  for a second compile round and writes the relay's own round events. `tools/wire-replay.mjs`
+  turns the capture into a replay file; `test/replay/Replayer`, a built exe, feeds it to the link
+  on win32 and win64; `tools/check-replay.mjs` compares the link's rounds with the relay's. The
+  capture, the events and the rounds are copied to `out/replay/`, which git ignores, since a
+  capture holds the machine's paths. The replay models the compiler as busy while it sends
+  within 22 ms (`Replayer`'s header), since a capture has no thread states.
 
 ## Versions and tags
 

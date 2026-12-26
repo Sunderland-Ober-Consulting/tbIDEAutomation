@@ -1,0 +1,268 @@
+' The compiler link fed a real capture (jobs/replay.job.json). tblaunch run test\replay\Replayer --exe builds and
+' runs it, with IA_REPLAY in the environment naming a folder that holds replay.txt (tools/wire-replay.mjs). It feeds
+' each record to an IaCompilerLink in the capture's order and on the capture's clock, calling Tick at DueMs between
+' records, and writes the compile events the link raises to the file IA_ROUNDS names (rounds.jsonl in the folder
+' when it is not set), one line each, as the server writes them. tools/check-replay.mjs holds them against the
+' relay's own events. The exit code is 0 once the replay has run, 1 when it could not (the line says why).
+'
+' The feed. A capture holds nothing of the compiler's threads, so IdleState answers from what the compiler sent.
+' The compiler is busy at a time when either holds:
+'   - a compile is under way: its latest mark (the K records) is a compilationStarted, with no publish after it.
+'     A compile can send nothing for longer than any gap before its first publish (25 ms between two starts, in a
+'     capture of this job), so timing alone cannot say this;
+'   - it sends anything within BUSY_GAP_MS after that time: its sources publish at most 22 ms apart (tbLauncher's
+'     NOTES.md, on the spin rule).
+' Otherwise it is idle. Unread is 0, since every byte the compiler sent before a check is fed before it. CanHold is
+' false: a replay holds nothing.
+
+Class ReplayFeed
+    Implements IaCompilerFeed
+
+    Private Const BUSY_GAP_MS As Double = 22
+
+    ' The time of the check under way, which the replay sets before each Tick.
+    Public NowMs As Double
+    ' Every message from a compiler, in time order: its time and its compiler's pid.
+    Private mTimes() As Double
+    Private mPids() As Long
+    Private mCount As Long
+    Private mPos As Long
+    ' The marks, in time order: their time, pid and whether each is a start.
+    Private mMarkTimes() As Double
+    Private mMarkPids() As Long
+    Private mMarkStart() As Boolean
+    Private mMarkCount As Long
+    Private mMarkPos As Long
+    ' By "p<pid>": whether that compiler's latest mark up to NowMs is a start.
+    Private mUnderWay As New Collection
+
+    Public Sub AddMark(ByVal t As Double, ByVal pid As Long, ByVal started As Boolean)
+        If mMarkCount = 0 Then
+            ReDim mMarkTimes(255)
+            ReDim mMarkPids(255)
+            ReDim mMarkStart(255)
+        ElseIf mMarkCount > UBound(mMarkTimes) Then
+            ReDim Preserve mMarkTimes(mMarkCount * 2 - 1)
+            ReDim Preserve mMarkPids(mMarkCount * 2 - 1)
+            ReDim Preserve mMarkStart(mMarkCount * 2 - 1)
+        End If
+        mMarkTimes(mMarkCount) = t
+        mMarkPids(mMarkCount) = pid
+        mMarkStart(mMarkCount) = started
+        mMarkCount = mMarkCount + 1
+    End Sub
+
+    Private Function UnderWay(ByVal pid As Long) As Boolean
+        Do While mMarkPos < mMarkCount
+            If mMarkTimes(mMarkPos) > NowMs Then Exit Do
+            On Error Resume Next
+            mUnderWay.Remove "p" & mMarkPids(mMarkPos)
+            On Error GoTo 0
+            mUnderWay.Add mMarkStart(mMarkPos), "p" & mMarkPids(mMarkPos)
+            mMarkPos = mMarkPos + 1
+        Loop
+        On Error Resume Next
+        Dim v As Boolean = mUnderWay("p" & pid)
+        Return v
+    End Function
+
+    Public Sub AddSend(ByVal t As Double, ByVal pid As Long)
+        If mCount = 0 Then
+            ReDim mTimes(1023)
+            ReDim mPids(1023)
+        ElseIf mCount > UBound(mTimes) Then
+            ReDim Preserve mTimes(mCount * 2 - 1)
+            ReDim Preserve mPids(mCount * 2 - 1)
+        End If
+        mTimes(mCount) = t
+        mPids(mCount) = pid
+        mCount = mCount + 1
+    End Sub
+
+    Private Function IaCompilerFeed_CanHold(ByVal channel As IaChannel) As Boolean
+        Return False
+    End Function
+
+    Private Sub IaCompilerFeed_Release(ByVal handle As Long)
+    End Sub
+
+    Private Function IaCompilerFeed_IdleState(ByVal pid As Long) As IaIdleState
+        If UnderWay(pid) Then Return iaIdleNo
+        Do While mPos < mCount
+            If mTimes(mPos) > NowMs Then Exit Do
+            mPos = mPos + 1
+        Loop
+        Dim i As Long
+        For i = mPos To mCount - 1
+            If mTimes(i) > NowMs + BUSY_GAP_MS Then Exit For
+            If mPids(i) = pid Then Return iaIdleNo
+        Next
+        Return iaIdleYes
+    End Function
+
+    Private Function IaCompilerFeed_Unread(ByVal pid As Long) As Long
+        Return 0
+    End Function
+End Class
+
+Module Startup
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+
+    Private Const TAIL_MS As Double = 20000
+
+    Private mLink As IaCompilerLink
+    Private mFeed As ReplayFeed
+
+    Public Sub Main()
+        On Error GoTo Failed
+        Dim dir As String = Environ$("IA_REPLAY")
+        If Len(dir) = 0 Then Err.Raise vbObjectError + 1, , "IA_REPLAY is not set"
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""compile.*""]}}"
+        Set mFeed = New ReplayFeed
+        Set mLink = New IaCompilerLink(mFeed)
+        Set mLink.Server = Kit.Server
+        ' every record first, so that the feed knows when each compiler sends
+        Dim lines As New Collection
+        Dim connPid As New Collection
+        Dim f As Integer = FreeFile
+        Dim line As String
+        Dim p() As String
+        Open dir & "\replay.txt" For Input As #f
+        Line Input #f, line
+        If line <> "tbIDEAutomation replay 1" Then Err.Raise vbObjectError + 1, , "replay.txt does not start with its first line"
+        Do While Not EOF(f)
+            Line Input #f, line
+            If Len(line) > 0 Then
+                lines.Add line
+                p = Split(Left$(line, 64), " ")
+                If p(0) = "O" Then
+                    On Error Resume Next
+                    connPid.Remove "c" & p(2)
+                    On Error GoTo Failed
+                    connPid.Add CLng(p(3)), "c" & p(2)
+                ElseIf p(0) = "M" Then
+                    If p(3) = "C" Then mFeed.AddSend Val(p(1)), connPid("c" & p(2))
+                ElseIf p(0) = "K" Then
+                    mFeed.AddMark Val(p(1)), CLng(p(2)), p(3) = "started"
+                End If
+            End If
+        Loop
+        Close #f
+        Dim records As Long
+        Dim messages As Long
+        Dim lastMs As Double
+        Dim item As Variant
+        For Each item In lines
+            If Left$(item, 2) <> "K " Then
+                lastMs = Feed(item, messages)
+                records = records + 1
+            End If
+        Next
+        ' the rounds still waiting for their settle
+        TickUntil lastMs + TAIL_MS
+        Dim roundsFile As String = Environ$("IA_ROUNDS")
+        If Len(roundsFile) = 0 Then roundsFile = dir & "\rounds.jsonl"
+        Dim out As Integer = FreeFile
+        Open roundsFile For Output As #out
+        Dim i As Long
+        Dim ended As Long
+        Dim ev As String
+        For i = 1 To Kit.Sink.Count
+            ev = Kit.Field(Kit.Sink.Line(i), "event")
+            If ev = """compile.started""" Or ev = """compile.ended""" Then
+                Print #out, Kit.Sink.Line(i)
+                If ev = """compile.ended""" Then ended = ended + 1
+            End If
+        Next
+        Close #out
+        Report.Line "replayed " & records & " record(s), " & messages & " message(s); " & ended & " compile.ended; " & _
+            "compiling at the end: " & LCase$(CStr(mLink.Compiling))
+        ExitProcess 0
+        Exit Sub
+    Failed:
+        Report.Line "FAIL Replayer: " & Err.Description
+        ExitProcess 1
+    End Sub
+
+    ' One record; its time.
+    Private Function Feed(ByVal line As String, ByRef messages As Long) As Double
+        Dim p() As String = Split(line, " ")
+        Dim t As Double = Val(p(1))
+        TickUntil t
+        Select Case p(0)
+            Case "P"
+                mLink.CompilerStarted t, CLng(p(2)), p(3) = "1"
+            Case "O"
+                mLink.Opened t, CLng(p(2)), CLng(p(3)), IaChannelOf(p(4))
+            Case "M"
+                ' M <ms> <conn> <I|C> <hex>
+                Dim b() As Byte = FromHex(p(4))
+                Dim n As Long = IaCodec.ByteCount(b)
+                If p(3) = "I" Then
+                    mLink.FromIde t, CLng(p(2)), b, n
+                Else
+                    mLink.FromCompiler t, CLng(p(2)), b, n
+                End If
+                messages = messages + 1
+            Case "C"
+                mLink.Closed t, CLng(p(2))
+            Case "E"
+                mLink.CompilerEnded t, CLng(p(2)), False, "its last connection closed"
+            Case Else
+                Err.Raise vbObjectError + 1, , "a record of no kind: " & Left$(line, 40)
+        End Select
+        Return t
+    End Function
+
+    ' Ticks at every DueMs up to t.
+    Private Sub TickUntil(ByVal t As Double)
+        Dim due As Double = mLink.DueMs
+        Do While due >= 0 And due <= t
+            mFeed.NowMs = due
+            mLink.Tick due
+            If mLink.DueMs = due Then Exit Do
+            due = mLink.DueMs
+        Loop
+    End Sub
+
+    Private Function FromHex(ByVal s As String) As Byte()
+        Dim n As Long = Len(s) \ 2
+        Dim b() As Byte
+        If n = 0 Then Return b
+        ReDim b(n - 1)
+        Dim i As Long
+        Dim c As String = StrConv(s, vbFromUnicode)
+        Dim a() As Byte = c
+        For i = 0 To n - 1
+            b(i) = Nib(a(2 * i)) * 16 + Nib(a(2 * i + 1))
+        Next
+        Return b
+    End Function
+
+    Private Function Nib(ByVal ch As Byte) As Byte
+        If ch >= 48 And ch <= 57 Then Return ch - 48
+        If ch >= 97 And ch <= 102 Then Return ch - 87
+        If ch >= 65 And ch <= 70 Then Return ch - 55
+        Err.Raise vbObjectError + 1, , "not a hex digit"
+    End Function
+End Module
+
+Module Report
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+
+    Public Sub Line(ByVal text As String)
+        Dim bytes() As Byte = IaUtf8.Encode(text & vbCrLf)
+        Dim file As String = Environ$("TBRUN_OUT")
+        If Len(file) = 0 Then
+            Dim written As Long
+            WriteFile GetStdHandle(-11), VarPtr(bytes(0)), UBound(bytes) + 1, written, 0
+            Exit Sub
+        End If
+        Dim f As Integer = FreeFile
+        Open file For Binary Access Write Shared As #f
+        Put #f, LOF(f) + 1, bytes
+        Close #f
+    End Sub
+End Module

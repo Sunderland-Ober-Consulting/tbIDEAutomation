@@ -1,0 +1,94 @@
+' wait.idle: the conditions, the quiet time, the timeout, and its params (SPEC.md sections 5.15
+' and 6). The compiler condition with a compiler link is in CompilerTests.
+
+[TestFixture]
+Module IdleTests
+    [TestCase]
+    Public Sub WaitIdle_ConditionsThatHaveHeldAnswerAtOnce()
+        Kit.Begin
+        Kit.Backend.FrameCount = 7
+        Kit.Send "{""id"":1,""method"":""wait.idle""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""idle"":true,""frame"":7,""pending"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_WaitsForTheQuietTime()
+        Kit.Begin
+        Kit.Backend.SetIdle "ui", 990
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""quietMs"":100}}"
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Clock.Now = 1089
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Assert.Strict.IsTrue Kit.Server.WaitingIdle
+        ' a break: the condition held again only from 1050
+        Kit.Backend.SetIdle "ui", 1050
+        Kit.Clock.Now = 1100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Clock.Now = 1150
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        Assert.Strict.IsFalse Kit.Server.WaitingIdle
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_TheTimeoutAnswersNotIdle()
+        Kit.Begin
+        Kit.Backend.SetIdle "io", iaHeldNot
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""for"":[""ui"",""io""],""timeout"":500}}"
+        Kit.Clock.Now = 1499
+        Kit.Server.Tick
+        Assert.Strict.IsTrue Kit.Server.WaitingIdle
+        Kit.Clock.Now = 1500
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""idle"":false,""frame"":0,""pending"":[""io""]}}", Kit.Sink.LastLine
+        ' no timeout error follows it
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Clock.Now = 2000
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_AConditionThatCannotHoldEndsTheWait()
+        Kit.Begin
+        Kit.Backend.SetIdle "compiler", iaHeldNever
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""for"":[""ui"",""compiler""]}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""idle"":false,""frame"":0,""pending"":[""compiler""]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_AllIsEveryConditionInOrder()
+        Kit.Begin
+        Kit.Backend.SetIdle "unlocked", iaHeldNot
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Kit.Backend.SetIdle "licence", 1000
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""for"":[""all"",""ui""],""timeout"":0}}"
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "[""ui"",""licence"",""unlocked""]", Kit.Field(Kit.Sink.LastLine, "result.pending")
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_BadParamsAreInvalid()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""for"":[""nowhere""]}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":2,""method"":""wait.idle"",""params"":{""for"":""ui""}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":3,""method"":""wait.idle"",""params"":{""quietMs"":-1}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":4,""method"":""wait.idle"",""params"":{""quietMs"":1.5}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Assert.Strict.IsFalse Kit.Server.WaitingIdle
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_DoesNotWaitForReady()
+        Kit.Begin
+        Assert.Strict.IsFalse Kit.Server.Ready
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""quietMs"":0}}"
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+    End Sub
+End Module

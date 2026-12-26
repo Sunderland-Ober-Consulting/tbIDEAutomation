@@ -30,6 +30,19 @@ Class IaIdeBackend
     Public Function State() As IaValue
     End Function
 
+    ' An idle condition of wait.idle (SPEC.md section 6), by its name: "ui", "compiler",
+    ' "debugger", "io", "editor", "licence" or "unlocked". The time, on the server's clock,
+    ' since which it has held without a break; iaHeldNot when it does not hold now; iaHeldNever
+    ' when it cannot hold until the IDE's state changes. For "compiler" the backend answers its
+    ' own half (the compiler is not down or in Safe Mode, and no restart is in progress), and the
+    ' server adds the compiler link's. Called on the server's thread, often: it must be quick.
+    Public Function IdleSince(ByVal condition As String) As Double
+    End Function
+
+    ' The number of frames the UI has presented (wait.idle's frame, ui.frame's n).
+    Public Function Frame() As Long
+    End Function
+
     ' The connection has ended: after quit, or once the client left or sent a line that is not
     ' a JSON object. code is the exit code SPEC.md section 1 gives. exitIde is false under
     ' onDisconnect "stay", when the IDE goes on without a client.

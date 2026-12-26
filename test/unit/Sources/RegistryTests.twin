@@ -65,6 +65,12 @@ Class RegistryBackend
         Return IaJson.NewObject()
     End Function
 
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+    End Function
+
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
         Set Registry.Server = Nothing
     End Sub

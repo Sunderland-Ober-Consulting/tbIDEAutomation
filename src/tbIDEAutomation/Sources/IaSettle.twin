@@ -41,6 +41,30 @@ Module IaSettle
     Public Const iaSettleQuietMs As Long = 150
     Public Const iaSettleCheckMs As Long = 5
     Public Const iaSettleLimitMs As Long = 10000
+
+    ' The idle conditions of wait.idle (SPEC.md section 6). A condition's answer is the time,
+    ' on the server's clock, since which it has held without a break; iaHeldNot when it does
+    ' not hold now; iaHeldNever when it cannot hold until the IDE's state changes (the compiler
+    ' down, or in Safe Mode), which ends a wait at once.
+    Public Const iaHeldNot As Double = -1
+    Public Const iaHeldNever As Double = -2
+
+    ' The compiler condition holds only once the last compile.ended is this old: a keystroke
+    ' starts a compile of its own.
+    Public Const iaCompilerQuietMs As Long = 300
+
+    ' The conditions, in SPEC.md's order; "all" names every one.
+    Public Function IaConditionNames() As Variant
+        Return Array("ui", "compiler", "debugger", "io", "editor", "licence", "unlocked")
+    End Function
+
+    Public Function IaIsCondition(ByVal name As String) As Boolean
+        Dim n As Variant
+        For Each n In IaConditionNames()
+            If n = name Then Return True
+        Next
+        Return False
+    End Function
 End Module
 
 [COMCreatable(False)]

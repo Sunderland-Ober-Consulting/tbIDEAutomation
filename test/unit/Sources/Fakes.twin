@@ -74,6 +74,29 @@ Class FakeBackend
         Return s
     End Function
 
+    ' What IdleSince answers, by condition; a condition not set has held since time 0.
+    Private mIdle As New Collection
+    ' What Frame answers.
+    Public FrameCount As Long
+
+    Public Sub SetIdle(ByVal condition As String, ByVal since As Double)
+        On Error Resume Next
+        mIdle.Remove condition
+        On Error GoTo 0
+        mIdle.Add since, condition
+    End Sub
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        On Error Resume Next
+        Dim v As Double = mIdle(condition)
+        If Err.Number <> 0 Then v = 0
+        Return v
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Return FrameCount
+    End Function
+
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
         EndedCount = EndedCount + 1
         EndedCode = code

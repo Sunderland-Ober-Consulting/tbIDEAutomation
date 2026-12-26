@@ -1,0 +1,199 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "replay",
+  "version": "0.2",
+  "params": {
+    "docs": null
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/replay",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "tblaunch",
+      "plain": true,
+      "cwd": "../ext/tbLauncher",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "build.mjs",
+        "launcher",
+        "--tblaunch",
+        "bootstrap\\tblaunch.exe",
+        "--out",
+        "{jobdir}\\tblaunch",
+        "--jobs",
+        "{n}"
+      ]
+    },
+    {
+      "name": "capture",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "node",
+        "ext\\tbLauncher\\experiments\\webview-ide\\run-tbide.mjs",
+        "capture",
+        "--secs",
+        "300",
+        "--tblaunch",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "--",
+        "{root}\\..\\test\\replay\\Project",
+        "--no-save-ide-settings",
+        "--no-update-recent-files",
+        "--size",
+        "1280x880",
+        "--wire",
+        "{jobdir}\\replay\\capture.wire",
+        "--script",
+        "{root}\\..\\test\\replay\\capture.js",
+        "--out",
+        "{jobdir}\\replay"
+      ],
+      "env": {
+        "LR_WV_OUT": "{jobdir}\\replay\\ide"
+      }
+    },
+    {
+      "name": "convert",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "capture"
+      ],
+      "run": [
+        "node",
+        "tools\\wire-replay.mjs",
+        "{jobdir}\\replay\\capture.wire",
+        "{jobdir}\\replay\\events.json",
+        "{jobdir}\\replay\\replay.txt"
+      ]
+    },
+    {
+      "name": "replay-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "convert"
+      ],
+      "env": {
+        "IA_REPLAY": "{jobdir}\\replay",
+        "IA_ROUNDS": "{jobdir}\\replay\\rounds-32.jsonl"
+      },
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "run",
+        "test\\replay\\Replayer",
+        "--exe",
+        "--exe-run-timeout",
+        "120",
+        "--arch",
+        "win32"
+      ]
+    },
+    {
+      "name": "replay-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "convert"
+      ],
+      "env": {
+        "IA_REPLAY": "{jobdir}\\replay",
+        "IA_ROUNDS": "{jobdir}\\replay\\rounds-64.jsonl"
+      },
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "run",
+        "test\\replay\\Replayer",
+        "--exe",
+        "--exe-run-timeout",
+        "120",
+        "--arch",
+        "win64"
+      ]
+    },
+    {
+      "name": "check-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "replay-32"
+      ],
+      "run": [
+        "node",
+        "tools\\check-replay.mjs",
+        "{jobdir}\\replay\\events.json",
+        "{jobdir}\\replay\\rounds-32.jsonl"
+      ]
+    },
+    {
+      "name": "check-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "replay-64"
+      ],
+      "run": [
+        "node",
+        "tools\\check-replay.mjs",
+        "{jobdir}\\replay\\events.json",
+        "{jobdir}\\replay\\rounds-64.jsonl"
+      ]
+    },
+    {
+      "name": "keep",
+      "plain": true,
+      "cwd": "..",
+      "after": "all",
+      "run": [
+        "cmd",
+        "/c",
+        "if",
+        "exist",
+        "{jobdir}\\replay",
+        "xcopy",
+        "/e",
+        "/i",
+        "/y",
+        "/q",
+        "{jobdir}\\replay",
+        "out\\replay\\"
+      ]
+    }
+  ]
+}

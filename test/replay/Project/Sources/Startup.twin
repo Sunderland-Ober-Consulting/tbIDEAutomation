@@ -1,0 +1,8 @@
+' The project jobs/replay.job.json opens in tblaunch's IDE. It compiles with one error, in Broken.twin.
+
+Module Startup
+    Public Sub Main()
+        Broken.Work
+        Debug.Print Legacy.Twice(2)
+    End Sub
+End Module

@@ -141,6 +141,12 @@ Class IaServer
     ' The answer running or waiting (SPEC.md section 2, "Answers"), beside mAction.
     Private mAnswer As IaCall
 
+    ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
+    ' host has none.
+    Private mLink As IaCompilerLink
+    ' The wait.idle calls not answered yet: IaIdleWait.
+    Private mWaits As Collection
+
     ' Event names and "<domain>.*", each item its own name.
     Private mSubs As Collection
     ' The backend's capabilities, each item its own name.
@@ -157,7 +163,14 @@ Class IaServer
         Set mQueue = New Collection
         Set mSubs = New Collection
         Set mServed = New Collection
+        Set mWaits = New Collection
     End Sub
+
+    ' The compiler link of the IDE, for wait.idle's compiler condition. The host sets it once,
+    ' with the link's Server set to this server.
+    Public Property Set CompilerLink(ByVal link As IaCompilerLink)
+        Set mLink = link
+    End Property
 
     ' Writes hello, the first line (SPEC.md section 3.1). A transport calls it again when a
     ' client left before it sent a line and another has come: that one is given hello afresh.
@@ -169,7 +182,7 @@ Class IaServer
         Set mServed = New Collection
         Dim caps As IaValue = IaJson.NewArray()
         Dim own As Variant
-        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "hello", "ready", "exiting")
+        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "wait.idle", "hello", "ready", "exiting")
             caps.AddItem IaJson.NewString(own)
             mServed.Add CStr(own), CStr(own)
         Next
@@ -307,6 +320,16 @@ Class IaServer
     Public Sub Tick()
         If mEnded Or mCalls.Count = 0 Then Exit Sub
         Dim now As Double = mClock.NowMs()
+        ' a wait.idle answers {idle: false} at its timeout, not the timeout error
+        Dim w As IaIdleWait
+        Dim openWaits As New Collection
+        For Each w In mWaits
+            openWaits.Add w
+        Next
+        For Each w In openWaits
+            CheckWait w, now
+            If mEnded Then Exit Sub
+        Next
         Dim due As New Collection
         Dim c As IaCall
         For Each c In mCalls
@@ -328,6 +351,7 @@ Class IaServer
 
     Private Sub Dispatch(ByVal req As IaRequest)
         Dim m As String = req.Method
+        Dim wait As IaIdleWait
         If Not IaCatalogue.IsRequest(m) Then
             Reply req, IaWire.ErrUnknownMethod, "the protocol has no method " & m
             Exit Sub
@@ -381,6 +405,9 @@ Class IaServer
                 Exit Sub
             Case "configure"
                 If Not ReadConfigure(req) Then Exit Sub
+            Case "wait.idle"
+                Set wait = ReadWaitIdle(req)
+                If wait Is Nothing Then Exit Sub
             Case Else
                 If Not Contains(mServed, m) Then
                     Dim d As IaValue = IaJson.NewObject()
@@ -424,10 +451,120 @@ Class IaServer
         If m = "configure" Then Set mConfiguring = c
         If waits Then
             mQueue.Add c
+        ElseIf Not wait Is Nothing Then
+            c.Running = True
+            Set wait.Call_ = c
+            mWaits.Add wait
+            CheckWait wait, mClock.NowMs()
         Else
             Run c
         End If
     End Sub
+
+    ' ---- wait.idle (SPEC.md sections 5.15 and 6) ---------------------------------------------
+
+    ' The wait a wait.idle request asks for, or Nothing once it has been answered invalidParams.
+    Private Function ReadWaitIdle(ByVal req As IaRequest) As IaIdleWait
+        Dim w As New IaIdleWait
+        Set w.Conditions = New Collection
+        w.QuietMs = 100
+        Dim q As IaValue = req.Params.Member("quietMs")
+        If Not q Is Nothing Then
+            If q.Kind <> iaNumber Or Not q.IsInteger Then
+                Invalid req, "quietMs", "quietMs must be an integer"
+                Return Nothing
+            End If
+            If q.IntValue < 0 Then
+                Invalid req, "quietMs", "quietMs must not be negative"
+                Return Nothing
+            End If
+            w.QuietMs = CDbl(q.IntValue)
+        End If
+        Dim f As IaValue = req.Params.Member("for")
+        Dim names As New Collection
+        If f Is Nothing Then
+            names.Add "ui", "ui"
+        Else
+            If f.Kind <> iaArray Then
+                Invalid req, "for", "for must be an array of conditions"
+                Return Nothing
+            End If
+            Dim i As Long
+            Dim v As IaValue
+            For i = 0 To f.Count - 1
+                Set v = f.ItemAt(i)
+                If v.Kind <> iaString Then
+                    Invalid req, "for", "for must be an array of conditions"
+                    Return Nothing
+                End If
+                If v.StrValue <> "all" And Not IaIsCondition(v.StrValue) Then
+                    Invalid req, "for", "no condition " & v.StrValue
+                    Return Nothing
+                End If
+                If Not Contains(names, v.StrValue) Then names.Add v.StrValue, v.StrValue
+            Next
+        End If
+        ' in SPEC.md's order, each once; "all" names every one
+        Dim all As Boolean = Contains(names, "all")
+        Dim c As Variant
+        For Each c In IaConditionNames()
+            If all Or Contains(names, c) Then w.Conditions.Add c
+        Next
+        Return w
+    End Function
+
+    ' The time since which a condition has held, or iaHeldNot or iaHeldNever.
+    Private Function HeldSince(ByVal condition As String) As Double
+        Dim b As Double = mBackend.IdleSince(condition)
+        If condition <> "compiler" Or mLink Is Nothing Then Return b
+        If b = iaHeldNever Then Return b
+        Dim l As Double = mLink.CompilerIdleSince()
+        If b < 0 Or l < 0 Then Return iaHeldNot
+        If l > b Then Return l
+        Return b
+    End Function
+
+    ' Answers the wait when its conditions have held for its quiet time, when one of them
+    ' cannot hold, or at its timeout.
+    Private Sub CheckWait(ByVal w As IaIdleWait, ByVal nowMs As Double)
+        Dim pending As IaValue = IaJson.NewArray()
+        Dim never As IaValue = IaJson.NewArray()
+        Dim c As Variant
+        Dim since As Double
+        For Each c In w.Conditions
+            since = HeldSince(c)
+            If since = iaHeldNever Then
+                never.AddItem IaJson.NewString(c)
+            ElseIf since < 0 Or nowMs - since < w.QuietMs Then
+                pending.AddItem IaJson.NewString(c)
+            End If
+        Next
+        If never.Count > 0 Then
+            AnswerWait w, False, never
+        ElseIf pending.Count = 0 Then
+            AnswerWait w, True, pending
+        ElseIf nowMs >= w.Call_.Deadline Then
+            AnswerWait w, False, pending
+        End If
+    End Sub
+
+    Private Sub AnswerWait(ByVal w As IaIdleWait, ByVal idle As Boolean, ByVal pending As IaValue)
+        Dim i As Long
+        For i = mWaits.Count To 1 Step -1
+            If mWaits(i) Is w Then mWaits.Remove i
+        Next
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "idle", IaJson.NewBool(idle)
+        r.SetMember "frame", IaJson.NewInt(mBackend.Frame())
+        r.SetMember "pending", pending
+        w.Call_.Respond r
+    End Sub
+
+    ' Whether wait.idle calls are open: the host calls Tick every few milliseconds while they
+    ' are, as while any request is.
+    Public Property Get WaitingIdle() As Boolean
+        Return mWaits.Count > 0
+    End Property
 
     Private Sub Run(ByVal c As IaCall)
         c.Running = True
@@ -565,6 +702,7 @@ Class IaServer
         Next
         Set mCalls = New Collection
         Set mQueue = New Collection
+        Set mWaits = New Collection
         Set mAction = Nothing
         Set mAnswer = Nothing
         Set mConfiguring = Nothing
@@ -620,4 +758,12 @@ Class IaServer
         On Error GoTo 0
         Return StrComp(item, name, vbBinaryCompare) = 0
     End Function
+End Class
+
+' A wait.idle not answered yet.
+[COMCreatable(False)]
+Class IaIdleWait
+    Public Call_ As IaCall
+    Public Conditions As Collection
+    Public QuietMs As Double
 End Class

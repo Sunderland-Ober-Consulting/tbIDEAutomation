@@ -1,0 +1,9 @@
+' One error, and the line test/replay/capture.js edits to add a second: it types a statement after
+' the marker's line, so the next compile round has two errors in this file.
+
+Module Broken
+    Public Sub Work()
+        NotDeclaredAnywhere = 1
+        Dim kept As Long = 1 ' EDIT MARKER
+    End Sub
+End Module

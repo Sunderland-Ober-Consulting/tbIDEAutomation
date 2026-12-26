@@ -25,6 +25,10 @@
 ' (tblaunch's RelayUnread). A transport that cannot hold answers CanHold false on every channel;
 ' test.holdResponse is then refused, and nothing else changes.
 '
+' The transport may ask MayHold(conn) at any time, from inside its own handlers too: whether the
+' next message from the compiler on that connection may be held, so that it collects a message's
+' fragments only then.
+'
 ' Time. Every call carries nowMs, the transport's time in the milliseconds of the server's
 ' IaClock: the same clock, from any origin. The link uses only differences between two times,
 ' never a time as such.
@@ -184,6 +188,7 @@ Class IaCompilerLink
     Private mDueMs As Double            ' when Tick checks the settle next; -1 when it need not
     Private mLast As IaValue            ' {seq, counts, ms} of the latest compile.ended, or Nothing
     Private mLastEndedMs As Double
+    Private mLastPid As Long            ' the compiler of the latest compile.ended
     Private mLastHow As IaSettleState
 
     Public Sub New(ByVal feed As IaCompilerFeed)
@@ -424,6 +429,24 @@ Class IaCompilerLink
         Return True
     End Function
 
+    ' Whether the next message from the compiler on this connection may be held: a HoldNext or
+    ' a HoldMethod is pending on its channel. A transport that has to collect a message's
+    ' fragments before FromCompiler can see it asks this at the message's first frame, and
+    ' collects only while it is true, so that nothing else is delayed. True does not mean the
+    ' message will be held: a HoldMethod holds only an answer of its method, which FromCompiler
+    ' decides. It decodes nothing and calls the transport back for nothing, so the transport
+    ' may ask it from inside its own handlers. False for a connection that is not open.
+    Public Function MayHold(ByVal conn As Long) As Boolean
+        If Not Has(mConns, "c" & conn) Then Return False
+        Dim ch As IaChannel = mConns("c" & conn).Channel
+        If mHoldCount(ch) > 0 Then Return True
+        Dim h As IaLinkHold
+        For Each h In mMethodHolds
+            If h.Channel = ch Then Return True
+        Next
+        Return False
+    End Function
+
     ' The messages held now.
     Public Property Get HeldCount() As Long
         Return mHeld.Count
@@ -495,6 +518,18 @@ Class IaCompilerLink
     Public Property Get LastEndedMs() As Double
         Return mLastEndedMs
     End Property
+
+    ' The link's half of the compiler idle condition (SPEC.md section 6): a main compiler is
+    ' followed and running, no compile of it is in flight, and its last compile.ended is
+    ' iaCompilerQuietMs old. The time since which that has held, or iaHeldNot: before the
+    ' followed compiler's first compile.ended, too. Down, Safe Mode and a restart in progress
+    ' are the backend's half.
+    Public Function CompilerIdleSince() As Double
+        If Not mFollowing Then Return iaHeldNot
+        If Not Running(mFollow) Or mInRound Then Return iaHeldNot
+        If mLastEndedMs < 0 Or mLastPid <> mFollow Then Return iaHeldNot
+        Return mLastEndedMs + iaCompilerQuietMs
+    End Function
 
     ' How the latest compile settled: iaSettleIdle, iaSettleQuiet or iaSettleLimit, for a log.
     Public Property Get LastSettle() As IaSettleState
@@ -770,6 +805,7 @@ Class IaCompilerLink
         mLast.SetMember "counts", counts
         mLast.SetMember "ms", IaJson.NewInt(CLngLng(ms))
         mLastEndedMs = nowMs
+        mLastPid = mFollow
         Emit "compile.ended", p
     End Sub
 

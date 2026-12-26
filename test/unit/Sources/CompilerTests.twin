@@ -497,6 +497,68 @@ Module CompilerTests
     End Sub
 
     [TestCase]
+    Public Sub WaitIdle_TheCompilerConditionFollowsTheRounds()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        Set Kit.Server.CompilerLink = l
+        Dim q As String = "{""id"":9,""method"":""wait.idle"",""params"":{""for"":[""compiler""],""quietMs"":0,""timeout"":0}}"
+        ' before the first compile.ended the condition does not hold
+        Kit.Send q
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "[""compiler""]", Kit.Field(Kit.Sink.LastLine, "result.pending")
+        SendTree l, 1000
+        Started l, 1000, "00000000"
+        Publish l, 1000, "/Sources/A.twin"
+        Publish l, 1000, "/Sources/B.bas"
+        l.Tick 1000
+        Assert.Strict.AreEqual 1300#, l.CompilerIdleSince()
+        ' 300 ms after compile.ended, and the backend's half held all along
+        Kit.Clock.Now = 1299
+        Kit.Send q
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "[""compiler""]", Kit.Field(Kit.Sink.LastLine, "result.pending")
+        Kit.Clock.Now = 1300
+        Kit.Send "{""id"":10,""method"":""wait.idle"",""params"":{""for"":[""compiler""],""quietMs"":0}}"
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        ' a compile in flight breaks it
+        Started l, 1400, "00000002"
+        Assert.Strict.AreEqual iaHeldNot, l.CompilerIdleSince()
+        ' the backend's half can end it at once
+        Kit.Backend.SetIdle "compiler", iaHeldNever
+        Kit.Send "{""id"":11,""method"":""wait.idle"",""params"":{""for"":[""compiler""]}}"
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        ' a compiler that ends: not held, even once the next starts, until its own compile.ended
+        l.CompilerEnded 1500, 100, False, "it crashed"
+        l.CompilerStarted 1501, 200, True
+        Assert.Strict.AreEqual iaHeldNot, l.CompilerIdleSince()
+    End Sub
+
+    [TestCase]
+    Public Sub MayHold_IsTrueWhileAHoldIsPendingOnTheChannel()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        feed.HoldOn iaChLanguage
+        feed.HoldOn iaChFs
+        Assert.Strict.IsFalse l.MayHold(3)
+        Assert.Strict.IsFalse l.MayHold(99)
+        l.HoldMethod iaChLanguage, "textDocument/hover", 1
+        Assert.Strict.IsTrue l.MayHold(3)
+        Assert.Strict.IsFalse l.MayHold(1)
+        Assert.Strict.IsFalse l.MayHold(2)
+        ' another method's answer does not use the hold up
+        Ide l, 1, 3, Bytes("{""jsonrpc"":""2.0"",""id"":4,""method"":""textDocument/completion"",""params"":{}}")
+        Comp l, 2, 3, Bytes("{""jsonrpc"":""2.0"",""id"":4,""result"":[]}")
+        Assert.Strict.IsTrue l.MayHold(3)
+        Ide l, 3, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""method"":""textDocument/hover"",""params"":{}}")
+        Comp l, 4, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""result"":null}")
+        Assert.Strict.IsFalse l.MayHold(3)
+        l.HoldNext iaChFs, 1
+        Assert.Strict.IsTrue l.MayHold(1)
+        l.ReleaseAll
+        Assert.Strict.IsFalse l.MayHold(1)
+    End Sub
+
+    [TestCase]
     Public Sub Version_IsTheLibrarysOwn()
         Assert.Strict.AreEqual CStr(IaLibraryMajor) & "." & CStr(IaLibraryMinor) & "." & CStr(IaLibraryPatch), IaLibraryVersion
     End Sub

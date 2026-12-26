@@ -15,7 +15,7 @@ Module ServerTests
         Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
         Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
         Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""hello"",""ready"",""exiting"",""element.find""]", _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""hello"",""ready"",""exiting"",""element.find""]", _
             Kit.Field(h, "params.capabilities")
     End Sub
 
