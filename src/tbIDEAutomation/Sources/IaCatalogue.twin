@@ -2,6 +2,8 @@
 '
 '   IsRequest, IsEvent    a name the protocol has
 '   IsAction              a request that runs one at a time (SPEC.md section 2, "Concurrency")
+'   IsAnswer              an action that a running action may wait for, which runs beside it
+'                         (SPEC.md section 2, "Answers")
 '   IsChannelRead         a request answered without the UI thread (section 7, rule 1), which
 '                         therefore does not wait for ready
 '   IsDomain              a domain of at least one event, for "<domain>.*" in subscribe
@@ -13,6 +15,7 @@ Module IaCatalogue
     Private Const FlagRequest As Long = 1
     Private Const FlagAction As Long = 2
     Private Const FlagChannelRead As Long = 4
+    Private Const FlagAnswer As Long = 8
 
     Private mLoaded As Boolean
     ' Keys "r:<name>" hold the request flags, "e:<name>" and "d:<domain>" hold 1. A Collection
@@ -47,7 +50,7 @@ Module IaCatalogue
         r = r & "editor.decorations editor.widgets editor.command language.hover "
         r = r & "language.definition language.completion language.signatureHelp language.pending "
         r = r & "problems.get problems.setFilters compiler.get compiler.restart "
-        r = r & "compiler.setTarget compiler.tapDetail compiler.endpoints test.compilerEndpoints "
+        r = r & "compiler.setTarget compiler.tapDetail test.compilerEndpoints "
         r = r & "compiler.provide compiler.refuse compiler.launch build.start build.get "
         r = r & "console.lines console.clear console.execute console.setTimestamps console.input "
         r = r & "console.wait debugger.get debugger.variables debugger.watches debugger.addWatch "
@@ -108,6 +111,10 @@ Module IaCatalogue
         For Each n In Split(c, " ")
             Bump "r:" & n, FlagChannelRead
         Next
+        For Each n In Split("dialog.answer dialog.setField dialog.close project.proceed project.cancel " & _
+                "test.releaseStage test.releaseResponses", " ")
+            Bump "r:" & n, FlagAnswer
+        Next
         Dim dot As Long
         Dim d As String
         For Each n In Split(Trim$(e), " ")
@@ -153,6 +160,11 @@ Module IaCatalogue
     Public Function IsAction(ByVal name As String) As Boolean
         Load
         Return (Lookup("r:" & name, name) And FlagAction) <> 0
+    End Function
+
+    Public Function IsAnswer(ByVal name As String) As Boolean
+        Load
+        Return (Lookup("r:" & name, name) And FlagAnswer) <> 0
     End Function
 
     Public Function IsChannelRead(ByVal name As String) As Boolean

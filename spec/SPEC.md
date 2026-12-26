@@ -80,11 +80,22 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 - **Concurrency.** Reads (any request not marked as an action) run at any time, several at
   once. **Actions**, the requests marked **A** in section 5's tables, run one at a time: a second
   action while one runs is refused with `busy` and the running one's `id` in `data`. They are the
-  requests that give input, run a command, change the IDE's state or draw a capture: `input.*`
-  but `input.lastPress`, `element.click`, `command.execute`, `capture.*` but `capture.text`,
-  `test.*`, and the requests of the views that change them.
+  requests that give input, run a command, work through the UI or draw a capture: `input.*` but
+  `input.lastPress`, `element.click`, `command.execute`, `capture.*` but `capture.text`, `test.*`,
+  and the requests of the views that operate them. A request that changes a setting
+  (`ide.set*`, `registry.write`, `clipboard.set`, `compiler.tapDetail`), queues an answer
+  (`dialog.queueAnswer`), hands the IDE a compiler (`compiler.provide`, `compiler.refuse`,
+  `compiler.launch`) or passes a method to the browser (`web.devtools`) is not an action, and is
+  never refused `busy`.
+- **Answers** are the actions that a running action may wait for: `dialog.answer`,
+  `dialog.setField`, `dialog.close`, `project.proceed`, `project.cancel`, `test.releaseStage` and
+  `test.releaseResponses`. An answer runs while another action runs, so that an action whose
+  dialog or hold the client answers can finish; an answer is refused `busy` only while another
+  answer runs, with that answer's `id` in `data`.
 - **Time limits.** Every request has `timeout`. A request not finished by then is answered
-  `timeout`, with `data: {state: <the ide view>}`. A request that waits on the UI thread while it
+  `timeout`, with `data: {state: <the ide view>}`. A wait whose result can say that what it
+  waited for did not come (`wait.idle`, `wait.change`, `wait.event`, `element.wait`,
+  `console.wait`) is answered with that result at its timeout instead. A request that waits on the UI thread while it
   is blocked is still answered within its limit.
 - **Large payloads.** Pictures and the SVG go as `base64` or `string` members of ordinary
   answers; there is no binary frame.
@@ -158,7 +169,7 @@ window. All members optional; defaults are the safe ones.
   given where the registry tree lacks them.
 - `licence: "none"`: the IDE runs as the unlicensed edition, the real key untouched; it empties
   `passThrough`.
-- **`registry`.** `tree` is the registry as the IDE sees it; see 3.3. `passThrough` lists key
+- **`registry`** (capability `registry`). `tree` is the registry as the IDE sees it; see 3.3. `passThrough` lists key
   paths read from the real registry, read-only, where the tree lacks them; the default is the
   licence's keys. The IDE writes only into the tree.
 - `network: "off"` fails every request at once; `"record"` fails it and raises
@@ -184,19 +195,27 @@ window. All members optional; defaults are the safe ones.
   `clientSize` the client area in those units.
 - **`compiler`** says where the IDE's compilers come from. `"launch"`: the IDE starts its
   compilers and connects to them itself. `"client"` (capability `compiler.client`): the IDE starts
-  no compiler process, and connects to compilers the client provides (section 5.9, "A compiler the
+  no compiler process but those the client asks for with `compiler.launch`, and connects to compilers the client provides (section 5.9, "A compiler the
   client provides"). `first` is the endpoint of the first compiler, so that the IDE does not ask
   for it. An IDE that does not serve `compiler.client` refuses `"client"` with `unsupported`, and
   `configure` then takes nothing.
 
-Each member but `registry.tree`, `firstRun` and `compiler` can be changed later by the request of the same
-name under `ide.` (`ide.setClock`, `ide.setNetwork`, ...), with the same shape.
+`configure`'s members hold for the connection, but for these, which a request changes later with
+the member's shape (a member that is not an object is sent under its own name, as in
+`ide.setQuiet {quiet: false}`): `clock` (`ide.setClock`), `network` (`ide.setNetwork`),
+`clipboard` (`ide.setClipboard`), `shell` (`ide.setShell`), `quiet` (`ide.setQuiet`),
+`tooltipDelayMs` (`ide.setTooltipDelay`), `substitutions` and `forbidden`
+(`ide.setSubstitutions {substitutions?, forbidden?}`), `recents` (`ide.setRecents`),
+`exitRequests` (`ide.setExitRequests`) and `projectOpens` (`ide.setProjectOpens`).
+`window.clientSize` and `window.state` change by `window.setClientSize` and `window.setState`;
+`window.scale` does not change. `onDisconnect`, `firstRun`, `licence`, `registry` and `compiler`
+do not change after `configure`.
 
 ### 3.3 The registry tree
 
 ```
 RegistryKey = { [subkeyName: string]: RegistryKey, "": { [valueName: string]: RegistryValue } }
-RegistryValue = string | { type: "REG_SZ" | "REG_DWORD" | "REG_BINARY" | "REG_MULTI_SZ" | "REG_EXPAND_SZ", data: string | int | base64 | string[] }
+RegistryValue = string | { type: "REG_SZ" | "REG_EXPAND_SZ" | "REG_DWORD" | "REG_QWORD" | "REG_BINARY" | "REG_MULTI_SZ", data: string | int | base64 | string[] }
 ```
 
 A key's values sit under its `""` member; a plain string is a `REG_SZ`. A `REG_DWORD`'s `data`
@@ -209,8 +228,9 @@ written with; a tree with two names differing only in case is `invalidParams`. A
 entry is a key path with backslashes,
 `HKEY_CURRENT_USER\Software\VB and VBA Program Settings\twinBASIC_IDE\Licence` for one. The
 IDE reads from the tree exactly as it would from the registry: an absent key or value is "no
-value", which it treats as a fresh install does. Every write goes into the tree, which
-`registry.read` returns and `registry.changed` reports; the real registry is never written. The
+value", which it treats as a fresh install does, but for the agreements under `firstRun: false`
+(section 3.2). Every write goes into the tree, which
+`registry.read` returns and `registry.changed` reports; the IDE never writes the real registry. The
 tree is kept by the implementation for the connection's life and is not persisted.
 
 **Add-ins and the tree** (capability `registry.addins`). An add-in runs in the compiler's
@@ -242,7 +262,7 @@ line on the pipe is `exiting {code, why: "quit" | "clientLeft" | "exit" | "failu
 | event | params | when |
 |---|---|---|
 | `compiler.crashed` | `{pid, file: string | null, restarts: int}` | the compiler process ended other than by request; `file` names the file it was working on when known |
-| `compiler.restarted` | `{pid, arch, why: "request" | "crash" | "target"}` | a compiler started |
+| `compiler.restarted` | `{pid, arch, why: "start" | "request" | "crash" | "target"}` | a compiler started |
 | `compiler.safeMode` | `{}` | the IDE gave up restarting and compiles nothing |
 | `ide.internalError` | `{message, where}` | an unhandled error in the IDE's own code |
 | `ide.log` | `{line}` | a line of the IDE's own log |
@@ -299,7 +319,7 @@ A request marked **A** is an action (section 2).
 | `window.get {}` | `{ title, state, bounds, clientSize, scale, version }` |
 | `window.setClientSize {w, h}` **A**, `window.setState {state}` **A** | `{}` after the layout settled |
 | `registry.read {key?}` | `{ tree: RegistryKey }`, the whole tree or the key named |
-| `registry.write {key, value: RegistryValue | null}` | `{}`; `null` deletes |
+| `registry.write {key, name, value: RegistryValue | null}` | `{}`: the value `name` of key `key` (`""` the key's default value); `null` deletes |
 | `settings.get {}` | `{ values: object, version }`: the profile's settings as the IDE holds them |
 | `clipboard.get {}` | `{ text: string | null, formats: string[] }` |
 | `clipboard.set {text}` | `{}` |
@@ -325,7 +345,7 @@ A request marked **A** is an action (section 2).
 | `element.scrollIntoView {handle}` **A** | `{ bounds }` |
 | `element.click {selector | handle, button?: "left" | "right" | "middle", clickCount?: int, modifiers?: Modifiers, waitMs?: int}` **A** | `{ node: Node, at: Point, landedOn: Node }` |
 | `element.hover {selector | handle}` **A** | `{ at: Point }` |
-| `element.wait {selector, state?: "present" | "visible" | "gone", timeout}` | `{ node: Node | null }` |
+| `element.wait {selector, state?: "present" | "visible" | "gone", timeout?}` | `{ node: Node | null }` |
 
 `element.click` waits up to `waitMs` (default 5000) for the target to exist, have a size and be
 uncovered at its centre; scrolls it into view only when it is partly hidden or covered; moves
@@ -379,7 +399,11 @@ MenuItem = { text, enabled, checked?: boolean, keys?: string, submenu: boolean, 
 ```
 
 A context menu is opened with `input.pointer {action: "click", button: "right"}` and read with
-`menu.items`. `menu.changed {}` is the event.
+`menu.items`.
+
+| event | params |
+|---|---|
+| `menu.changed` | `{}` |
 
 ### 5.5 `dialog`, `notification`
 
@@ -396,7 +420,7 @@ Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPa
 | request | result |
 |---|---|
 | `dialog.list {}` | `{ dialogs: Dialog[], version }`, bottom to top |
-| `dialog.wait {title?, kind?, timeout}` | `{ dialog: Dialog }` |
+| `dialog.wait {title?, kind?, timeout?}` | `{ dialog: Dialog }` |
 | `dialog.answer {handle, button?: string, path?: string, paths?: string[]}` **A** | `{}`: a click on the button by caption, or the picker's answer; an empty answer is Cancel |
 | `dialog.setField {handle, field, value}` **A** | `{}` |
 | `dialog.close {handle}` **A** | `{}`: the close box or Escape |
@@ -408,7 +432,7 @@ Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPa
 | event | params |
 |---|---|
 | `dialog.opened` | `{dialog: Dialog}` |
-| `dialog.closed` | `{handle, answer?: string}` |
+| `dialog.closed` | `{handle, answer?: string | string[]}` |
 | `notification.shown` | `{handle, text}` |
 
 A native call the IDE makes on its UI thread (a picker, a message box) blocks that thread until
@@ -434,7 +458,11 @@ served from another thread (section 7). An unanswered native call is cancelled a
 
 A tool window's content is in the element tree under `root`; a `listview` or
 `virtuallistview` in it answers `element.items`; an `iframe` in it is a `webContent` node
-(section 5.16). `layout.changed {}` is the event.
+(section 5.16).
+
+| event | params |
+|---|---|
+| `layout.changed` | `{}` |
 
 ### 5.7 `project`, `explorer`
 
@@ -519,8 +547,7 @@ Counts = { errors, warnings, infos, hints }
 | `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, loaded: boolean, error?: string}[], addinsRoot: string, version }` |
 | `compiler.restart {}` **A** | `{ pid }` once the new compiler has compiled the project |
 | `compiler.setTarget {target: "win32" | "win64" | "nocompile"}` **A** | `{ pid }` once compiled; `nocompile` with no project open puts the IDE in Safe Mode on purpose, and a target with none takes it out |
-| `compiler.tapDetail {on: boolean}` *capability `compiler.tap`* | `{}`: whether the tap's events carry the request's `params` and the answer's `body` (JSON channels only; a binary channel's are base64) |
-| `compiler.endpoints {}` *optional, capability `test.compilerEndpoints`* | section 5.17 |
+| `compiler.tapDetail {on: boolean}` *capability `compiler.tap`* | `{}`: whether the tap's events carry the request's `params` and the answer's `body` (as JSON from a JSON channel, as base64 from a binary one) |
 
 Rows of files with the same base name are ordered by their full names; every other row keeps
 the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filters aside.
@@ -529,7 +556,7 @@ the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filter
 |---|---|
 | `compile.started` | `{seq, pid}` |
 | `compile.ended` | `{seq, pid, counts, rows: Problem[], ms, files: string[]}` once the compiler has answered for every file of the project |
-| `compiler.request` | `{channel: "root" | "fs" | "language" | "debugger", id, method, ms, params?}` *capability `compiler.tap`*; `params` is sent when the subscription was made with `compiler.tapDetail {on: true}` |
+| `compiler.request` | `{channel: "root" | "fs" | "language" | "debugger", id, method, ms, params?}` *capability `compiler.tap`*; `params` is sent while `compiler.tapDetail {on: true}` holds |
 | `compiler.response` | `{channel, id, ok, ms, body?}` *capability `compiler.tap`*; `body` likewise |
 | `compiler.licence` | `{set, edition}` |
 | `compiler.services` | `{state, text}` |
@@ -605,7 +632,7 @@ ConsoleLine = { id: int, kind: "print" | "ide" | "error" | "link" | "input" | "o
 | `console.execute {text}` **A** | `{ lines: ConsoleLine[] }` once the run has ended (the IDE's "time taken" line) |
 | `console.setTimestamps {on}` **A** | `{}` |
 | `console.input {}` | `{ text, completion: {rows: string[], selected} | null }` |
-| `console.wait {since: int, pattern?: string, regex?: boolean, quietMs?: int, timeout}` | `{ line: ConsoleLine | null, quiet: boolean }`: the first line after `since` matching `pattern`, or `quiet: true` once no line came for `quietMs` |
+| `console.wait {since: int, pattern?: string, regex?: boolean, quietMs?: int, timeout?}` | `{ line: ConsoleLine | null, quiet: boolean }`: the first line after `since` matching `pattern`, or `quiet: true` once no line came for `quietMs` |
 
 `text` is exactly what was printed, white space kept. A line continued (`Debug.Print x;` then
 more) keeps its id and raises `console.appended`.
@@ -683,16 +710,20 @@ Moving and sizing a control, the context menus and the toolbox are operated by `
 
 | request | result |
 |---|---|
-| `wait.idle {for?: Condition[], quietMs?: int, timeout}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
-| `wait.change {view: string, from: Version, quietMs?: int, timeout}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long |
-| `wait.event {event: string, timeout}` | `{ event, params } | { timedOut: true }` |
-| `wait.frames {count: int, timeout}` | `{ frame }` after `count` frames presented |
+| `wait.idle {for?: Condition[], quietMs?: int, timeout?}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
+| `wait.change {view: string, from: Version, quietMs?: int, timeout?}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long |
+| `wait.event {event: string, timeout?}` | `{ event, params } | { timedOut: true }` |
+| `wait.frames {count: int, timeout?}` | `{ frame }` after `count` frames presented |
 
 ```
 Condition = "ui" | "compiler" | "debugger" | "io" | "editor" | "licence" | "unlocked" | "all"
 ```
 
-Section 6 defines each condition. `ui.frame {n}` is the event for frames presented.
+Section 6 defines each condition.
+
+| event | params |
+|---|---|
+| `ui.frame` | `{n}`: a frame was presented, the n-th |
 
 ### 5.16 `capture`, `web`
 
@@ -713,16 +744,19 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 
 - **Raster.** The layout is at scale 1 and the pixels at `scale`; the drawing is software
   rasterisation with grey-level antialiasing, so two captures of a still state are identical.
-  `background: "transparent"` draws only `keep` (and their subtrees) on alpha 0; `exclude` hides
+  `background: "transparent"` (capability `capture.alpha`) draws only `keep` (and their subtrees) on alpha 0; `exclude` hides
   subtrees; a colour string draws on that colour. `theme` switches for the capture and back. A
-  `webContent` node in the target is composited from the browser's pixels. `requireIdle` fails
+  `webContent` node in the target is composited from the browser's pixels. A child window of the
+  IDE's own in the target (a WebView2) is composited in under capability `capture.childWindows`;
+  without it, the area is drawn as the framework sees it. `requireIdle` fails
   with `notIdle` rather than capture a moving page. Bounds are snapped outward to whole pixels.
 - **Vector.** Section 8.2 says what the SVG must hold. `fonts` lists each font file drawn with
   and the glyph ids used, for subsetting. A `webContent` node is a blank rectangle in the SVG
   with `data-web-frame="<id>"`; the client draws the frame from a snapshot taken through
   `web.devtools` and places it.
 - **`web.devtools`** passes a method through to the embedded browser's DevTools protocol for
-  that frame, **for reading, input and capture only**: nothing on the list changes the page.
+  that frame, **for reading, input and capture only**: but for the input methods, which act as a user does,
+  nothing on the list changes the page.
   The methods allowed, one by one:
   - reading the document: `DOM.enable`, `DOM.disable`, `DOM.getDocument`,
     `DOM.getFlattenedDocument`, `DOM.describeNode`, `DOM.querySelector`, `DOM.querySelectorAll`,
@@ -763,6 +797,10 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 | `test.releaseResponses {}` **A** | `{ released: int }`: the held answers are delivered in order |
 | `test.compilerEndpoints {}` **A** | `{ channels: {name, url, key?}[] }` |
 
+| event | params |
+|---|---|
+| `test.responseHeld` | `{channel, id, method}`: an answer `test.holdResponse` holds |
+
 Served only in automation mode, listed in `capabilities` as `test.<name>`.
 
 ## 6. Idle conditions
@@ -773,7 +811,7 @@ Served only in automation mode, listed in `capabilities` as `test.<name>`.
 | condition | holds when |
 |---|---|
 | `ui` | the input queue is empty; no layout is dirty; no paint is pending; no animation or transition is running; no deferred UI work is queued; the frame counter has not advanced in `quietMs`; no tooltip is appearing or fading |
-| `compiler` | the compiler is running (not `down`, not `safeMode`: either fails the wait at once, `pending: ["compiler"]` with `data.state`); no compile is in flight; the last `compile.ended` is at least 300 ms old; no restart is in progress |
+| `compiler` | the compiler is running (not `down`, not `safeMode`: either ends the wait at once with `idle: false` and `pending: ["compiler"]`, and `compiler.get` says which); no compile is in flight; the last `compile.ended` is at least 300 ms old; no restart is in progress |
 | `debugger` | not between a run, continue, step or break request and its stop or end; the call stack and variables are populated when paused |
 | `io` | no project load, save, import or export in progress; the file tree is complete |
 | `editor` | no reveal or decoration work from an open is pending; every edit has been acknowledged |
@@ -876,8 +914,9 @@ views are not checked.
   `clipboard.private`,
   `network.record`, `shell.intercept`, `projectOpens.hold`, `exitRequests.record`,
   `editor.hiddenRanges`, and each `test.<name>` served.
-- A request for a method or feature not listed is `unsupported`; a client decides by the list,
-  never by the build number.
+- A request for a method the protocol has and the IDE does not list, or for a feature it does
+  not list, is `unsupported`; a method the protocol does not have is `unknownMethod`. A client
+  decides by the list, never by the build number.
 
 ## 11. Conformance
 
@@ -894,7 +933,7 @@ and asserts, among the rest:
 - lifecycle: no window exists before `configure` is answered; `ready` follows; `quit` gives
   `exiting` as the last line and the exit code asked; closing the pipe ends the IDE under
   `onDisconnect: "exit"`; the real registry and the user's profile are byte-identical before
-  and after a run;
+  and after a run with no add-in loaded, or with `registry.addins` served;
 - determinism: two `capture.raster` of a still state are identical; a view read twice between
   two `wait.idle` is identical; `problems.get` after `compile.ended` has counts equal to the
   rows;

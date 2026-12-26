@@ -153,6 +153,33 @@ Module ServerTests
     End Sub
 
     [TestCase]
+    Public Sub Answer_RunsBesideAnActionButNotBesideAnother()
+        Kit.Begin "project.import dialog.answer dialog.close input.key"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":1,""method"":""project.import""}"
+        Kit.Send "{""id"":2,""method"":""dialog.answer""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("dialog.answer") Is Nothing
+        Kit.Send "{""id"":3,""method"":""dialog.close""}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+        Kit.Send "{""id"":4,""method"":""input.key""}"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+        Kit.Backend.LastCall("dialog.answer").Respond Nothing
+        Kit.Send "{""id"":5,""method"":""dialog.close""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("dialog.close") Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub Answer_AloneHoldsBackAnAction()
+        Kit.Begin "dialog.answer input.key"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":1,""method"":""dialog.answer""}"
+        Kit.Send "{""id"":2,""method"":""input.key""}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+    End Sub
+
+    [TestCase]
     Public Sub Ready_AUiRequestWaitsForIt()
         Kit.Begin "element.find registry.read"
         Kit.Send "{""id"":1,""method"":""element.find""}"
@@ -340,6 +367,11 @@ Module CatalogueTests
         Assert.Strict.IsFalse IaCatalogue.IsAction("element.find")
         Assert.Strict.IsFalse IaCatalogue.IsAction("menu.items")
         Assert.Strict.IsFalse IaCatalogue.IsAction("wait.idle")
+        Assert.Strict.IsFalse IaCatalogue.IsAction("dialog.queueAnswer")
+        Assert.Strict.IsFalse IaCatalogue.IsAction("compiler.provide")
+        Assert.Strict.IsTrue IaCatalogue.IsAnswer("dialog.answer")
+        Assert.Strict.IsTrue IaCatalogue.IsAnswer("test.releaseResponses")
+        Assert.Strict.IsFalse IaCatalogue.IsAnswer("element.click")
     End Sub
 
     [TestCase]

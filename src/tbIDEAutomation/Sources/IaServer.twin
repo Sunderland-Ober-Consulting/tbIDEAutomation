@@ -138,6 +138,8 @@ Class IaServer
     Private mQueue As Collection
     ' The action running or waiting, until its backend answers it.
     Private mAction As IaCall
+    ' The answer running or waiting (SPEC.md section 2, "Answers"), beside mAction.
+    Private mAnswer As IaCall
 
     ' Event names and "<domain>.*", each item its own name.
     Private mSubs As Collection
@@ -389,10 +391,19 @@ Class IaServer
         End Select
 
         Dim isAction As Boolean = IaCatalogue.IsAction(m)
-        If isAction And Not mAction Is Nothing Then
+        Dim isAnswer As Boolean = IaCatalogue.IsAnswer(m)
+        Dim running As IaCall
+        If isAnswer Then
+            ' an answer runs beside an action, which may be waiting for it, but not beside another answer
+            Set running = mAnswer
+        ElseIf isAction Then
+            Set running = mAction
+            If running Is Nothing Then Set running = mAnswer
+        End If
+        If Not running Is Nothing Then
             Dim b As IaValue = IaJson.NewObject()
-            b.SetMember "id", mAction.Id
-            Reply req, IaWire.ErrBusy, "the action " & mAction.Method & " is running", b
+            b.SetMember "id", running.Id
+            Reply req, IaWire.ErrBusy, "the action " & running.Method & " is running", b
             Exit Sub
         End If
         Dim waits As Boolean = m <> "configure" And Not mReady And Not IaCatalogue.IsChannelRead(m)
@@ -405,7 +416,11 @@ Class IaServer
         Dim c As New IaCall
         c.Init Me, mSerial, mLineNo, req, mClock.NowMs() + timeoutMs, isAction
         mCalls.Add c, "k" & mSerial
-        If isAction Then Set mAction = c
+        If isAnswer Then
+            Set mAnswer = c
+        ElseIf isAction Then
+            Set mAction = c
+        End If
         If m = "configure" Then Set mConfiguring = c
         If waits Then
             mQueue.Add c
@@ -444,6 +459,7 @@ Class IaServer
         mCalls.Remove "k" & c.Serial
         On Error GoTo 0
         If c Is mAction Then Set mAction = Nothing
+        If c Is mAnswer Then Set mAnswer = Nothing
         If c Is mConfiguring And Not c.Running Then Set mConfiguring = Nothing
     End Sub
 
@@ -550,6 +566,7 @@ Class IaServer
         Set mCalls = New Collection
         Set mQueue = New Collection
         Set mAction = Nothing
+        Set mAnswer = Nothing
         Set mConfiguring = Nothing
         mOut.Close
     End Sub

@@ -141,8 +141,9 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
   (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
   (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`).
-  Under load, a `--tests` case can fail with the compiler's "main thread is busy"; tbLauncher's
-  notes count it a load failure, and a run again passes.
+  Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
+  tbLauncher's notes count a load failure: `tools/run-tests.mjs` runs the unit tests and runs such
+  a case again, up to twice, with `--only`. Any other failure is not run again.
 
 ## Versions and tags
 

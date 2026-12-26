@@ -94,8 +94,8 @@
         "tblaunch"
       ],
       "run": [
-        "cmd",
-        "/c",
+        "node",
+        "tools\\run-tests.mjs",
         "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
         "run",
         "test\\unit",
@@ -112,8 +112,8 @@
         "tblaunch"
       ],
       "run": [
-        "cmd",
-        "/c",
+        "node",
+        "tools\\run-tests.mjs",
         "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
         "run",
         "test\\unit",
