@@ -1,0 +1,947 @@
+' IaDialog.twin: the dialog and notification domains (SPEC.md section 5.5).
+'
+'   IaDialogButton   a button of a dialog (SPEC.md section 5.5, Dialog.buttons)
+'   IaDialogField    a field of a dialog (Dialog.fields)
+'   IaDialog         a dialog up, as the backend describes it, or a native call the library holds
+'   IaNotification   a notification shown
+'   IaDialogModel    what a backend gives of its dialogs and notifications: it implements this
+'                    beside IaIdeBackend
+'   IaNativeCall     a native call (a picker, a message box) the backend makes through the
+'                    library, with IaServer.NativeCall, instead of showing a window
+'   IaNestedPump     what the host gives the server, so that a native call takes the client's
+'                    lines while the UI thread waits in it
+'   IaDialogs        dialog.list, wait, answer, close and queueAnswer; with a model, setField
+'                    and notification.list, press and dismiss; the native calls held, and the
+'                    events
+'
+' Every server serves dialog.list, dialog.wait, dialog.answer, dialog.close and
+' dialog.queueAnswer, over the native calls the backend makes, and the dialog.opened and
+' dialog.closed events for them (SPEC.md section 7, rule 4: no window is shown that the client
+' cannot answer). A backend that implements IaDialogModel has its own dialogs listed below the
+' native calls, and the server serves dialog.setField, notification.list, notification.press,
+' notification.dismiss and notification.shown too. The backend calls IaServer.Changed
+' "dialog.list" when a dialog opens, closes or changes, and IaServer.NotificationsChanged when a
+' notification is shown or goes; the library compares what the model gives with what it saw, and
+' emits dialog.opened, dialog.closed and notification.shown.
+'
+' dialog.answer {button} of a backend's dialog is a click at the centre of the button when the
+' backend takes input (IaInputSink), and the model's PressButton otherwise. dialog.close, and an
+' empty answer, are the model's CloseDialog: the close box or Escape.
+'
+' A native call blocks the UI thread until it is answered (IaServer.NativeCall). While it waits,
+' the server takes the client's lines through the host's IaNestedPump, and serves the channel's
+' reads (IaCatalogue.IsChannelRead), dialog.list, dialog.wait, dialog.queueAnswer,
+' notification.list, and dialog.answer and dialog.close of a native call; every other request is
+' held, and runs once the call has returned. A native call takes a handle of its own, from
+' IaNativeHandleBase up; a backend's dialogs and elements keep their handles below it.
+
+Module IaDialogWire
+    ' The first handle of a native call. A backend's handles stay below it.
+    Public Const IaNativeHandleBase As Long = &H40000000
+
+    ' The kinds of a Dialog.
+    [MustBeQualified]
+    Public Function IsKind(ByVal name As String) As Boolean
+        Select Case name
+            Case "dialog", "messageBox", "progress", "native", "startPage"
+                Return True
+        End Select
+        Return False
+    End Function
+
+    ' The pickers of SPEC.md section 5.5.
+    [MustBeQualified]
+    Public Function IsPicker(ByVal name As String) As Boolean
+        Select Case name
+            Case "chooseFolder", "openFiles", "openIconCursor", "openImage", "openPackage", "openProject", _
+                    "openProjectVBP", "openTypeLibrary", "saveProjectAs", "messageBox"
+                Return True
+        End Select
+        Return False
+    End Function
+
+    [MustBeQualified]
+    Public Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    [MustBeQualified]
+    Public Function RectJson(ByVal r As IaRect) As IaValue
+        If r Is Nothing Then Return IaJson.NewNull()
+        Return r.ToJson()
+    End Function
+
+    ' Whether the value is a string, or an array of strings: an answer of a native call.
+    [MustBeQualified]
+    Public Function IsAnswer(ByVal v As IaValue) As Boolean
+        If v.Kind = iaString Then Return True
+        If v.Kind <> iaArray Then Return False
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.ItemAt(i).Kind <> iaString Then Return False
+        Next
+        Return True
+    End Function
+End Module
+
+' A button of a dialog.
+[COMCreatable(False)]
+Class IaDialogButton
+    Public Caption As String
+    Public IsDefault As Boolean
+    Public Enabled As Boolean
+    ' Where it is drawn; Nothing, null, when it is not.
+    Public Bounds As IaRect
+
+    Private Sub Class_Initialize()
+        Enabled = True
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "caption", IaJson.NewString(Caption)
+        v.SetMember "default", IaJson.NewBool(IsDefault)
+        v.SetMember "enabled", IaJson.NewBool(Enabled)
+        v.SetMember "bounds", IaDialogWire.RectJson(Bounds)
+        Return v
+    End Function
+End Class
+
+' A field of a dialog.
+[COMCreatable(False)]
+Class IaDialogField
+    Public Id As String
+    Public Label As String
+    ' "text", "check", "combo", "list" or "path".
+    Public Kind As String
+    ' A boolean for a check, a string for the others; Nothing is null.
+    Public Value As IaValue
+    Public Bounds As IaRect
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "label", IaJson.NewString(Label)
+        v.SetMember "kind", IaJson.NewString(Kind)
+        If Value Is Nothing Then v.SetMember "value", IaJson.NewNull() Else v.SetMember "value", Value
+        v.SetMember "bounds", IaDialogWire.RectJson(Bounds)
+        Return v
+    End Function
+End Class
+
+' A dialog up (SPEC.md section 5.5, Dialog).
+[COMCreatable(False)]
+Class IaDialog
+    Public Handle As Long
+    ' "dialog", "messageBox", "progress", "native" or "startPage".
+    Public Kind As String
+    Public Title As String
+    Public Text As String
+    ' IaDialogButton, in the order drawn.
+    Public Buttons As Collection
+    ' IaDialogField, in the order drawn.
+    Public Fields As Collection
+    ' Nothing, null, for a native call, which is not drawn.
+    Public Bounds As IaRect
+    Public Modal As Boolean
+    ' A native call's picker, and its pickerArgs; "" and Nothing for any other dialog.
+    Public Picker As String
+    Public PickerArgs As IaValue
+
+    Private Sub Class_Initialize()
+        Set Buttons = New Collection
+        Set Fields = New Collection
+        Kind = "dialog"
+        Modal = True
+    End Sub
+
+    ' The button whose caption, with the white space at both ends removed, is the name.
+    Public Function ButtonNamed(ByVal name As String) As IaDialogButton
+        Dim b As IaDialogButton
+        For Each b In Buttons
+            If StrComp(Trim$(b.Caption), name, vbBinaryCompare) = 0 Then Return b
+        Next
+        Return Nothing
+    End Function
+
+    Public Function FieldById(ByVal fieldId As String) As IaDialogField
+        Dim f As IaDialogField
+        For Each f In Fields
+            If StrComp(f.Id, fieldId, vbBinaryCompare) = 0 Then Return f
+        Next
+        Return Nothing
+    End Function
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "handle", IaJson.NewInt(Handle)
+        v.SetMember "kind", IaJson.NewString(Kind)
+        v.SetMember "title", IaJson.NewString(Title)
+        v.SetMember "text", IaJson.NewString(Text)
+        Dim a As IaValue = IaJson.NewArray()
+        Dim b As IaDialogButton
+        For Each b In Buttons
+            a.AddItem b.ToJson()
+        Next
+        v.SetMember "buttons", a
+        Dim fa As IaValue = IaJson.NewArray()
+        Dim f As IaDialogField
+        For Each f In Fields
+            fa.AddItem f.ToJson()
+        Next
+        v.SetMember "fields", fa
+        v.SetMember "bounds", IaDialogWire.RectJson(Bounds)
+        v.SetMember "modal", IaJson.NewBool(Modal)
+        If Len(Picker) > 0 Then v.SetMember "picker", IaJson.NewString(Picker)
+        If Not PickerArgs Is Nothing Then v.SetMember "pickerArgs", PickerArgs
+        Return v
+    End Function
+End Class
+
+' A notification shown.
+[COMCreatable(False)]
+Class IaNotification
+    Public Handle As Long
+    Public Text As String
+    ' Its buttons' captions, as strings.
+    Public Buttons As Collection
+    Public Bounds As IaRect
+
+    Private Sub Class_Initialize()
+        Set Buttons = New Collection
+    End Sub
+
+    Public Function HasButton(ByVal name As String) As Boolean
+        Dim b As Variant
+        For Each b In Buttons
+            If StrComp(Trim$(CStr(b)), name, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "handle", IaJson.NewInt(Handle)
+        v.SetMember "text", IaJson.NewString(Text)
+        Dim a As IaValue = IaJson.NewArray()
+        Dim b As Variant
+        For Each b In Buttons
+            a.AddItem IaJson.NewString(CStr(b))
+        Next
+        v.SetMember "buttons", a
+        v.SetMember "bounds", IaDialogWire.RectJson(Bounds)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its dialogs and notifications.
+Class IaDialogModel
+    ' The dialogs up, as IaDialog, bottom to top: the IDE's own, its message boxes and progress
+    ' boxes, and the New / Open Project dialog. Not the native calls, which the library holds.
+    Public Function Dialogs() As Collection
+    End Function
+
+    ' The notifications shown, as IaNotification, oldest first.
+    Public Function Notifications() As Collection
+    End Function
+
+    ' Presses the button, for a backend that takes no input: the library has checked that the
+    ' dialog is up and that the button is there and enabled.
+    Public Sub PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+    End Sub
+
+    ' Closes the dialog as its close box or Escape would.
+    Public Sub CloseDialog(ByVal dialogHandle As Long)
+    End Sub
+
+    ' Sets the field to the value, as a user would: a string for a text, combo, list or path
+    ' field, a boolean for a check. The library has checked the dialog, the field and the
+    ' value's type.
+    Public Sub SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+    End Sub
+
+    ' Presses the notification's button, which the library has checked it has.
+    Public Sub PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+    End Sub
+
+    ' Closes the notification.
+    Public Sub DismissNotification(ByVal noteHandle As Long)
+    End Sub
+End Class
+
+' A native call: what the IDE would show in a window of the system's, which under automation the
+' client answers instead (SPEC.md section 5.5). The backend fills it in, and IaServer.NativeCall
+' answers it.
+[COMCreatable(False)]
+Class IaNativeCall
+    ' One of the pickers of SPEC.md section 5.5: "messageBox" for a message box.
+    Public Picker As String
+    Public Title As String
+    ' A message box's text.
+    Public Text As String
+    ' A message box's buttons' captions, as strings, in the order drawn; and the default's.
+    Public Buttons As Collection
+    Public DefaultButton As String
+    ' A picker's filter and first folder, "" for none; whether it takes several paths.
+    Public Filter As String
+    Public InitialFolder As String
+    Public Multi As Boolean
+    ' How long the call waits for its answer before it is cancelled.
+    Public TimeoutMs As Long
+
+    ' Set by the library: the call's handle, its answer (a string, "" for Cancel, or an array of
+    ' strings for paths), and whether it was cancelled because no answer came.
+    Public Handle As Long
+    Public Answer As IaValue
+    Public TimedOut As Boolean
+    ' Whether the answer has come; the library's.
+    Public Answered As Boolean
+
+    Private Sub Class_Initialize()
+        Set Buttons = New Collection
+        TimeoutMs = 60000
+    End Sub
+
+    ' The Dialog the client sees.
+    Public Function ToDialog() As IaDialog
+        Dim d As New IaDialog
+        d.Handle = Handle
+        d.Kind = "native"
+        d.Title = Title
+        d.Text = Text
+        Dim c As Variant
+        Dim b As IaDialogButton
+        For Each c In Buttons
+            Set b = New IaDialogButton
+            b.Caption = CStr(c)
+            b.IsDefault = StrComp(CStr(c), DefaultButton, vbBinaryCompare) = 0
+            d.Buttons.Add b
+        Next
+        Set d.Bounds = Nothing
+        d.Modal = True
+        d.Picker = Picker
+        If Picker <> "messageBox" Then
+            Dim a As IaValue = IaJson.NewObject()
+            If Len(Title) > 0 Then a.SetMember "title", IaJson.NewString(Title)
+            If Len(Filter) > 0 Then a.SetMember "filter", IaJson.NewString(Filter)
+            If Len(InitialFolder) > 0 Then a.SetMember "initialFolder", IaJson.NewString(InitialFolder)
+            a.SetMember "multi", IaJson.NewBool(Multi)
+            Set d.PickerArgs = a
+        End If
+        Return d
+    End Function
+End Class
+
+' What the host gives the server, for a native call: the client's lines while the UI thread waits
+' in it. IaPipeHost implements it with its Pump.
+Class IaNestedPump
+    ' Takes what the client has sent, waiting up to waitMs for it to come, and hands it to the
+    ' server, as the host's own loop does. False once the connection has ended.
+    Public Function PumpNested(ByVal waitMs As Long) As Boolean
+    End Function
+End Class
+
+' The dialog and notification requests, the native calls held, and the events.
+[COMCreatable(False)]
+Class IaDialogs
+    Implements IaInputDriver
+
+    Private mModel As IaDialogModel
+    Private mInput As IaInput
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The native calls waiting, IaNativeCall, oldest first; the next handle.
+    Private mNative As Collection
+    Private mNextHandle As Long
+    ' When the last native call returned, -1 before the first.
+    Private mFreeSinceMs As Double
+    ' Answers queued for the next native call of a picker: by "q" & picker, a Collection of IaValue.
+    Private mQueued As Collection
+
+    ' The model's dialogs and notifications last seen, by "h" & handle, each its handle.
+    Private mSeen As Collection
+    Private mSeenNotes As Collection
+    ' The caption the library pressed in a model's dialog, by "h" & handle.
+    Private mPressed As Collection
+
+    ' dialog.answer of a model's dialog, while its click runs.
+    Private mCall As IaCall
+    Private mDriving As Boolean
+
+    ' model and inputDomain may be Nothing.
+    Friend Sub Init(ByVal model As IaDialogModel, ByVal inputDomain As IaInput, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mInput = inputDomain
+        Set mServer = server
+        Set mClock = clock
+        Set mNative = New Collection
+        Set mQueued = New Collection
+        Set mSeen = New Collection
+        Set mSeenNotes = New Collection
+        Set mPressed = New Collection
+        mNextHandle = IaDialogWire.IaNativeHandleBase
+        mFreeSinceMs = -1
+    End Sub
+
+    Friend Function Methods() As Variant
+        If mModel Is Nothing Then
+            Return Array("dialog.list", "dialog.wait", "dialog.answer", "dialog.close", "dialog.queueAnswer", _
+                "dialog.opened", "dialog.closed")
+        End If
+        Return Array("dialog.list", "dialog.wait", "dialog.answer", "dialog.setField", "dialog.close", "dialog.queueAnswer", _
+            "notification.list", "notification.press", "notification.dismiss", "dialog.opened", "dialog.closed", _
+            "notification.shown")
+    End Function
+
+    ' The requests Begin takes: dialog.wait is the server's.
+    Friend Function Serves(ByVal method As String) As Boolean
+        Select Case method
+            Case "dialog.list", "dialog.answer", "dialog.close", "dialog.queueAnswer"
+                Return True
+            Case "dialog.setField", "notification.list", "notification.press", "notification.dismiss"
+                Return Not mModel Is Nothing
+        End Select
+        Return False
+    End Function
+
+    ' The number of native calls waiting.
+    Friend Property Get NativeCount() As Long
+        Return mNative.Count
+    End Property
+
+    ' The unlocked condition's half of the native calls: iaHeldNot while one waits, else the time
+    ' the last returned, or 0.
+    Friend Function UnlockedSince() As Double
+        If mNative.Count > 0 Then Return iaHeldNot
+        If mFreeSinceMs < 0 Then Return 0
+        Return mFreeSinceMs
+    End Function
+
+    ' Whether a request may run while a native call waits: the reads, and the native call's answer.
+    Friend Function ServedDuringNative(ByVal method As String, ByVal params As IaValue) As Boolean
+        If IaCatalogue.IsChannelRead(method) Then Return True
+        Select Case method
+            Case "dialog.list", "dialog.wait", "dialog.queueAnswer", "notification.list"
+                Return True
+            Case "dialog.answer", "dialog.close"
+                Dim h As IaValue = params.Member("handle")
+                If h Is Nothing Then Return True
+                If Not IaModel.IsHandle(h) Then Return True
+                Return Not NativeByHandle(CLng(h.IntValue)) Is Nothing
+        End Select
+        Return False
+    End Function
+
+    ' Every dialog up, bottom to top: the model's, then the native calls.
+    Friend Function Shown() As Collection
+        Dim r As New Collection
+        Dim d As IaDialog
+        If Not mModel Is Nothing Then
+            For Each d In mModel.Dialogs()
+                r.Add d
+            Next
+        End If
+        Dim nc As IaNativeCall
+        For Each nc In mNative
+            r.Add nc.ToDialog()
+        Next
+        Return r
+    End Function
+
+    ' The topmost dialog up whose title and kind are as given; "" matches any.
+    Friend Function Match(ByVal wantTitle As String, ByVal wantKind As String) As IaDialog
+        Dim list As Collection = Shown()
+        Dim i As Long
+        Dim d As IaDialog
+        For i = list.Count To 1 Step -1
+            Set d = list(i)
+            If (Len(wantTitle) = 0 Or StrComp(d.Title, wantTitle, vbBinaryCompare) = 0) And _
+                    (Len(wantKind) = 0 Or d.Kind = wantKind) Then Return d
+        Next
+        Return Nothing
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' ---- native calls (IaServer.NativeCall) ---------------------------------------------------
+
+    ' Gives the call its handle. True, with its answer set, when a queued answer takes it.
+    Friend Function Open(ByVal nc As IaNativeCall) As Boolean
+        mNextHandle = mNextHandle + 1
+        nc.Handle = mNextHandle
+        Dim q As Collection = Queue(nc.Picker, False)
+        If q Is Nothing Then Return False
+        If q.Count = 0 Then Return False
+        Set nc.Answer = q(1)
+        q.Remove 1
+        nc.Answered = True
+        Return True
+    End Function
+
+    Friend Sub Hold(ByVal nc As IaNativeCall)
+        mNative.Add nc
+    End Sub
+
+    Friend Sub Release(ByVal nc As IaNativeCall)
+        Dim i As Long
+        For i = mNative.Count To 1 Step -1
+            If mNative(i) Is nc Then mNative.Remove i
+        Next
+        mFreeSinceMs = mClock.NowMs()
+    End Sub
+
+    Private Function NativeByHandle(ByVal h As Long) As IaNativeCall
+        Dim nc As IaNativeCall
+        For Each nc In mNative
+            If nc.Handle = h Then Return nc
+        Next
+        Return Nothing
+    End Function
+
+    ' The answers queued for the picker; Nothing when none ever was, unless make.
+    Private Function Queue(ByVal picker As String, ByVal make As Boolean) As Collection
+        Dim q As Collection
+        On Error Resume Next
+        Set q = mQueued("q" & picker)
+        Err.Clear
+        On Error GoTo 0
+        If q Is Nothing And make Then
+            Set q = New Collection
+            mQueued.Add q, "q" & picker
+        End If
+        Return q
+    End Function
+
+    ' ---- the requests -------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "dialog.list"
+                Dim a As IaValue = IaJson.NewArray()
+                Dim d As IaDialog
+                For Each d In Shown()
+                    a.AddItem d.ToJson()
+                Next
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "dialogs", a
+                r.SetMember "version", IaJson.NewInt(mServer.Version("dialog.list"))
+                c.Respond r
+            Case "dialog.queueAnswer"
+                QueueAnswer c
+            Case "dialog.answer"
+                AnswerDialog c
+            Case "dialog.close"
+                CloseOne c
+            Case "dialog.setField"
+                SetFieldOf c
+            Case "notification.list"
+                Dim na As IaValue = IaJson.NewArray()
+                Dim n As IaNotification
+                For Each n In mModel.Notifications()
+                    na.AddItem n.ToJson()
+                Next
+                Dim nr As IaValue = IaJson.NewObject()
+                nr.SetMember "notifications", na
+                c.Respond nr
+            Case "notification.press", "notification.dismiss"
+                Notify c
+        End Select
+    End Sub
+
+    Private Sub QueueAnswer(ByVal c As IaCall)
+        Dim p As IaValue = c.Params.Member("picker")
+        If p Is Nothing Then
+            IaDialogWire.Invalid c, "picker", "picker is required"
+            Exit Sub
+        End If
+        If p.Kind <> iaString Then
+            IaDialogWire.Invalid c, "picker", "picker must be a string"
+            Exit Sub
+        End If
+        If Not IaDialogWire.IsPicker(p.StrValue) Then
+            IaDialogWire.Invalid c, "picker", "no picker " & p.StrValue
+            Exit Sub
+        End If
+        Dim ans As IaValue = c.Params.Member("answer")
+        If ans Is Nothing Then
+            IaDialogWire.Invalid c, "answer", "answer is required"
+            Exit Sub
+        End If
+        If Not IaDialogWire.IsAnswer(ans) Then
+            IaDialogWire.Invalid c, "answer", "answer must be a string or an array of strings"
+            Exit Sub
+        End If
+        Queue(p.StrValue, True).Add ans
+        c.Respond
+    End Sub
+
+    ' The handle a request names; false, with the request answered, when it is not a handle.
+    Private Function ReadHandle(ByVal c As IaCall, ByRef h As Long) As Boolean
+        Dim v As IaValue = c.Params.Member("handle")
+        If v Is Nothing Then
+            IaDialogWire.Invalid c, "handle", "handle is required"
+            Return False
+        End If
+        If Not IaModel.IsHandle(v) Then
+            IaDialogWire.Invalid c, "handle", "handle must be a handle"
+            Return False
+        End If
+        h = CLng(v.IntValue)
+        Return True
+    End Function
+
+    ' The model's dialog of the handle; Nothing, with the request answered stale, when none is up.
+    Private Function ModelDialog(ByVal c As IaCall, ByVal h As Long) As IaDialog
+        If Not mModel Is Nothing Then
+            Dim d As IaDialog
+            For Each d In mModel.Dialogs()
+                If d.Handle = h Then Return d
+            Next
+        End If
+        Dim data As IaValue = IaJson.NewObject()
+        data.SetMember "handle", IaJson.NewInt(h)
+        c.Fail IaWire.ErrStale, "no dialog " & h & " is up", data
+        Return Nothing
+    End Function
+
+    Private Function ButtonData(ByVal h As Long, ByVal name As String) As IaValue
+        Dim data As IaValue = IaJson.NewObject()
+        data.SetMember "handle", IaJson.NewInt(h)
+        data.SetMember "button", IaJson.NewString(name)
+        Return data
+    End Function
+
+    Private Sub AnswerDialog(ByVal c As IaCall)
+        Dim h As Long
+        If Not ReadHandle(c, h) Then Exit Sub
+        Dim bv As IaValue = c.Params.Member("button")
+        Dim pv As IaValue = c.Params.Member("path")
+        Dim psv As IaValue = c.Params.Member("paths")
+        Dim given As Long
+        If Not bv Is Nothing Then given = given + 1
+        If Not pv Is Nothing Then given = given + 1
+        If Not psv Is Nothing Then given = given + 1
+        If given > 1 Then
+            IaDialogWire.Invalid c, "button", "give one of button, path and paths"
+            Exit Sub
+        End If
+        If Not bv Is Nothing Then
+            If bv.Kind <> iaString Then
+                IaDialogWire.Invalid c, "button", "button must be a string"
+                Exit Sub
+            End If
+        End If
+        If Not pv Is Nothing Then
+            If pv.Kind <> iaString Then
+                IaDialogWire.Invalid c, "path", "path must be a string"
+                Exit Sub
+            End If
+        End If
+        If Not psv Is Nothing Then
+            If psv.Kind <> iaArray Or Not IaDialogWire.IsAnswer(psv) Then
+                IaDialogWire.Invalid c, "paths", "paths must be an array of strings"
+                Exit Sub
+            End If
+        End If
+
+        Dim nc As IaNativeCall = NativeByHandle(h)
+        If Not nc Is Nothing Then
+            AnswerNative c, nc, bv, pv, psv
+            Exit Sub
+        End If
+
+        Dim d As IaDialog = ModelDialog(c, h)
+        If d Is Nothing Then Exit Sub
+        If Not pv Is Nothing Or Not psv Is Nothing Then
+            Dim member As String = "path"
+            If pv Is Nothing Then member = "paths"
+            IaDialogWire.Invalid c, member, "the dialog " & h & " is not a picker"
+            Exit Sub
+        End If
+        If bv Is Nothing Then
+            ' an empty answer is Cancel
+            mModel.CloseDialog h
+            c.Respond
+            Exit Sub
+        End If
+        Dim b As IaDialogButton = d.ButtonNamed(bv.StrValue)
+        If b Is Nothing Then
+            c.Fail IaWire.ErrNoSuchElement, "the dialog " & h & " has no button """ & bv.StrValue & """", ButtonData(h, bv.StrValue)
+            Exit Sub
+        End If
+        If Not b.Enabled Then
+            c.Fail IaWire.ErrDisabled, "the button """ & bv.StrValue & """ is disabled", ButtonData(h, bv.StrValue)
+            Exit Sub
+        End If
+        Remember h, b.Caption
+        If mInput Is Nothing Then
+            mModel.PressButton h, b.Caption
+            c.Respond
+            Exit Sub
+        End If
+        Dim drawn As Boolean
+        If Not b.Bounds Is Nothing Then drawn = Not b.Bounds.IsEmpty()
+        If Not drawn Then
+            c.Fail IaWire.ErrNotVisible, "the button """ & bv.StrValue & """ is not drawn", ButtonData(h, bv.StrValue)
+            Exit Sub
+        End If
+        If Not mCall Is Nothing Or mInput.Running Then
+            c.Fail IaWire.ErrBusy, "input is running"
+            Exit Sub
+        End If
+        Set mCall = c
+        mDriving = True
+        mInput.Drive mInput.ClickSteps(b.Bounds.X + b.Bounds.W / 2, b.Bounds.Y + b.Bounds.H / 2), Me
+    End Sub
+
+    Private Sub AnswerNative(ByVal c As IaCall, ByVal nc As IaNativeCall, ByVal bv As IaValue, ByVal pv As IaValue, ByVal psv As IaValue)
+        Dim ans As IaValue
+        If nc.Picker = "messageBox" Then
+            If Not pv Is Nothing Or Not psv Is Nothing Then
+                Dim member As String = "path"
+                If pv Is Nothing Then member = "paths"
+                IaDialogWire.Invalid c, member, "a message box is answered with a button"
+                Exit Sub
+            End If
+            If bv Is Nothing Then
+                Set ans = IaJson.NewString("")
+            Else
+                Dim found As Boolean
+                Dim cap As Variant
+                For Each cap In nc.Buttons
+                    If StrComp(Trim$(CStr(cap)), bv.StrValue, vbBinaryCompare) = 0 Then found = True
+                Next
+                If Not found Then
+                    c.Fail IaWire.ErrNoSuchElement, "the message box has no button """ & bv.StrValue & """", ButtonData(nc.Handle, bv.StrValue)
+                    Exit Sub
+                End If
+                Set ans = IaJson.NewString(bv.StrValue)
+            End If
+        Else
+            If Not bv Is Nothing Then
+                IaDialogWire.Invalid c, "button", "a picker is answered with path or paths"
+                Exit Sub
+            End If
+            If Not psv Is Nothing Then
+                If Not nc.Multi Then
+                    IaDialogWire.Invalid c, "paths", "the picker takes one path"
+                    Exit Sub
+                End If
+                Set ans = psv
+            ElseIf Not pv Is Nothing Then
+                Set ans = pv
+            Else
+                Set ans = IaJson.NewString("")
+            End If
+        End If
+        Set nc.Answer = ans
+        nc.Answered = True
+        c.Respond
+    End Sub
+
+    Private Sub CloseOne(ByVal c As IaCall)
+        Dim h As Long
+        If Not ReadHandle(c, h) Then Exit Sub
+        Dim nc As IaNativeCall = NativeByHandle(h)
+        If Not nc Is Nothing Then
+            Set nc.Answer = IaJson.NewString("")
+            nc.Answered = True
+            c.Respond
+            Exit Sub
+        End If
+        Dim d As IaDialog = ModelDialog(c, h)
+        If d Is Nothing Then Exit Sub
+        mModel.CloseDialog h
+        c.Respond
+    End Sub
+
+    Private Sub SetFieldOf(ByVal c As IaCall)
+        Dim h As Long
+        If Not ReadHandle(c, h) Then Exit Sub
+        If Not NativeByHandle(h) Is Nothing Then
+            IaDialogWire.Invalid c, "handle", "a native call has no fields"
+            Exit Sub
+        End If
+        Dim fv As IaValue = c.Params.Member("field")
+        If fv Is Nothing Then
+            IaDialogWire.Invalid c, "field", "field is required"
+            Exit Sub
+        End If
+        If fv.Kind <> iaString Then
+            IaDialogWire.Invalid c, "field", "field must be a field's id"
+            Exit Sub
+        End If
+        Dim v As IaValue = c.Params.Member("value")
+        If v Is Nothing Then
+            IaDialogWire.Invalid c, "value", "value is required"
+            Exit Sub
+        End If
+        Dim d As IaDialog = ModelDialog(c, h)
+        If d Is Nothing Then Exit Sub
+        Dim f As IaDialogField = d.FieldById(fv.StrValue)
+        If f Is Nothing Then
+            Dim data As IaValue = IaJson.NewObject()
+            data.SetMember "handle", IaJson.NewInt(h)
+            data.SetMember "field", IaJson.NewString(fv.StrValue)
+            c.Fail IaWire.ErrNoSuchElement, "the dialog " & h & " has no field " & fv.StrValue, data
+            Exit Sub
+        End If
+        If f.Kind = "check" Then
+            If v.Kind <> iaBool Then
+                IaDialogWire.Invalid c, "value", "the value of a check field is a boolean"
+                Exit Sub
+            End If
+        ElseIf v.Kind <> iaString Then
+            IaDialogWire.Invalid c, "value", "the value of a " & f.Kind & " field is a string"
+            Exit Sub
+        End If
+        mModel.SetField h, f.Id, v
+        c.Respond
+    End Sub
+
+    Private Sub Notify(ByVal c As IaCall)
+        Dim h As Long
+        If Not ReadHandle(c, h) Then Exit Sub
+        Dim bv As IaValue
+        If c.Method = "notification.press" Then
+            Set bv = c.Params.Member("button")
+            If bv Is Nothing Then
+                IaDialogWire.Invalid c, "button", "button is required"
+                Exit Sub
+            End If
+            If bv.Kind <> iaString Then
+                IaDialogWire.Invalid c, "button", "button must be a string"
+                Exit Sub
+            End If
+        End If
+        Dim n As IaNotification
+        Dim found As IaNotification
+        For Each n In mModel.Notifications()
+            If n.Handle = h Then Set found = n
+        Next
+        If found Is Nothing Then
+            Dim data As IaValue = IaJson.NewObject()
+            data.SetMember "handle", IaJson.NewInt(h)
+            c.Fail IaWire.ErrStale, "no notification " & h & " is shown", data
+            Exit Sub
+        End If
+        If c.Method = "notification.dismiss" Then
+            mModel.DismissNotification h
+            c.Respond
+            Exit Sub
+        End If
+        If Not found.HasButton(bv.StrValue) Then
+            c.Fail IaWire.ErrNoSuchElement, "the notification " & h & " has no button """ & bv.StrValue & """", ButtonData(h, bv.StrValue)
+            Exit Sub
+        End If
+        mModel.PressNotification h, bv.StrValue
+        c.Respond
+    End Sub
+
+    Private Sub IaInputDriver_InputEnded()
+        mDriving = False
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        If Not c Is Nothing Then c.Respond
+    End Sub
+
+    ' The connection ended.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+        mDriving = False
+        Dim nc As IaNativeCall
+        For Each nc In mNative
+            If Not nc.Answered Then
+                Set nc.Answer = IaJson.NewString("")
+                nc.Answered = True
+            End If
+        Next
+    End Sub
+
+    Private Sub Remember(ByVal h As Long, ByVal caption As String)
+        On Error Resume Next
+        mPressed.Remove "h" & h
+        On Error GoTo 0
+        mPressed.Add caption, "h" & h
+    End Sub
+
+    ' ---- events -------------------------------------------------------------------------------
+
+    ' Compares the model's dialogs with those last seen: dialog.closed for each gone, then
+    ' dialog.opened for each new, bottom to top.
+    Friend Sub Look()
+        If mModel Is Nothing Then Exit Sub
+        Dim present As New Collection
+        Dim d As IaDialog
+        Dim list As Collection = mModel.Dialogs()
+        For Each d In list
+            If Not Has(present, d.Handle) Then present.Add d.Handle, "h" & d.Handle
+        Next
+        Dim gone As New Collection
+        Dim h As Variant
+        For Each h In mSeen
+            If Not Has(present, CLng(h)) Then gone.Add h
+        Next
+        Dim p As IaValue
+        For Each h In gone
+            mSeen.Remove "h" & h
+            Set p = IaJson.NewObject()
+            p.SetMember "handle", IaJson.NewInt(CLng(h))
+            If Has(mPressed, CLng(h)) Then
+                p.SetMember "answer", IaJson.NewString(CStr(mPressed("h" & h)))
+                mPressed.Remove "h" & h
+            End If
+            mServer.Emit "dialog.closed", p
+        Next
+        For Each d In list
+            If Not Has(mSeen, d.Handle) Then
+                mSeen.Add d.Handle, "h" & d.Handle
+                Set p = IaJson.NewObject()
+                p.SetMember "dialog", d.ToJson()
+                mServer.Emit "dialog.opened", p
+            End If
+        Next
+    End Sub
+
+    ' notification.shown for each notification not seen before; those gone are forgotten.
+    Friend Sub LookNotes()
+        If mModel Is Nothing Then Exit Sub
+        Dim list As Collection = mModel.Notifications()
+        Dim present As New Collection
+        Dim n As IaNotification
+        For Each n In list
+            If Not Has(present, n.Handle) Then present.Add n.Handle, "h" & n.Handle
+        Next
+        Dim gone As New Collection
+        Dim h As Variant
+        For Each h In mSeenNotes
+            If Not Has(present, CLng(h)) Then gone.Add h
+        Next
+        For Each h In gone
+            mSeenNotes.Remove "h" & h
+        Next
+        Dim p As IaValue
+        For Each n In list
+            If Not Has(mSeenNotes, n.Handle) Then
+                mSeenNotes.Add n.Handle, "h" & n.Handle
+                Set p = IaJson.NewObject()
+                p.SetMember "handle", IaJson.NewInt(n.Handle)
+                p.SetMember "text", IaJson.NewString(n.Text)
+                mServer.Emit "notification.shown", p
+            End If
+        Next
+    End Sub
+
+    Private Function Has(ByVal col As Collection, ByVal h As Long) As Boolean
+        Dim v As Variant
+        On Error Resume Next
+        v = col("h" & h)
+        Has = Err.Number = 0
+        Err.Clear
+    End Function
+End Class

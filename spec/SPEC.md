@@ -110,10 +110,10 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name | `{selector}`; `{path}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
-| `stale` | a handle whose element is gone | `{handle}` |
-| `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item is not drawn | `{handle}`; `{path}` |
+| `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
+| `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
 | `zeroSize` | the element has no size | `{handle}` |
 | `covered` | another element is at the point | `{by: Node}` |
 | `landedElsewhere` | the press landed outside the target | `{on: Node}` |
@@ -122,7 +122,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `compilerDown` | the compiler is not running or is in Safe Mode | `{state}` |
 | `notIdle` | `requireIdle` was asked and the UI is not idle | `{pending}` |
 | `unknownCommand` | `command.execute` of an id the IDE has not | `{id}` |
-| `disabled` | the command, menu item or button is disabled | `{id}` of a command; `{path}` of a menu item |
+| `disabled` | the command, menu item or button is disabled | `{id}` of a command; `{path}` of a menu item; `{handle, button}` of a dialog's button |
 | `licencePending`, `uiLocked` | `build.start` cannot be taken yet | |
 | `forbidden` | a capture would draw a forbidden pattern | `{pattern, text}` |
 | `refused` | the IDE declines on grounds of its own; `message` says which | |
@@ -480,6 +480,44 @@ A native call the IDE makes on its UI thread (a picker, a message box) blocks th
 answered; `dialog.opened` is raised for it and `dialog.answer` answers it, the channel being
 served from another thread (section 7). An unanswered native call is cancelled after its
 `timeout` (the IDE's default 60 s) and `dialog.closed {answer: ""}` says so.
+
+`dialog.list` lists the IDE's own dialogs bottom to top, and above them the native calls
+waiting, oldest first. A native call has `kind: "native"` and its `picker`; it is not drawn, so
+its `bounds` and each button's are null. A message box's `text` and `buttons` are the box's; a
+picker has no buttons and has `pickerArgs`.
+
+`dialog.wait` answers with the topmost dialog whose `title` and `kind` are as given (each, when
+given, equal, case included): at once when one is up, and otherwise once one opens. When none
+has opened within `timeout`, it fails `timeout`.
+
+`dialog.answer` takes at most one of `button`, `path` and `paths`. `button` names a button by
+its `caption` with the white space at both ends removed, case included; it is clicked at the
+centre of its `bounds`. `path` answers a picker, and `paths` a picker with `multi`. An answer
+with none of the three is Cancel: a native call returns `""`, and an IDE's dialog closes as
+`dialog.close` closes it. `dialog.answer`, `dialog.setField` and `dialog.close` fail `stale`
+with `{handle}` for a dialog that is not up; `noSuchElement` with `{handle, button}` for a
+caption the dialog does not have; `disabled` and `notVisible` with `{handle, button}` for a
+button that is disabled or not drawn; and `invalidParams` for a member the dialog does not take:
+`path` or `paths` of a dialog that is not a picker, `paths` of a picker without `multi`,
+`button` of a picker.
+
+`dialog.setField` takes a string for a `text`, `combo`, `list` or `path` field and a boolean for
+a `check` field; it fails `noSuchElement` with `{handle, field}` for a field the dialog does not
+have. A native call has no fields. `notification.press` and `notification.dismiss` fail `stale`
+with `{handle}` for a notification that is not shown, and `notification.press` fails
+`noSuchElement` with `{handle, button}` for a button it does not have.
+
+`dialog.queueAnswer` answers are taken in the order queued, one by each native call of that
+picker. A call a queued answer takes raises `dialog.opened` and then `dialog.closed`, and is never
+listed. `dialog.closed` carries a native call's answer always, and an IDE's dialog's when
+`dialog.answer` pressed one of its buttons: that button's caption.
+
+While a native call waits, the IDE serves the channel's reads (section 7, rule 1),
+`dialog.list`, `dialog.wait`, `dialog.queueAnswer`, `notification.list`, and `dialog.answer` and
+`dialog.close` of a native call. Every other request waits until the call has returned, and is
+answered `timeout` when its `timeout` passes first. The `unlocked` condition (section 6) does not
+hold while a native call waits. A native call the IDE makes before `configure` has been
+answered, or after the connection has ended, returns `""` at once and raises no event.
 
 | event | params |
 |---|---|

@@ -13,6 +13,11 @@ Class FakeBackend
     Public EndedCode As Long
     Public EndedExit As Boolean
     Public StateCalls As Long
+    ' A request for this method makes the native call NativeOnCall through NativeServer, or
+    ' Kit.Server when it is Nothing, and is answered once the call returns.
+    Public NativeOn As String
+    Public NativeOnCall As IaNativeCall
+    Public NativeServer As IaServer
 
     Private mServed As New Collection
 
@@ -60,6 +65,13 @@ Class FakeBackend
     Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
         Calls.Add c
         If c.Method = FailingMethod Then Err.Raise 5, "FakeBackend", "the fake fails " & c.Method
+        If c.Method = NativeOn And Not NativeOnCall Is Nothing Then
+            Dim srv As IaServer = NativeServer
+            If srv Is Nothing Then Set srv = Kit.Server
+            srv.NativeCall NativeOnCall
+            c.Respond
+            Exit Sub
+        End If
         If c.Method = "configure" And AutoConfigure Then
             Dim r As IaValue = IaJson.NewObject()
             r.SetMember "applied", IaJson.NewArray()
@@ -744,4 +756,300 @@ Class FakeMenus
         Dim b As IaIdeBackend = Input
         b.Ended code, exitIde
     End Sub
+End Class
+
+' A backend with dialogs and notifications, which takes no input. The test builds the dialogs
+' with AddDialog and AddNote. A press of a button or a close takes the dialog down, a dismissal
+' the notification; each is logged ("press 5 OK", "close 5", "set 5 name ""b""", "npress 7 Undo",
+' "dismiss 7").
+Class FakeDialogModel
+    Implements IaIdeBackend
+    Implements IaDialogModel
+
+    Public Inner As New FakeBackend
+    Public Dialogs As New Collection
+    Public Notes As New Collection
+    Public Log As New Collection
+
+    ' A dialog at 0,0 200x140 titled as given, with buttons OK (default, 10,100 60x20), Cancel
+    ' (80,100 60x20) and Apply (disabled, 150,100 40x20, and not drawn when undrawn), and fields
+    ' name (text, "a") and flag (check, false).
+    Public Function AddDialog(ByVal h As Long, ByVal dialogTitle As String, Optional ByVal dialogKind As String = "dialog") As IaDialog
+        Dim d As New IaDialog
+        d.Handle = h
+        d.Title = dialogTitle
+        d.Kind = dialogKind
+        d.Text = "text of " & dialogTitle
+        Set d.Bounds = MakeRect(0, 0, 200, 140)
+        d.Buttons.Add MakeButton("OK", True, True, MakeRect(10, 100, 60, 20))
+        d.Buttons.Add MakeButton("Cancel", False, True, MakeRect(80, 100, 60, 20))
+        d.Buttons.Add MakeButton("Apply", False, False, MakeRect(150, 100, 40, 20))
+        Dim f As New IaDialogField
+        f.Id = "name"
+        f.Label = "Name"
+        f.Kind = "text"
+        Set f.Value = IaJson.NewString("a")
+        Set f.Bounds = MakeRect(10, 40, 180, 20)
+        d.Fields.Add f
+        Dim g As New IaDialogField
+        g.Id = "flag"
+        g.Label = "Flag"
+        g.Kind = "check"
+        Set g.Value = IaJson.NewBool(False)
+        Set g.Bounds = MakeRect(10, 70, 180, 20)
+        d.Fields.Add g
+        Dialogs.Add d
+        Return d
+    End Function
+
+    Public Sub RemoveDialog(ByVal h As Long)
+        Dim i As Long
+        For i = Dialogs.Count To 1 Step -1
+            If Dialogs(i).Handle = h Then Dialogs.Remove i
+        Next
+    End Sub
+
+    Public Function AddNote(ByVal h As Long, ByVal noteText As String, ParamArray captions() As Variant) As IaNotification
+        Dim n As New IaNotification
+        n.Handle = h
+        n.Text = noteText
+        Dim c As Variant
+        For Each c In captions
+            n.Buttons.Add CStr(c)
+        Next
+        Set n.Bounds = MakeRect(300, 0, 100, 40)
+        Notes.Add n
+        Return n
+    End Function
+
+    Public Sub RemoveNote(ByVal h As Long)
+        Dim i As Long
+        For i = Notes.Count To 1 Step -1
+            If Notes(i).Handle = h Then Notes.Remove i
+        Next
+    End Sub
+
+    ' The log, one entry per line, and forgotten.
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Private Function MakeRect(ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaRect
+        Dim r As New IaRect
+        r.SetTo x, y, w, h
+        Return r
+    End Function
+
+    Private Function MakeButton(ByVal cap As String, ByVal isDef As Boolean, ByVal isOn As Boolean, ByVal r As IaRect) As IaDialogButton
+        Dim b As New IaDialogButton
+        b.Caption = cap
+        b.IsDefault = isDef
+        b.Enabled = isOn
+        Set b.Bounds = r
+        Return b
+    End Function
+
+    Private Function IaDialogModel_Dialogs() As Collection
+        Return Dialogs
+    End Function
+
+    Private Function IaDialogModel_Notifications() As Collection
+        Return Notes
+    End Function
+
+    Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+        Log.Add "press " & dialogHandle & " " & caption
+        RemoveDialog dialogHandle
+    End Sub
+
+    Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+        Log.Add "close " & dialogHandle
+        RemoveDialog dialogHandle
+    End Sub
+
+    Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+        Log.Add "set " & dialogHandle & " " & fieldId & " " & IaJson.Serialize(newValue)
+    End Sub
+
+    Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+        Log.Add "npress " & noteHandle & " " & caption
+    End Sub
+
+    Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
+        Log.Add "dismiss " & noteHandle
+        RemoveNote noteHandle
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class
+
+' FakeDialogModel's dialogs, with input: the steps go to Input, which records them, and a left
+' release on an enabled button of the topmost dialog presses it.
+Class FakeDialogs
+    Implements IaIdeBackend
+    Implements IaInputSink
+    Implements IaDialogModel
+
+    Public Model As New FakeDialogModel
+    Public Input As New FakeInput
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        If s.Kind = "up" And Model.Dialogs.Count > 0 Then
+            Dim d As IaDialog = Model.Dialogs(Model.Dialogs.Count)
+            Dim b As IaDialogButton
+            For Each b In d.Buttons
+                If Not b.Bounds Is Nothing And b.Enabled Then
+                    If b.Bounds.HoldsPoint(s.X, s.Y) Then
+                        Model.Log.Add "click " & d.Handle & " " & b.Caption
+                        Model.RemoveDialog d.Handle
+                        Exit For
+                    End If
+                End If
+            Next
+        End If
+        Dim sink As IaInputSink = Input
+        sink.Pointer s
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        Dim sink As IaInputSink = Input
+        sink.Key s
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        Dim sink As IaInputSink = Input
+        sink.ScrollIntoView s
+    End Sub
+
+    Private Function IaDialogModel_Dialogs() As Collection
+        Dim m As IaDialogModel = Model
+        Return m.Dialogs()
+    End Function
+
+    Private Function IaDialogModel_Notifications() As Collection
+        Dim m As IaDialogModel = Model
+        Return m.Notifications()
+    End Function
+
+    Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+        Dim m As IaDialogModel = Model
+        m.PressButton dialogHandle, caption
+    End Sub
+
+    Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+        Dim m As IaDialogModel = Model
+        m.CloseDialog dialogHandle
+    End Sub
+
+    Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+        Dim m As IaDialogModel = Model
+        m.SetField dialogHandle, fieldId, newValue
+    End Sub
+
+    Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+        Dim m As IaDialogModel = Model
+        m.PressNotification noteHandle, caption
+    End Sub
+
+    Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
+        Dim m As IaDialogModel = Model
+        m.DismissNotification noteHandle
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Model
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Model
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Model
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Model
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Model
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Model
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Model
+        b.Ended code, exitIde
+    End Sub
+End Class
+
+' The nested pump of a native call, in memory: each pump moves the clock on by its wait, sends the
+' next of Lines to the server (after the test's ReactTo has its turn), and ticks the server.
+Class FakePump
+    Implements IaNestedPump
+
+    ' Lines sent one per pump, in order.
+    Public Lines As New Collection
+    Public Pumps As Long
+
+    Private Function IaNestedPump_PumpNested(ByVal waitMs As Long) As Boolean
+        Pumps = Pumps + 1
+        Kit.Clock.Now = Kit.Clock.Now + waitMs
+        If Lines.Count > 0 Then
+            Dim l As String = Lines(1)
+            Lines.Remove 1
+            Kit.Server.ReceiveLine l
+        End If
+        If Not Kit.Server.Ended Then Kit.Server.Tick
+        Return Not Kit.Server.Ended
+    End Function
 End Class

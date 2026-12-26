@@ -1167,6 +1167,7 @@ End Module
 [COMCreatable(False)]
 Class IaPipeHost
     Implements IaOutput
+    Implements IaNestedPump
 
     Private Declare PtrSafe Function CreateNamedPipeW Lib "kernel32" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
     Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
@@ -1415,6 +1416,12 @@ Class IaPipeHost
             mSlot = -1
         End If
         Return mState
+    End Function
+
+    ' A native call's wait (IaServer.NativeCall): Pump, from inside the server, while the UI
+    ' thread waits in the call and runs no message loop.
+    Private Function IaNestedPump_PumpNested(ByVal waitMs As Long) As Boolean
+        Return Pump(waitMs) = iaPipeConnected
     End Function
 
     Private Sub Publish()

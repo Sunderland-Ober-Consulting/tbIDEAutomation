@@ -1,0 +1,418 @@
+' The dialog and notification domains (SPEC.md section 5.5): a backend's dialogs and
+' notifications through FakeDialogModel, the events the library raises for them, and the native
+' calls the library holds, answered through FakePump while the call waits.
+
+[TestFixture]
+Module DialogTests
+    ' The handle of a server's first native call.
+    Private Const FIRST_NATIVE As Long = 1073741825
+
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub Subscribe()
+        Kit.Send "{""id"":90,""method"":""subscribe"",""params"":{""events"":[""dialog.*"",""notification.*""]}}"
+    End Sub
+
+    Private Function Picker(ByVal name As String, Optional ByVal manyPaths As Boolean = False) As IaNativeCall
+        Dim nc As New IaNativeCall
+        nc.Picker = name
+        nc.Title = "Pick"
+        nc.Filter = "*.twinproj"
+        nc.Multi = manyPaths
+        Return nc
+    End Function
+
+    Private Function MessageBox() As IaNativeCall
+        Dim nc As New IaNativeCall
+        nc.Picker = "messageBox"
+        nc.Title = "twinBASIC"
+        nc.Text = "Save changes?"
+        nc.Buttons.Add "Yes"
+        nc.Buttons.Add "No"
+        nc.DefaultButton = "Yes"
+        Return nc
+    End Function
+
+    ' ---- the domain's names -------------------------------------------------------------------
+
+    [TestCase]
+    Public Sub Capabilities_EveryServerHasTheNativeCalls()
+        Kit.Begin
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """dialog.list"",""dialog.wait"",""dialog.answer"",""dialog.close"",""dialog.queueAnswer"",""dialog.opened"",""dialog.closed""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, "setField") = 0, caps
+        Assert.Strict.IsTrue InStr(caps, "notification") = 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsSetFieldAndNotifications()
+        Kit.BeginDialogs
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """dialog.list"",""dialog.wait"",""dialog.answer"",""dialog.setField"",""dialog.close"",""dialog.queueAnswer""," & _
+            """notification.list"",""notification.press"",""notification.dismiss"",""dialog.opened"",""dialog.closed"",""notification.shown""") > 0, caps
+    End Sub
+
+    ' ---- a backend's dialogs ------------------------------------------------------------------
+
+    [TestCase]
+    Public Sub List_AnswersTheModelsDialogsWithTheViewsVersion()
+        Kit.BeginDialogs
+        Kit.ModelFake.AddDialog 5, "Project Settings"
+        Request "dialog.list"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""dialogs"":[{""handle"":5,""kind"":""dialog"",""title"":""Project Settings""," & _
+            """text"":""text of Project Settings"",""buttons"":[" & _
+            "{""caption"":""OK"",""default"":true,""enabled"":true,""bounds"":{""x"":10,""y"":100,""w"":60,""h"":20}}," & _
+            "{""caption"":""Cancel"",""default"":false,""enabled"":true,""bounds"":{""x"":80,""y"":100,""w"":60,""h"":20}}," & _
+            "{""caption"":""Apply"",""default"":false,""enabled"":false,""bounds"":{""x"":150,""y"":100,""w"":40,""h"":20}}]," & _
+            """fields"":[{""id"":""name"",""label"":""Name"",""kind"":""text"",""value"":""a"",""bounds"":{""x"":10,""y"":40,""w"":180,""h"":20}}," & _
+            "{""id"":""flag"",""label"":""Flag"",""kind"":""check"",""value"":false,""bounds"":{""x"":10,""y"":70,""w"":180,""h"":20}}]," & _
+            """bounds"":{""x"":0,""y"":0,""w"":200,""h"":140},""modal"":true}],""version"":0}}", Kit.Sink.LastLine
+        Kit.Server.Changed "dialog.list"
+        Request "dialog.list"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Events_OpenedAndClosedComeFromTheModelsChanges()
+        Kit.BeginDialogs
+        Subscribe
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.ModelFake.AddDialog 6, "Two"
+        Kit.Server.Changed "dialog.list"
+        Dim n As Long = Kit.Sink.Count
+        Assert.Strict.AreEqual """dialog.opened""", Kit.Field(Kit.Sink.Line(n - 1), "event")
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.Line(n - 1), "params.dialog.handle")
+        Assert.Strict.AreEqual "6", Kit.Field(Kit.Sink.Line(n), "params.dialog.handle")
+        ' no change, no event
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ModelFake.RemoveDialog 5
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual """dialog.closed""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "{""handle"":5}", Kit.Field(Kit.Sink.LastLine, "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Answer_ClicksTheButtonsCentre()
+        Kit.BeginDialogs
+        Subscribe
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.Server.Changed "dialog.list"
+        Request "dialog.answer", "{""handle"":5,""button"":""OK""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "move 40,110" & vbLf & "down left 1 40,110" & vbLf & "up left 1 40,110", Kit.InputFake.TakeSteps()
+        Assert.Strict.AreEqual "click 5 OK", Kit.ModelFake.TakeLog()
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual "{""handle"":5,""answer"":""OK""}", Kit.Field(Kit.Sink.LastLine, "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Answer_WithoutInputPressesThroughTheModel()
+        Kit.BeginDialogs False
+        Kit.ModelFake.AddDialog 5, "One"
+        ' the caption is trimmed, the name is not
+        Request "dialog.answer", "{""handle"":5,""button"":"" Cancel""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "dialog.answer", "{""handle"":5,""button"":""Cancel""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "press 5 Cancel", Kit.ModelFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Answer_ItsFailures()
+        Kit.BeginDialogs
+        Kit.ModelFake.AddDialog 5, "One"
+        Request "dialog.answer", "{""handle"":5,""button"":""Help""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""handle"":5,""button"":""Help""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "dialog.answer", "{""handle"":5,""button"":""Apply""}"
+        Assert.Strict.AreEqual "disabled", Kit.LastCode()
+        Request "dialog.answer", "{""handle"":9,""button"":""OK""}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Assert.Strict.AreEqual "{""handle"":9}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "dialog.answer", "{""handle"":5,""path"":""C:\\x""}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """path""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "dialog.answer", "{""handle"":5,""button"":""OK"",""path"":""C:\\x""}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "dialog.answer", "{""button"":""OK""}"
+        Assert.Strict.AreEqual """handle""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.ModelFake.Dialogs(1).Buttons(1).Bounds.SetTo 10, 100, 0, 0
+        Request "dialog.answer", "{""handle"":5,""button"":""OK""}"
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.ModelFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Answer_EmptyAndCloseAreTheModelsClose()
+        Kit.BeginDialogs
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.ModelFake.AddDialog 6, "Two"
+        Request "dialog.answer", "{""handle"":5}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "dialog.close", "{""handle"":6}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "close 5" & vbLf & "close 6", Kit.ModelFake.TakeLog()
+        Request "dialog.close", "{""handle"":6}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub SetField_ChecksTheFieldAndItsValue()
+        Kit.BeginDialogs
+        Kit.ModelFake.AddDialog 5, "One"
+        Request "dialog.setField", "{""handle"":5,""field"":""name"",""value"":""b""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "dialog.setField", "{""handle"":5,""field"":""flag"",""value"":true}"
+        Assert.Strict.AreEqual "set 5 name ""b""" & vbLf & "set 5 flag true", Kit.ModelFake.TakeLog()
+        Request "dialog.setField", "{""handle"":5,""field"":""flag"",""value"":""yes""}"
+        Assert.Strict.AreEqual """value""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "dialog.setField", "{""handle"":5,""field"":""name"",""value"":1}"
+        Assert.Strict.AreEqual """value""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "dialog.setField", "{""handle"":5,""field"":""nope"",""value"":""b""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""handle"":5,""field"":""nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "dialog.setField", "{""handle"":9,""field"":""name"",""value"":""b""}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.ModelFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_AnswersTheTopmostMatchOnceItIsUp()
+        Kit.BeginDialogs
+        Request "dialog.wait", "{""title"":""Two"",""timeout"":1000}"
+        Dim n As Long = Kit.Sink.Count
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ModelFake.AddDialog 6, "Two"
+        Kit.ModelFake.AddDialog 7, "Two", "messageBox"
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual "7", Kit.Field(Kit.Sink.LastLine, "result.dialog.handle")
+        Request "dialog.wait", "{""kind"":""dialog""}"
+        Assert.Strict.AreEqual "6", Kit.Field(Kit.Sink.LastLine, "result.dialog.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_SeesADialogOnTheTickAndTimesOut()
+        Kit.BeginDialogs
+        Request "dialog.wait", "{""title"":""One"",""timeout"":100}"
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "result.dialog.handle")
+        Request "dialog.wait", "{""title"":""Two"",""timeout"":100}"
+        Kit.Clock.Now = Kit.Clock.Now + 100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Request "dialog.wait", "{""kind"":""window""}"
+        Assert.Strict.AreEqual """kind""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    ' ---- notifications ------------------------------------------------------------------------
+
+    [TestCase]
+    Public Sub Notifications_ListPressDismissAndShown()
+        Kit.BeginDialogs
+        Subscribe
+        Kit.ModelFake.AddNote 7, "Saved", "Undo"
+        Kit.Server.NotificationsChanged
+        Assert.Strict.AreEqual "{""event"":""notification.shown"",""seq"":3,""params"":{""handle"":7,""text"":""Saved""}}", Kit.Sink.LastLine
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.NotificationsChanged
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Request "notification.list"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""notifications"":[{""handle"":7,""text"":""Saved"",""buttons"":[""Undo""]," & _
+            """bounds"":{""x"":300,""y"":0,""w"":100,""h"":40}}]}}", Kit.Sink.LastLine
+        Request "notification.press", "{""handle"":7,""button"":""Redo""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "notification.press", "{""handle"":7,""button"":""Undo""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "notification.dismiss", "{""handle"":7}"
+        Assert.Strict.AreEqual "npress 7 Undo" & vbLf & "dismiss 7", Kit.ModelFake.TakeLog()
+        Request "notification.dismiss", "{""handle"":7}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+
+    ' ---- native calls -------------------------------------------------------------------------
+
+    [TestCase]
+    Public Sub Native_AQueuedAnswerIsTakenAtOnce()
+        Kit.BeginDialogs
+        Subscribe
+        Request "dialog.queueAnswer", "{""picker"":""openProject"",""answer"":""C:\\p\\a.twinproj""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Dim nc As IaNativeCall = Picker("openProject")
+        Dim ans As IaValue = Kit.Server.NativeCall(nc)
+        Assert.Strict.AreEqual """C:\\p\\a.twinproj""", IaJson.Serialize(ans)
+        Assert.Strict.AreEqual 0&, Kit.Pump.Pumps
+        Dim n As Long = Kit.Sink.Count
+        Assert.Strict.AreEqual "{""event"":""dialog.opened"",""seq"":3,""params"":{""dialog"":{""handle"":" & FIRST_NATIVE & ",""kind"":""native""," & _
+            """title"":""Pick"",""text"":"""",""buttons"":[],""fields"":[],""bounds"":null,""modal"":true,""picker"":""openProject""," & _
+            """pickerArgs"":{""title"":""Pick"",""filter"":""*.twinproj"",""multi"":false}}}}", Kit.Sink.Line(n - 1)
+        Assert.Strict.AreEqual "{""handle"":" & FIRST_NATIVE & ",""answer"":""C:\\p\\a.twinproj""}", Kit.Field(Kit.Sink.Line(n), "params")
+        ' the queue is used up: with nothing to answer it, the next call waits until its timeout
+        nc.TimeoutMs = 100
+        Kit.Server.NativeCall nc
+        Assert.Strict.IsTrue nc.TimedOut
+        Assert.Strict.AreEqual """""", IaJson.Serialize(nc.Answer)
+    End Sub
+
+    [TestCase]
+    Public Sub Native_QueueAnswerChecksItsParams()
+        Kit.BeginDialogs
+        Request "dialog.queueAnswer", "{""picker"":""openSomething"",""answer"":""""}"
+        Assert.Strict.AreEqual """picker""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "dialog.queueAnswer", "{""picker"":""openFiles"",""answer"":[1]}"
+        Assert.Strict.AreEqual """answer""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "dialog.queueAnswer", "{""picker"":""openFiles"",""answer"":[""a"",""b""]}"
+        Assert.Strict.AreEqual "", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Native_WithoutAPumpIsCancelledAtOnce()
+        Kit.Begin
+        Kit.Server.SignalReady
+        Subscribe
+        Dim nc As IaNativeCall = Picker("chooseFolder")
+        Assert.Strict.AreEqual """""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.IsFalse nc.TimedOut
+        Assert.Strict.AreEqual "{""handle"":" & FIRST_NATIVE & ",""answer"":""""}", Kit.Field(Kit.Sink.LastLine, "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_BeforeConfigureIsCancelledWithNoEvent()
+        Kit.Begin "", False
+        Dim nc As IaNativeCall = Picker("chooseFolder")
+        Assert.Strict.AreEqual """""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.AreEqual 1&, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Native_IsListedAndAnsweredWhileItWaits()
+        Kit.BeginDialogs
+        Subscribe
+        Kit.ModelFake.AddDialog 5, "One"
+        Dim h As String = CStr(FIRST_NATIVE)
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""dialog.list""}"
+        Kit.Pump.Lines.Add "{""id"":3,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""button"":""OK""}}"
+        Kit.Pump.Lines.Add "{""id"":4,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""path"":""C:\\p""}}"
+        Dim nc As IaNativeCall = Picker("chooseFolder")
+        Dim ans As IaValue = Kit.Server.NativeCall(nc)
+        Assert.Strict.AreEqual """C:\\p""", IaJson.Serialize(ans)
+        Assert.Strict.AreEqual 3&, Kit.Pump.Pumps
+        Dim list As String = Kit.LineWith("""id"":2")
+        Assert.Strict.AreEqual "5", Kit.Field(list, "result.dialogs.0.handle")
+        Assert.Strict.AreEqual h, Kit.Field(list, "result.dialogs.1.handle")
+        Assert.Strict.AreEqual """native""", Kit.Field(list, "result.dialogs.1.kind")
+        Assert.Strict.AreEqual "1", Kit.Field(list, "result.version")
+        Assert.Strict.AreEqual "invalidParams", Kit.ErrorCode(Kit.LineWith("""id"":3"))
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.LineWith("""id"":4")
+        Assert.Strict.AreEqual "{""handle"":" & h & ",""answer"":""C:\\p""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Request "dialog.list", , 5
+        Assert.Strict.AreEqual "", Kit.Field(Kit.Sink.LastLine, "result.dialogs.1")
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_TheLinesTheReaderHoldsAreTakenFirst()
+        Kit.BeginDialogs True, "window.get"
+        Dim h As String = CStr(FIRST_NATIVE)
+        Dim nc As IaNativeCall = Picker("openFiles", True)
+        Kit.Backend.NativeOn = "window.get"
+        Set Kit.Backend.NativeOnCall = nc
+        ' the answer comes in the same write as the request whose handling makes the call
+        Dim b() As Byte = IaUtf8.Encode("{""id"":2,""method"":""window.get""}" & vbLf & _
+            "{""id"":3,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""paths"":[""a"",""b""]}}" & vbLf)
+        Kit.Server.Feed b, UBound(b) + 1
+        Assert.Strict.AreEqual "[""a"",""b""]", IaJson.Serialize(nc.Answer)
+        Assert.Strict.AreEqual 0&, Kit.Pump.Pumps
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.LineWith("""id"":3")
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.LineWith("""id"":2")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_AMessageBoxIsAnsweredWithItsButtons()
+        Kit.BeginDialogs
+        Subscribe
+        Dim h As String = CStr(FIRST_NATIVE)
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""button"":""Maybe""}}"
+        Kit.Pump.Lines.Add "{""id"":3,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""path"":""x""}}"
+        Kit.Pump.Lines.Add "{""id"":4,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""button"":""No""}}"
+        Dim nc As IaNativeCall = MessageBox()
+        Assert.Strict.AreEqual """No""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.AreEqual "noSuchElement", Kit.ErrorCode(Kit.LineWith("""id"":2"))
+        Assert.Strict.AreEqual "invalidParams", Kit.ErrorCode(Kit.LineWith("""id"":3"))
+        Dim opened As String = Kit.LineWith("""event"":""dialog.opened""")
+        Assert.Strict.AreEqual "[{""caption"":""Yes"",""default"":true,""enabled"":true,""bounds"":null}," & _
+            "{""caption"":""No"",""default"":false,""enabled"":true,""bounds"":null}]", Kit.Field(opened, "params.dialog.buttons")
+        Assert.Strict.AreEqual """Save changes?""", Kit.Field(opened, "params.dialog.text")
+        Assert.Strict.AreEqual "", Kit.Field(opened, "params.dialog.pickerArgs")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_PathsOnlyForAMultiPickerAndCloseCancels()
+        Kit.BeginDialogs
+        Dim h As String = CStr(FIRST_NATIVE)
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""paths"":[""a""]}}"
+        Kit.Pump.Lines.Add "{""id"":3,""method"":""dialog.setField"",""params"":{""handle"":" & h & ",""field"":""a"",""value"":""b""}}"
+        Kit.Pump.Lines.Add "{""id"":4,""method"":""dialog.close"",""params"":{""handle"":" & h & "}}"
+        Dim nc As IaNativeCall = Picker("saveProjectAs")
+        Assert.Strict.AreEqual """""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.IsFalse nc.TimedOut
+        Assert.Strict.AreEqual """paths""", Kit.Field(Kit.LineWith("""id"":2"), "error.data.member")
+        ' setField is held, as a request of the UI's: it runs once the call has returned, and the
+        ' call is gone then
+        Assert.Strict.AreEqual "", Kit.LineWith("""id"":3")
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "stale", Kit.ErrorCode(Kit.LineWith("""id"":3"))
+    End Sub
+
+    [TestCase]
+    Public Sub Native_IsCancelledAtItsTimeout()
+        Kit.BeginDialogs
+        Subscribe
+        Dim nc As IaNativeCall = Picker("openImage")
+        nc.TimeoutMs = 1000
+        Dim started As Double = Kit.Clock.Now
+        Kit.Server.NativeCall nc
+        Assert.Strict.IsTrue nc.TimedOut
+        Assert.Strict.AreEqual 1000#, Kit.Clock.Now - started
+        Assert.Strict.AreEqual 50&, Kit.Pump.Pumps
+        Assert.Strict.AreEqual "{""handle"":" & FIRST_NATIVE & ",""answer"":""""}", Kit.Field(Kit.Sink.LastLine, "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_HoldsTheUisRequestsAndServesTheReads()
+        Kit.BeginDialogs True, "window.get"
+        Dim h As String = CStr(FIRST_NATIVE)
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""window.get""}"
+        Kit.Pump.Lines.Add "{""id"":3,""method"":""ide.get""}"
+        Kit.Pump.Lines.Add "{""id"":4,""method"":""wait.idle"",""params"":{""for"":[""unlocked""],""quietMs"":0,""timeout"":0}}"
+        Kit.Pump.Lines.Add "{""id"":5,""method"":""dialog.answer"",""params"":{""handle"":" & h & "}}"
+        Kit.Server.NativeCall Picker("openPackage")
+        Assert.Strict.IsTrue Kit.Backend.LastCall("window.get") Is Nothing
+        Assert.Strict.IsFalse Len(Kit.LineWith("""id"":3,""result""")) = 0
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.LineWith("""id"":4"), "result.idle")
+        Assert.Strict.AreEqual "[""unlocked""]", Kit.Field(Kit.LineWith("""id"":4"), "result.pending")
+        Kit.Server.Tick
+        Assert.Strict.IsFalse Kit.Backend.LastCall("window.get") Is Nothing
+        ' unlocked holds again from the call's return
+        Request "wait.idle", "{""for"":[""unlocked""],""quietMs"":50,""timeout"":0}", 6
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        Kit.Clock.Now = Kit.Clock.Now + 50
+        Request "wait.idle", "{""for"":[""unlocked""],""quietMs"":50,""timeout"":0}", 7
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+    End Sub
+
+    [TestCase]
+    Public Sub Native_QuitWhileItWaitsCancelsIt()
+        Kit.BeginDialogs
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""quit""}"
+        Dim nc As IaNativeCall = Picker("openTypeLibrary")
+        Assert.Strict.AreEqual """""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.IsTrue Kit.Server.Ended
+        Assert.Strict.AreEqual """exiting""", Kit.Field(Kit.Sink.LastLine, "event")
+    End Sub
+End Module

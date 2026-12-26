@@ -122,19 +122,89 @@ Module PipeKit
             h.Shutdown
         Next
         Set mHosts = New Collection
+        Set LastServer = Nothing
     End Sub
+
+    ' Reads lines into the list until one holds the text, pumping the host; false at the timeout.
+    Public Function ReadUntil(ByVal client As PipeClient, ByVal host As IaPipeHost, ByVal text As String, ByVal list As Collection) As Boolean
+        Dim line As String
+        Do While client.ReadLine(host, 5000, line)
+            list.Add line
+            If InStr(line, text) > 0 Then Return True
+        Loop
+        Return False
+    End Function
+
+    ' The lines of the list, joined by " | ".
+    Public Function Joined(ByVal list As Collection) As String
+        Dim r As String
+        Dim l As Variant
+        For Each l In list
+            If Len(r) > 0 Then r = r & " | "
+            r = r & l
+        Next
+        Return r
+    End Function
+
+    ' The first line of the list that holds the text, or "".
+    Public Function Find(ByVal list As Collection, ByVal text As String) As String
+        Dim l As Variant
+        For Each l In list
+            If InStr(l, text) > 0 Then Return l
+        Next
+        Return ""
+    End Function
+
+    ' The position in the list of the first line that holds the text, from 1; 0 for none.
+    Public Function Place(ByVal list As Collection, ByVal text As String) As Long
+        Dim i As Long
+        For i = 1 To list.Count
+            If InStr(list(i), text) > 0 Then Return i
+        Next
+        Return 0
+    End Function
+
+    ' The server of the host OpenHost opened last.
+    Public LastServer As IaServer
 
     Public Function OpenHost(ByVal name As String, ByVal backend As FakeBackend, Optional ByVal clientWaitMs As Long = 20000) As IaPipeHost
         Dim host As IaPipeHost = New IaPipeHost
         mHosts.Add host
         host.ClientWaitMs = clientWaitMs
         Dim server As IaServer = New IaServer(backend, host)
+        Set LastServer = server
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, name, why, inUse) Then Err.Raise 5, "PipeKit", why
         Return host
     End Function
 End Module
+
+' A native call's nested pump that is a client too: the host's pump, and then the client reads
+' what came and answers each dialog.opened with the button Answer, as a client on a thread of its
+' own would while the UI thread waits in the call.
+Class PipeAnsweringPump
+    Implements IaNestedPump
+
+    Public Host As IaPipeHost
+    Public Client As PipeClient
+    Public Answer As String
+    Public Seen As New Collection
+
+    Private Function IaNestedPump_PumpNested(ByVal waitMs As Long) As Boolean
+        Dim inner As IaNestedPump = Host
+        Dim alive As Boolean = inner.PumpNested(waitMs)
+        Dim line As String
+        Do While Client.ReadLine(Nothing, 0, line)
+            Seen.Add line
+            If Kit.Field(line, "event") = """dialog.opened""" Then
+                Client.Send "{""id"":3,""method"":""dialog.answer"",""params"":{""handle"":" & _
+                    Kit.Field(line, "params.dialog.handle") & ",""button"":""" & Answer & """}}"
+            End If
+        Loop
+        Return alive
+    End Function
+End Class
 
 Module PipeTests
     Private Type IaTestMsg
@@ -386,6 +456,81 @@ Module PipeTests
         Check.AreEqual "1", Kit.Field(line, "id")
         Check.IsTrue client.ReadLine(Nothing, 3000, line)
         Check.AreEqual """two""", Kit.Field(line, "id")
+        host.Shutdown
+    End Sub
+
+    ' A native call made while the backend handles a request: the host's own nested pump takes
+    ' the answer the client sent after the request.
+    Public Sub Native_TheHostsPumpTakesTheAnswer()
+        Dim backend As New FakeBackend
+        backend.Serve "window.get"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim nc As New IaNativeCall
+        nc.Picker = "chooseFolder"
+        nc.TimeoutMs = 5000
+        backend.NativeOn = "window.get"
+        Set backend.NativeOnCall = nc
+        Set backend.NativeServer = PipeKit.LastServer
+        Dim line As String
+        PipeKit.LastServer.SignalReady
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual """ready""", Kit.Field(line, "event")
+        client.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""dialog.*""]}}"
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        client.Send "{""id"":2,""method"":""window.get""}"
+        client.Send "{""id"":3,""method"":""dialog.answer"",""params"":{""handle"":1073741825,""path"":""C:\\x""}}"
+        Dim got As New Collection
+        Check.IsTrue PipeKit.ReadUntil(client, host, """id"":2,", got), PipeKit.Joined(got)
+        Check.AreEqual """C:\\x""", IaJson.Serialize(nc.Answer)
+        Check.IsFalse nc.TimedOut
+        Dim opened As Long = PipeKit.Place(got, """dialog.opened""")
+        Dim answered As Long = PipeKit.Place(got, "{""id"":3,""result"":{}}")
+        Dim closed As Long = PipeKit.Place(got, """dialog.closed""")
+        Dim done As Long = PipeKit.Place(got, "{""id"":2,""result"":{}}")
+        Check.IsTrue opened > 0 And opened < answered And answered < closed And closed < done, PipeKit.Joined(got)
+        Check.AreEqual "{""handle"":1073741825,""answer"":""C:\\x""}", Kit.Field(got(closed), "params")
+        host.Shutdown
+    End Sub
+
+    ' The client sees dialog.opened while the UI thread waits in the call, and answers it.
+    Public Sub Native_TheClientAnswersTheOpenedEvent()
+        Dim backend As New FakeBackend
+        backend.Serve "window.get"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim nc As New IaNativeCall
+        nc.Picker = "messageBox"
+        nc.Title = "twinBASIC"
+        nc.Text = "Save changes?"
+        nc.Buttons.Add "Yes"
+        nc.Buttons.Add "No"
+        nc.TimeoutMs = 5000
+        backend.NativeOn = "window.get"
+        Set backend.NativeOnCall = nc
+        Set backend.NativeServer = PipeKit.LastServer
+        Dim pump As New PipeAnsweringPump
+        Set pump.Host = host
+        Set pump.Client = client
+        pump.Answer = "No"
+        Set PipeKit.LastServer.NestedPump = pump
+        Dim line As String
+        PipeKit.LastServer.SignalReady
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual """ready""", Kit.Field(line, "event")
+        client.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""dialog.*""]}}"
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        client.Send "{""id"":2,""method"":""window.get""}"
+        Dim got As New Collection
+        Check.IsTrue PipeKit.ReadUntil(client, host, """id"":2,", got)
+        Check.AreEqual """No""", IaJson.Serialize(nc.Answer)
+        Check.AreEqual """Save changes?""", Kit.Field(PipeKit.Find(pump.Seen, """dialog.opened"""), "params.dialog.text")
+        Dim l As Variant
+        For Each l In pump.Seen
+            got.Add l
+        Next
+        Check.AreEqual "{""id"":3,""result"":{}}", PipeKit.Find(got, """id"":3")
+        Check.AreEqual """No""", Kit.Field(PipeKit.Find(got, """dialog.closed"""), "params.answer")
         host.Shutdown
     End Sub
 

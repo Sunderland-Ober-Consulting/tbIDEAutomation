@@ -3,7 +3,7 @@
 '
 '   IaServer   hello, configure first, subscriptions, the one-action rule, waiting for ready,
 '              timeouts, quit and the end of the connection; the connection's settings
-'              (IaConfig.twin) and the private clipboard
+'              (IaConfig.twin) and the private clipboard; the native calls (IaDialog.twin)
 '   IaCall     one request on its way to the backend, and its answer
 '
 ' The server is not thread-safe: the host calls it from one thread at a time, the one that
@@ -174,6 +174,13 @@ Class IaServer
     ' IaMenuModel; Nothing otherwise.
     Private mCommands As IaCommands
     Private mMenus As IaMenus
+    ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
+    Private mDialogs As IaDialogs
+    ' What a native call takes the client's lines through: the output, when it is an
+    ' IaNestedPump, or what the host set; Nothing for none.
+    Private mPump As IaNestedPump
+    ' The calls that came while a native call waited, and that run once it has returned.
+    Private mHeld As Collection
 
     ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
     ' host has none.
@@ -203,7 +210,18 @@ Class IaServer
         Set mViews = New Collection
         Set mConfig = New IaConfig
         Set mClipboard = New IaClipboard
+        Set mHeld = New Collection
+        Set mDialogs = New IaDialogs
+        mDialogs.Init Nothing, Nothing, Me, mClock
+        If TypeOf output Is IaNestedPump Then Set mPump = output
     End Sub
+
+    ' What a native call takes the client's lines through while the UI thread waits in it. An
+    ' output that is an IaNestedPump (IaPipeHost) is one already; a host sets another to stand
+    ' between them.
+    Public Property Set NestedPump(ByVal pump As IaNestedPump)
+        Set mPump = pump
+    End Property
 
     ' The connection's settings: configure's members as given or by default, and as the
     ' ide.set* requests and window.setClientSize and window.setState change them. While the
@@ -295,6 +313,19 @@ Class IaServer
                 mServed.Add CStr(own), CStr(own)
             Next
         End If
+        ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
+        ' notifications when it has a model
+        Set mDialogs = New IaDialogs
+        If TypeOf mBackend Is IaDialogModel Then
+            Dim dialogModel As IaDialogModel = mBackend
+            mDialogs.Init dialogModel, mInput, Me, mClock
+        Else
+            mDialogs.Init Nothing, mInput, Me, mClock
+        End If
+        For Each own In mDialogs.Methods()
+            caps.AddItem IaJson.NewString(own)
+            mServed.Add CStr(own), CStr(own)
+        Next
         Dim theirs As IaValue = mBackend.Capabilities()
         Dim i As Long
         Dim name As String
@@ -427,10 +458,94 @@ Class IaServer
         st.Version = st.Version + 1
         st.ChangedMs = mClock.NowMs()
         If mEnded Then Exit Sub
+        If view = "dialog.list" And mStarted Then mDialogs.Look
+        If mEnded Then Exit Sub
         Dim w As IaWait
         For Each w In Snapshot()
             If w.Kind = "change" And w.View = view Then CheckWait w, mClock.NowMs()
+            If w.Kind = "dialog" And view = "dialog.list" Then CheckWait w, mClock.NowMs()
+            If mEnded Then Exit Sub
         Next
+    End Sub
+
+    ' A notification has been shown or has gone: notification.shown for each new one. The backend
+    ' with an IaDialogModel calls it.
+    Public Sub NotificationsChanged()
+        If mEnded Or Not mStarted Then Exit Sub
+        mDialogs.LookNotes
+    End Sub
+
+    ' ---- native calls (SPEC.md sections 5.5 and 7) --------------------------------------------
+
+    ' A native call of the IDE's: a picker or a message box, which the client answers instead of
+    ' a window of the system's. The backend calls it on the UI thread where it would show the
+    ' window, and it returns what the window would have: the answer, a string ("" for Cancel)
+    ' or an array of strings, also in nc.Answer.
+    '
+    ' A queued answer (dialog.queueAnswer) of the picker is taken at once: dialog.opened and
+    ' dialog.closed say so. Otherwise the call is listed in dialog.list, dialog.opened is raised,
+    ' and the UI thread waits here, taking the client's lines through the nested pump, until
+    ' dialog.answer or dialog.close answers it, nc.TimeoutMs passes (then nc.TimedOut), or the
+    ' connection ends; then dialog.closed {handle, answer}. While it waits, the requests that need
+    ' the UI are held (IaDialogs.ServedDuringNative), and run from the next Tick after it returns.
+    ' Before configure has been taken, after the connection has ended, and without a nested pump,
+    ' the call is answered "" at once.
+    Public Function NativeCall(ByVal nc As IaNativeCall) As IaValue
+        If Not IaDialogWire.IsPicker(nc.Picker) Then Err.Raise 5, "IaServer.NativeCall", "not a picker: " & nc.Picker
+        nc.TimedOut = False
+        nc.Answered = False
+        Set nc.Answer = Nothing
+        If mEnded Or Not mConfigured Then
+            Set nc.Answer = IaJson.NewString("")
+            Return nc.Answer
+        End If
+        If mDialogs.Open(nc) Or mPump Is Nothing Then
+            If Not nc.Answered Then Set nc.Answer = IaJson.NewString("")
+            NativeEvent nc, True
+            NativeEvent nc, False
+            Return nc.Answer
+        End If
+        mDialogs.Hold nc
+        Changed "dialog.list"
+        NativeEvent nc, True
+        Dim deadline As Double = mClock.NowMs() + nc.TimeoutMs
+        Dim line As String
+        Dim remaining As Double
+        Do
+            ' the lines the client sent before the call, which the reader holds still
+            Do While Not nc.Answered And Not mEnded
+                If Not mReader.NextLine(line) Then Exit Do
+                ReceiveLine line
+            Loop
+            If nc.Answered Or mEnded Then Exit Do
+            remaining = deadline - mClock.NowMs()
+            If remaining <= 0 Then
+                nc.TimedOut = True
+                Exit Do
+            End If
+            If remaining > 20 Then remaining = 20
+            If Not mPump.PumpNested(CLng(remaining)) Then Exit Do
+        Loop Until nc.Answered Or mEnded
+        If Not nc.Answered Then Set nc.Answer = IaJson.NewString("")
+        nc.Answered = True
+        mDialogs.Release nc
+        If Not mEnded Then
+            Changed "dialog.list"
+            NativeEvent nc, False
+        End If
+        Return nc.Answer
+    End Function
+
+    Private Sub NativeEvent(ByVal nc As IaNativeCall, ByVal opened As Boolean)
+        Dim p As IaValue = IaJson.NewObject()
+        If opened Then
+            p.SetMember "dialog", nc.ToDialog().ToJson()
+            Emit "dialog.opened", p
+        Else
+            p.SetMember "handle", IaJson.NewInt(nc.Handle)
+            p.SetMember "answer", nc.Answer
+            Emit "dialog.closed", p
+        End If
     End Sub
 
     ' The view's version, for its answers' version member: 0 until its first change.
@@ -498,12 +613,16 @@ Class IaServer
     ' Answers timeout to every request whose time has run out. The host calls it often enough
     ' for the limits to hold: every few milliseconds while a request is pending.
     Public Sub Tick()
+        If mEnded Then Exit Sub
+        Dim inNative As Boolean = mDialogs.NativeCount > 0
+        If Not inNative And mHeld.Count > 0 Then RunHeld
         If mEnded Or mCalls.Count = 0 Then Exit Sub
-        If Not mInput Is Nothing Then
+        ' while a native call waits, the UI's domains wait with it
+        If Not mInput Is Nothing And Not inNative Then
             If mInput.Running Then mInput.Tick
             If mEnded Then Exit Sub
         End If
-        If Not mMenus Is Nothing Then
+        If Not mMenus Is Nothing And Not inNative Then
             If mMenus.Running Then mMenus.Tick
             If mEnded Then Exit Sub
         End If
@@ -636,6 +755,9 @@ Class IaServer
             Case "wait.idle", "wait.event", "wait.frames", "wait.change"
                 Set wait = ReadWait(req)
                 If wait Is Nothing Then Exit Sub
+            Case "dialog.wait"
+                Set wait = ReadDialogWait(req)
+                If wait Is Nothing Then Exit Sub
             Case "element.wait"
                 ' the library's over a tree; else the backend's, when it serves it
                 If mElements Is Nothing Then
@@ -670,24 +792,93 @@ Class IaServer
             Exit Sub
         End If
 
+        ' a call held while a native call waits takes its place as an action or an answer only
+        ' once it runs, so that it does not hold back the native call's answer
+        Dim held As Boolean
+        If Not waits And mDialogs.NativeCount > 0 Then held = Not mDialogs.ServedDuringNative(m, req.Params)
+
         mSerial = mSerial + 1
         Dim c As New IaCall
         c.Init Me, mSerial, mLineNo, req, mClock.NowMs() + timeoutMs, isAction
         mCalls.Add c, "k" & mSerial
-        If isAnswer Then
-            Set mAnswer = c
-        ElseIf isAction Then
-            Set mAction = c
+        If Not held Then
+            If isAnswer Then
+                Set mAnswer = c
+            ElseIf isAction Then
+                Set mAction = c
+            End If
         End If
         If m = "configure" Then Set mConfiguring = c
         Set c.PendingWait = wait
         Set c.Changes = changes
         If waits Then
             mQueue.Add c
+        ElseIf held Then
+            mHeld.Add c
         Else
             Run c
         End If
     End Sub
+
+    ' The calls held while a native call waited, in order of arrival, each under the one-action
+    ' rule as it runs.
+    Private Sub RunHeld()
+        Dim c As IaCall
+        Dim running As IaCall
+        Dim b As IaValue
+        Do While mHeld.Count > 0 And mDialogs.NativeCount = 0 And Not mEnded
+            Set c = mHeld.Item(1)
+            mHeld.Remove 1
+            If Not c.TimedOut Then
+                Set running = Nothing
+                If IaCatalogue.IsAnswer(c.Method) Then
+                    Set running = mAnswer
+                ElseIf c.IsAction Then
+                    Set running = mAction
+                    If running Is Nothing Then Set running = mAnswer
+                End If
+                If Not running Is Nothing Then
+                    Set b = IaJson.NewObject()
+                    b.SetMember "id", running.Id
+                    c.Fail IaWire.ErrBusy, "the action " & running.Method & " is running", b
+                Else
+                    If IaCatalogue.IsAnswer(c.Method) Then
+                        Set mAnswer = c
+                    ElseIf c.IsAction Then
+                        Set mAction = c
+                    End If
+                    Run c
+                End If
+            End If
+        Loop
+    End Sub
+
+    ' dialog.wait's wait (SPEC.md section 5.5), or Nothing once it has been answered invalidParams.
+    Private Function ReadDialogWait(ByVal req As IaRequest) As IaWait
+        Dim w As New IaWait
+        w.Kind = "dialog"
+        Dim t As IaValue = req.Params.Member("title")
+        If Not t Is Nothing Then
+            If t.Kind <> iaString Then
+                Invalid req, "title", "title must be a string"
+                Return Nothing
+            End If
+            w.Title = t.StrValue
+        End If
+        Dim k As IaValue = req.Params.Member("kind")
+        If Not k Is Nothing Then
+            If k.Kind <> iaString Then
+                Invalid req, "kind", "kind must be a dialog's kind"
+                Return Nothing
+            End If
+            If Not IaDialogWire.IsKind(k.StrValue) Then
+                Invalid req, "kind", "no dialog kind " & k.StrValue
+                Return Nothing
+            End If
+            w.DialogKind = k.StrValue
+        End If
+        Return w
+    End Function
 
     ' Answers unsupported, and returns true, when neither the server nor the backend serves the
     ' request's method.
@@ -880,6 +1071,14 @@ Class IaServer
     ' The time since which a condition has held, or iaHeldNot or iaHeldNever.
     Private Function HeldSince(ByVal condition As String) As Double
         Dim b As Double = mBackend.IdleSince(condition)
+        If condition = "unlocked" Then
+            ' the native calls are the library's half
+            If b < 0 Then Return b
+            Dim u As Double = mDialogs.UnlockedSince()
+            If u < 0 Then Return iaHeldNot
+            If u > b Then Return u
+            Return b
+        End If
         If condition <> "compiler" Or mLink Is Nothing Then Return b
         If b = iaHeldNever Then Return b
         Dim l As Double = mLink.CompilerIdleSince()
@@ -932,6 +1131,18 @@ Class IaServer
                 End If
             Case "element"
                 CheckElement w, nowMs
+            Case "dialog"
+                Dim dlg As IaDialog = mDialogs.Match(w.Title, w.DialogKind)
+                If Not dlg Is Nothing Then
+                    Set r = IaJson.NewObject()
+                    r.SetMember "dialog", dlg.ToJson()
+                    AnswerWith w, r
+                ElseIf nowMs >= w.Call_.Deadline Then
+                    RemoveWait w
+                    Dim dd As IaValue = IaJson.NewObject()
+                    dd.SetMember "state", IdeView()
+                    w.Call_.Fail IaWire.ErrTimeout, "dialog.wait did not finish within its timeout", dd
+                End If
         End Select
     End Sub
 
@@ -1072,6 +1283,10 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If mDialogs.Serves(c.Method) Then
+            mDialogs.Begin c
+            Exit Sub
+        End If
         mBackend.Handle c
         Exit Sub
     Failed:
@@ -1201,6 +1416,8 @@ Class IaServer
 
     Private Sub EndConnection()
         mEnded = True
+        mDialogs.Abandon
+        Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
         Dim c As IaCall
@@ -1277,7 +1494,7 @@ End Class
 ' A wait.* call not answered yet.
 [COMCreatable(False)]
 Class IaWait
-    Public Kind As String              ' idle, event, frames, change or element
+    Public Kind As String              ' idle, event, frames, change, element or dialog
     Public Call_ As IaCall
     Public StartMs As Double
     Public Conditions As Collection    ' idle
@@ -1288,5 +1505,7 @@ Class IaWait
     Public From As LongLong            ' change
     Public Selector As IaSelector      ' element
     Public State As String             ' element: present, visible or gone
+    Public Title As String             ' dialog: "" for any
+    Public DialogKind As String        ' dialog: "" for any
 End Class
 

@@ -15,7 +15,7 @@ Module ServerTests
         Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
         Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
         Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting"",""element.find""]", _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting"",""dialog.list"",""dialog.wait"",""dialog.answer"",""dialog.close"",""dialog.queueAnswer"",""dialog.opened"",""dialog.closed"",""element.find""]", _
             Kit.Field(h, "params.capabilities")
     End Sub
 
@@ -154,26 +154,26 @@ Module ServerTests
 
     [TestCase]
     Public Sub Answer_RunsBesideAnActionButNotBesideAnother()
-        Kit.Begin "project.import dialog.answer dialog.close input.key"
+        Kit.Begin "project.import project.proceed project.cancel input.key"
         Kit.Server.SignalReady
         Kit.Send "{""id"":1,""method"":""project.import""}"
-        Kit.Send "{""id"":2,""method"":""dialog.answer""}"
-        Assert.Strict.IsFalse Kit.Backend.LastCall("dialog.answer") Is Nothing
-        Kit.Send "{""id"":3,""method"":""dialog.close""}"
+        Kit.Send "{""id"":2,""method"":""project.proceed""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("project.proceed") Is Nothing
+        Kit.Send "{""id"":3,""method"":""project.cancel""}"
         Assert.Strict.AreEqual "busy", Kit.LastCode()
         Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "error.data.id")
         Kit.Send "{""id"":4,""method"":""input.key""}"
         Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
-        Kit.Backend.LastCall("dialog.answer").Respond Nothing
-        Kit.Send "{""id"":5,""method"":""dialog.close""}"
-        Assert.Strict.IsFalse Kit.Backend.LastCall("dialog.close") Is Nothing
+        Kit.Backend.LastCall("project.proceed").Respond Nothing
+        Kit.Send "{""id"":5,""method"":""project.cancel""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("project.cancel") Is Nothing
     End Sub
 
     [TestCase]
     Public Sub Answer_AloneHoldsBackAnAction()
-        Kit.Begin "dialog.answer input.key"
+        Kit.Begin "project.proceed input.key"
         Kit.Server.SignalReady
-        Kit.Send "{""id"":1,""method"":""dialog.answer""}"
+        Kit.Send "{""id"":1,""method"":""project.proceed""}"
         Kit.Send "{""id"":2,""method"":""input.key""}"
         Assert.Strict.AreEqual "busy", Kit.LastCode()
         Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")

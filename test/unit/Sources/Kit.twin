@@ -11,6 +11,10 @@ Module Kit
     Public InputFake As FakeInput
     ' The backend of BeginMenus, whose Input is InputFake.
     Public MenusFake As FakeMenus
+    ' The backend of BeginDialogs, and its model; and the nested pump it is given.
+    Public DialogsFake As FakeDialogs
+    Public ModelFake As FakeDialogModel
+    Public Pump As FakePump
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -74,6 +78,47 @@ Module Kit
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady
     End Sub
+
+    ' A started, configured and ready server whose backend has dialogs and notifications, and
+    ' takes input unless told not, with a FakePump as its nested pump.
+    Public Sub BeginDialogs(Optional ByVal withInput As Boolean = True, Optional ByVal served As String = "")
+        Set DialogsFake = Nothing
+        Dim b As IaIdeBackend
+        If withInput Then
+            Set DialogsFake = New FakeDialogs
+            Set ModelFake = DialogsFake.Model
+            Set InputFake = DialogsFake.Input
+            Set b = DialogsFake
+        Else
+            Set ModelFake = New FakeDialogModel
+            Set InputFake = Nothing
+            Set b = ModelFake
+        End If
+        Set Backend = ModelFake.Inner
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                Backend.Serve n
+            Next
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(b, Sink, Clock)
+        Set Pump = New FakePump
+        Set Server.NestedPump = Pump
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' The first line written that holds the text, or "".
+    Public Function LineWith(ByVal text As String) As String
+        Dim l As Variant
+        For Each l In Sink.Lines
+            If InStr(l, text) > 0 Then Return l
+        Next
+        Return ""
+    End Function
 
     Public Function Send(ByVal line As String) As Boolean
         Return Server.ReceiveLine(line)
