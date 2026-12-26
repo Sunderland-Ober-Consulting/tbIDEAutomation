@@ -85,7 +85,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 | Repository | What it has to do with this one |
 |---|---|
 | [twinBASIC documentation](https://github.com/twinbasic/documentation) | the tools that use the protocol, and the source of `REQUIREMENTS.md`; its client, `scripts/lib/tb-automation.mjs`, stays there; its sessions write the public documentation once publishing is allowed |
-| [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `tbLauncher-10`) | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from ([topics/tblaunch.md](topics/tblaunch.md)) |
+| [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `tbLauncher-10`); a submodule at `ext/tbLauncher` | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from; its tblaunch packs and unpacks this repository's twinBASIC projects, and builds and tests them ([topics/tblaunch.md](topics/tblaunch.md)) |
 | [tbSkiaSVGInterop](https://github.com/Sunderland-Ober-Consulting/tbSkiaSVGInterop) | writes the SVG of a vector capture from the recorded drawing; `SPEC.md` section 8.3 says what the IDE does for it |
 
 **Nothing in tblaunch changes from here.** This work is coordinated with tblaunch's session,
@@ -97,6 +97,11 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **Repositories are named by their origins.** Where they are checked out on the owner's machine
   is in `LOCAL.md`, which git ignores and `CLAUDE.md` also imports. A checkout's path never goes
   into a committed file.
+- **tbLauncher is a submodule at `ext/tbLauncher`**, from its GitHub origin, pinned at its tag
+  `57.1.1`. A new checkout runs `git submodule update --init`. The pin is always a tag the owner
+  names, never a branch, so that a build here names the tblaunch it used. The submodule is
+  read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
+  here on the owner's word.
 - **This repository uses SHA-256 object names**, as tbLauncher and tbSkiaSVGInterop do. A SHA-1
   repository, such as the documentation repository, cannot be fetched from: carry history across
   with `git fast-export` in the source piped into `git fast-import` here, which writes every

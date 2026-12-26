@@ -41,5 +41,17 @@ what this protocol replaces with named requests (`spec/DESIGN.md`, section 12).
   tbLauncher holds none of it. tblaunch's public repository is tbLauncher.
 - **This work is coordinated with `tbLauncher-10`**, and a message to it goes only on the owner's
   word.
+- **The submodule at `ext/tbLauncher` is how this repository uses tblaunch**: to pack and unpack
+  the library's twinBASIC projects (`impexp`), and to build and test them. Nothing in it is
+  edited or committed from here.
+- **Building tblaunch from the submodule** (tbLauncher's `topics/Building.md`) starts from the
+  bootstrap pair in its `bootstrap/`, which `build.mjs` uses when it has no other tblaunch. **The
+  bootstrap runs only a compiler of BETA 1010 or later**, and refuses an older one with exit 2;
+  this repository's oldest build for running the IDE stays BETA 1007. Two things come from
+  outside the submodule: a twinBASIC install, and the documentation repository, for the
+  `impexp` and `broker` sources. tblaunch finds the documentation repository through `TB_DOCS`,
+  then a `docs.path` file in its checkout (gitignored there), then the folder two levels above.
+  From `ext/tbLauncher` that folder is this repository's root, which is wrong, so `TB_DOCS` or
+  `docs.path` must name the checkout listed in `LOCAL.md`.
 - **tblaunch consumes this library by a path it is given**, never by a relative layout, as it
   already compiles sources from the documentation repository (`scripts/impexp/`, `scripts/broker/`).
