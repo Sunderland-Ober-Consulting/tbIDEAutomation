@@ -52,6 +52,12 @@ Module IaWire
         iaLineFatal = 2
     End Enum
 
+    ' SPEC.md section 10: the protocol version this library speaks.
+    Public Const ProtocolMajor As Long = 1
+    Public Const ProtocolMinor As Long = 0
+    ' SPEC.md, "Conventions": a request's timeout when it gives none.
+    Public Const DefaultTimeoutMs As Long = 30000
+
     ' SPEC.md section 2.1.
     Public Const ErrInvalidParams As String = "invalidParams"
     Public Const ErrUnknownMethod As String = "unknownMethod"

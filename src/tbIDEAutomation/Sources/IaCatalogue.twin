@@ -1,0 +1,177 @@
+' IaCatalogue.twin: every method and event of the protocol, from SPEC.md's tables.
+'
+'   IsRequest, IsEvent    a name the protocol has
+'   IsAction              a request that runs one at a time (SPEC.md section 2, "Concurrency")
+'   IsChannelRead         a request answered without the UI thread (section 7, rule 1), which
+'                         therefore does not wait for ready
+'   IsDomain              a domain of at least one event, for "<domain>.*" in subscribe
+'
+' Kept in step with SPEC.md by hand. An action is a request marked A in its table, and every
+' test.* request, as section 2 lists them.
+
+Module IaCatalogue
+    Private Const FlagRequest As Long = 1
+    Private Const FlagAction As Long = 2
+    Private Const FlagChannelRead As Long = 4
+
+    Private mLoaded As Boolean
+    ' Keys "r:<name>" hold the request flags, "e:<name>" and "d:<domain>" hold 1. A Collection
+    ' compares keys without regard to case, so each item keeps its name to compare exactly.
+    Private mNames As Collection
+
+    Private Sub Load()
+        If mLoaded Then Exit Sub
+        Set mNames = New Collection
+        Dim r As String
+        r = r & "configure subscribe unsubscribe quit ide.get ide.setZoom ide.setClock "
+        r = r & "ide.setNetwork ide.setClipboard ide.setShell ide.setQuiet ide.setTooltipDelay "
+        r = r & "ide.setSubstitutions ide.setRecents ide.setExitRequests ide.setProjectOpens "
+        r = r & "window.get window.setClientSize window.setState registry.read registry.write "
+        r = r & "settings.get clipboard.get clipboard.set element.find element.describe "
+        r = r & "element.tree element.items element.bounds element.hitTest "
+        r = r & "element.scrollIntoView element.click element.hover element.wait input.pointer "
+        r = r & "input.drag input.key input.text input.lastPress command.list command.get "
+        r = r & "command.execute menu.bar menu.items menu.open menu.invoke menu.close "
+        r = r & "dialog.list dialog.wait dialog.answer dialog.setField dialog.close "
+        r = r & "dialog.queueAnswer dialog.startPage notification.list notification.press "
+        r = r & "notification.dismiss layout.get layout.show layout.hide layout.float "
+        r = r & "layout.dock layout.set layout.reset toolWindow.list toolWindow.show "
+        r = r & "toolWindow.hide project.get project.settings project.setSettings project.files "
+        r = r & "project.readFile project.open project.close project.new project.saveAll "
+        r = r & "project.saveAs project.import project.export project.setTraceMode "
+        r = r & "project.proceed project.cancel explorer.get explorer.expand explorer.collapse "
+        r = r & "explorer.select explorer.reveal explorer.setMode explorer.setFilter editor.get "
+        r = r & "editor.text editor.tabs editor.open editor.setCursor editor.setSelection "
+        r = r & "editor.replace editor.setText editor.undoTo editor.closeTab editor.selectTab "
+        r = r & "editor.revealLine editor.setHiddenRanges editor.positionRect editor.find "
+        r = r & "editor.decorations editor.widgets editor.command language.hover "
+        r = r & "language.definition language.completion language.signatureHelp language.pending "
+        r = r & "problems.get problems.setFilters compiler.get compiler.restart "
+        r = r & "compiler.setTarget compiler.tapDetail compiler.endpoints test.compilerEndpoints "
+        r = r & "compiler.provide compiler.refuse compiler.launch build.start build.get "
+        r = r & "console.lines console.clear console.execute console.setTimestamps console.input "
+        r = r & "console.wait debugger.get debugger.variables debugger.watches debugger.addWatch "
+        r = r & "debugger.clearWatches debugger.expand debugger.setValue debugger.breakpoints "
+        r = r & "debugger.setBreakpoint debugger.clearBreakpoint debugger.clearBreakpoints "
+        r = r & "debugger.evaluate debugger.hover debugger.errorPanel.press debugger.memory.show "
+        r = r & "debugger.memory.get designer.get designer.select designer.setProperty "
+        r = r & "designer.properties designer.toolbox options.get options.set options.reset "
+        r = r & "keymap.get keymap.setActive keymap.bind theme.get theme.set theme.list "
+        r = r & "wait.idle wait.change wait.event wait.frames capture.raster capture.vector "
+        r = r & "capture.text capture.window web.frames web.devtools web.subscribe web.navigate "
+        r = r & "test.showNotification test.setRecentlyClosedTabs test.killCompiler "
+        r = r & "test.holdStage test.releaseStage test.holdResponse test.releaseResponses "
+        Dim a As String
+        a = a & "ide.setZoom window.setClientSize window.setState element.scrollIntoView "
+        a = a & "element.click element.hover input.pointer input.drag input.key input.text "
+        a = a & "command.execute menu.open menu.invoke menu.close dialog.answer dialog.setField "
+        a = a & "dialog.close notification.press notification.dismiss layout.show layout.hide "
+        a = a & "layout.float layout.dock layout.set layout.reset toolWindow.show "
+        a = a & "toolWindow.hide project.setSettings project.open project.close project.new "
+        a = a & "project.saveAll project.saveAs project.import project.export "
+        a = a & "project.setTraceMode project.proceed project.cancel explorer.expand "
+        a = a & "explorer.collapse explorer.select explorer.reveal explorer.setMode "
+        a = a & "explorer.setFilter editor.open editor.setCursor editor.setSelection "
+        a = a & "editor.replace editor.setText editor.undoTo editor.closeTab editor.selectTab "
+        a = a & "editor.revealLine editor.setHiddenRanges editor.command problems.setFilters "
+        a = a & "compiler.restart compiler.setTarget test.compilerEndpoints build.start "
+        a = a & "console.clear console.execute console.setTimestamps debugger.addWatch "
+        a = a & "debugger.clearWatches debugger.expand debugger.setValue debugger.setBreakpoint "
+        a = a & "debugger.clearBreakpoint debugger.clearBreakpoints debugger.evaluate "
+        a = a & "debugger.hover debugger.errorPanel.press debugger.memory.show designer.select "
+        a = a & "designer.setProperty options.set options.reset keymap.setActive keymap.bind "
+        a = a & "theme.set capture.raster capture.vector capture.window web.navigate "
+        a = a & "test.showNotification test.setRecentlyClosedTabs test.killCompiler "
+        a = a & "test.holdStage test.releaseStage test.holdResponse test.releaseResponses "
+        Dim e As String
+        e = e & "hello ready exiting compiler.crashed compiler.restarted compiler.safeMode "
+        e = e & "ide.internalError ide.log ide.exitRequested window.titleChanged "
+        e = e & "registry.changed settings.changed network.requested shell.requested "
+        e = e & "element.destroyed dialog.opened dialog.closed notification.shown splash.shown "
+        e = e & "project.opening project.opened project.closed project.saved "
+        e = e & "project.dirtyChanged editor.changed editor.editAcknowledged editor.revealed "
+        e = e & "editor.tabsChanged compile.started compile.ended compiler.request "
+        e = e & "compiler.response compiler.licence compiler.services compiler.wanted "
+        e = e & "compiler.released build.started build.ended run.started run.ended console.line "
+        e = e & "console.appended console.cleared debugger.changed debugger.stopped "
+        e = e & "debugger.errorPanel options.changed theme.changed test.responseHeld web.event "
+        e = e & "ui.frame "
+        Dim c As String = "ide.get dialog.list registry.read wait.idle wait.change wait.event " & _
+            "wait.frames console.lines element.describe"
+        Dim n As Variant
+        For Each n In Split(Trim$(r), " ")
+            Add "r:" & n, n, FlagRequest
+        Next
+        For Each n In Split(Trim$(a), " ")
+            Bump "r:" & n, FlagAction
+        Next
+        For Each n In Split(c, " ")
+            Bump "r:" & n, FlagChannelRead
+        Next
+        Dim dot As Long
+        Dim d As String
+        For Each n In Split(Trim$(e), " ")
+            Add "e:" & n, n, 1
+            dot = InStr(n, ".")
+            If dot > 1 Then
+                d = Left$(n, dot - 1)
+                If Lookup("d:" & d, d) = 0 Then Add "d:" & d, d, 1
+            End If
+        Next
+        mLoaded = True
+    End Sub
+
+    Private Sub Add(ByVal key As String, ByVal name As String, ByVal flags As Long)
+        mNames.Add Array(name, flags), key
+    End Sub
+
+    Private Sub Bump(ByVal key As String, ByVal flag As Long)
+        Dim item As Variant = mNames.Item(key)
+        mNames.Remove key
+        mNames.Add Array(item(0), item(1) Or flag), key
+    End Sub
+
+    ' The flags of the name under key, or 0 when there is none of exactly that name.
+    Private Function Lookup(ByVal key As String, ByVal name As String) As Long
+        Dim item As Variant
+        On Error Resume Next
+        item = mNames.Item(key)
+        If Err.Number <> 0 Then
+            Err.Clear
+            Return 0
+        End If
+        On Error GoTo 0
+        If StrComp(item(0), name, vbBinaryCompare) <> 0 Then Return 0
+        Return item(1)
+    End Function
+
+    Public Function IsRequest(ByVal name As String) As Boolean
+        Load
+        Return Lookup("r:" & name, name) <> 0
+    End Function
+
+    Public Function IsAction(ByVal name As String) As Boolean
+        Load
+        Return (Lookup("r:" & name, name) And FlagAction) <> 0
+    End Function
+
+    Public Function IsChannelRead(ByVal name As String) As Boolean
+        Load
+        Return (Lookup("r:" & name, name) And FlagChannelRead) <> 0
+    End Function
+
+    Public Function IsEvent(ByVal name As String) As Boolean
+        Load
+        Return Lookup("e:" & name, name) <> 0
+    End Function
+
+    Public Function IsDomain(ByVal domain As String) As Boolean
+        Load
+        Return Lookup("d:" & domain, domain) <> 0
+    End Function
+
+    ' The events every client gets, subscribed or not (SPEC.md section 2, "Subscriptions").
+    Public Function IsUnsubscribed(ByVal name As String) As Boolean
+        Return name = "hello" Or name = "ready" Or name = "exiting"
+    End Function
+End Module

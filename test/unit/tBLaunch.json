@@ -15,6 +15,18 @@
     [
       "../../src/tbIDEAutomation/Sources/IaWire.twin",
       "Sources/Library/IaWire.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaCatalogue.twin",
+      "Sources/Library/IaCatalogue.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaBackend.twin",
+      "Sources/Library/IaBackend.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaServer.twin",
+      "Sources/Library/IaServer.twin"
     ]
   ]
 }

@@ -1,0 +1,393 @@
+' IaServer over the fakes: the lifecycle, dispatch, the one-action rule, ready, timeouts,
+' subscriptions and the end of the connection (SPEC.md sections 2, 3 and 7).
+
+Module Kit
+    Public Backend As FakeBackend
+    Public Sink As FakeOutput
+    Public Clock As FakeClock
+    Public Server As IaServer
+
+    ' A started server whose backend serves the names in served, configured unless told not.
+    Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
+        Set Backend = New FakeBackend
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                Backend.Serve n
+            Next
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(Backend, Sink, Clock)
+        Server.Start
+        If configure Then Send "{""id"":0,""method"":""configure""}"
+    End Sub
+
+    Public Function Send(ByVal line As String) As Boolean
+        Return Server.ReceiveLine(line)
+    End Function
+
+    ' The member at a dotted path of a line's JSON, serialized; "" when it is absent.
+    Public Function Field(ByVal line As String, ByVal path As String) As String
+        Dim v As IaValue = IaJson.Parse(line)
+        Dim p As Variant
+        For Each p In Split(path, ".")
+            If v.Kind <> iaObject Then Return ""
+            Set v = v.Member(p)
+            If v Is Nothing Then Return ""
+        Next
+        Return IaJson.Serialize(v)
+    End Function
+
+    ' The error code of an answer, or "" for a result.
+    Public Function ErrorCode(ByVal line As String) As String
+        Dim s As String = Field(line, "error.code")
+        If Len(s) = 0 Then Return ""
+        Return Mid$(s, 2, Len(s) - 2)
+    End Function
+
+    Public Function LastCode() As String
+        Return ErrorCode(Sink.LastLine)
+    End Function
+End Module
+
+[TestFixture]
+Module ServerTests
+
+    [TestCase]
+    Public Sub Hello_IsTheFirstLine()
+        Kit.Begin "element.find", False
+        Dim h As String = Kit.Sink.Line(1)
+        Assert.Strict.AreEqual 1&, Kit.Sink.Count
+        Assert.Strict.AreEqual """hello""", Kit.Field(h, "event")
+        Assert.Strict.AreEqual "1", Kit.Field(h, "seq")
+        Assert.Strict.AreEqual "{""major"":1,""minor"":0}", Kit.Field(h, "params.protocol")
+        Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
+        Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
+        Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""hello"",""ready"",""exiting"",""element.find""]", _
+            Kit.Field(h, "params.capabilities")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_MustBeTheFirstRequest()
+        Kit.Begin "ide.get", False
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual 0&, Kit.Backend.Calls.Count
+        Kit.Send "{""id"":2,""method"":""configure""}"
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""applied"":[]}}", Kit.Sink.LastLine
+        Assert.Strict.IsTrue Kit.Server.Configured
+        Kit.Send "{""id"":3,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "ide.get", Kit.Backend.LastCall("ide.get").Method
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_ASecondIsRefused()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""configure""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual 1&, Kit.Backend.Calls.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_ABadOnDisconnectIsInvalidParams()
+        Kit.Begin "", False
+        Kit.Send "{""id"":1,""method"":""configure"",""params"":{""onDisconnect"":""later""}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """onDisconnect""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.IsFalse Kit.Server.Configured
+        Assert.Strict.AreEqual 0&, Kit.Backend.Calls.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_AFailedOneCanBeSentAgain()
+        Kit.Begin "", False
+        Kit.Backend.AutoConfigure = False
+        Kit.Send "{""id"":1,""method"":""configure"",""params"":{""compiler"":{""source"":""client""}}}"
+        Kit.Send "{""id"":2,""method"":""subscribe"",""params"":{""events"":[]}}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Kit.Backend.LastCall("configure").Fail "unsupported", "no compiler.client"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.IsFalse Kit.Server.Configured
+        Kit.Send "{""id"":3,""method"":""configure""}"
+        Kit.Backend.LastCall("configure").Respond Nothing
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsTrue Kit.Server.Configured
+    End Sub
+
+    [TestCase]
+    Public Sub Dispatch_AnUnknownMethodIsUnknownMethod()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""ide.fly""}"
+        Assert.Strict.AreEqual "unknownMethod", Kit.LastCode()
+        Kit.Send "{""id"":2,""method"":""IDE.get""}"
+        Assert.Strict.AreEqual "unknownMethod", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Dispatch_AMethodNotServedIsUnsupported()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""capture.vector""}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """capture.vector""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+    End Sub
+
+    [TestCase]
+    Public Sub Dispatch_ABadTimeoutIsInvalidParams()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get"",""params"":{""timeout"":1.5}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """timeout""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":2,""method"":""ide.get"",""params"":{""timeout"":-1}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Kit.Send "{""id"":3,""method"":""ide.get"",""params"":{""waitReady"":1}}"
+        Assert.Strict.AreEqual """waitReady""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Dispatch_AnErrorInTheBackendIsRefused()
+        Kit.Begin "ide.get"
+        Kit.Backend.FailingMethod = "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
+    [TestCase]
+    Public Sub Dispatch_AnswersComeInTheOrderTheyAreGiven()
+        Kit.Begin "ide.get window.get"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":""a"",""method"":""ide.get""}"
+        Kit.Send "{""id"":""b"",""method"":""window.get""}"
+        Kit.Backend.LastCall("window.get").Respond Nothing
+        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Assert.Strict.AreEqual "{""id"":""b"",""result"":{}}", Kit.Sink.Line(Kit.Sink.Count - 1)
+        Assert.Strict.AreEqual "{""id"":""a"",""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Action_ASecondIsBusyAndAReadIsNot()
+        Kit.Begin "element.click input.key ide.get"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":1,""method"":""element.click""}"
+        Kit.Send "{""id"":2,""method"":""input.key""}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+        Kit.Send "{""id"":3,""method"":""ide.get""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("ide.get") Is Nothing
+        Kit.Backend.LastCall("element.click").Respond Nothing
+        Kit.Send "{""id"":4,""method"":""input.key""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("input.key") Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub Ready_AUiRequestWaitsForIt()
+        Kit.Begin "element.find ide.get"
+        Kit.Send "{""id"":1,""method"":""element.find""}"
+        Assert.Strict.IsTrue Kit.Backend.LastCall("element.find") Is Nothing
+        Kit.Send "{""id"":2,""method"":""element.find"",""params"":{""waitReady"":false}}"
+        Assert.Strict.AreEqual "notReady", Kit.LastCode()
+        Kit.Send "{""id"":3,""method"":""ide.get""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("ide.get") Is Nothing
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual """ready""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "1", IaJson.Serialize(Kit.Backend.LastCall("element.find").Id)
+    End Sub
+
+    [TestCase]
+    Public Sub Timeout_IsAnsweredWithTheState()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":5,""method"":""ide.get"",""params"":{""timeout"":100}}"
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Clock.Now = Kit.Clock.Now + 99
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Clock.Now = Kit.Clock.Now + 1
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Assert.Strict.AreEqual "{""ready"":false}", Kit.Field(Kit.Sink.LastLine, "error.data.state")
+        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Assert.Strict.AreEqual lines + 1, Kit.Sink.Count
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
+    [TestCase]
+    Public Sub Timeout_AWaitingRequestNeverReachesTheBackend()
+        Kit.Begin "element.find"
+        Kit.Send "{""id"":1,""method"":""element.find"",""params"":{""timeout"":10}}"
+        Kit.Clock.Now = Kit.Clock.Now + 10
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Kit.Server.SignalReady
+        Assert.Strict.IsTrue Kit.Backend.LastCall("element.find") Is Nothing
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
+    [TestCase]
+    Public Sub Timeout_AnActionStaysBusyUntilItsBackendAnswers()
+        Kit.Begin "element.click input.key"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":1,""method"":""element.click"",""params"":{""timeout"":10}}"
+        Kit.Clock.Now = Kit.Clock.Now + 10
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Kit.Send "{""id"":2,""method"":""input.key""}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Backend.LastCall("element.click").Respond Nothing
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Send "{""id"":3,""method"":""input.key""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("input.key") Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub Events_OnlyWhenSubscribedAndSeqIsGapless()
+        Kit.Begin
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Server.Emit "compile.started"
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""compile.*"",""ide.log""]}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Kit.Server.Emit "compile.started"
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "seq")
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "seq")
+        Kit.Server.Emit "ide.log"
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "seq")
+        Kit.Send "{""id"":2,""method"":""unsubscribe"",""params"":{""events"":[""compile.*""]}}"
+        lines = Kit.Sink.Count
+        Kit.Server.Emit "compile.ended"
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Server.Emit "ide.log"
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "seq")
+    End Sub
+
+    [TestCase]
+    Public Sub Events_AnUnknownNameIsInvalidParams()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""compile.ended"",""compile.exploded""]}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """events""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":2,""method"":""subscribe"",""params"":{""events"":[""nowhere.*""]}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Kit.Send "{""id"":3,""method"":""subscribe""}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Kit.Server.Emit "compile.ended"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Events_EmittingANameOutsideTheProtocolIsAnError()
+        Kit.Begin
+        Dim raised As Boolean
+        On Error Resume Next
+        Kit.Server.Emit "compile.exploded"
+        raised = Err.Number <> 0
+        On Error GoTo 0
+        Assert.Strict.IsTrue raised
+    End Sub
+
+    [TestCase]
+    Public Sub Quit_AnswersThenWritesExitingLast()
+        Kit.Begin
+        Assert.Strict.IsFalse Kit.Send("{""id"":9,""method"":""quit"",""params"":{""code"":3}}")
+        Assert.Strict.AreEqual "{""id"":9,""result"":{}}", Kit.Sink.Line(Kit.Sink.Count - 1)
+        Assert.Strict.AreEqual """exiting""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "{""code"":3,""why"":""quit""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Assert.Strict.IsTrue Kit.Sink.Closed
+        Assert.Strict.AreEqual 1&, Kit.Backend.EndedCount
+        Assert.Strict.AreEqual 3&, Kit.Backend.EndedCode
+        Assert.Strict.IsTrue Kit.Backend.EndedExit
+        Assert.Strict.IsFalse Kit.Send("{""id"":10,""method"":""ide.get""}")
+        Kit.Server.Emit "ide.log"
+        Assert.Strict.IsTrue Kit.Server.Ended
+    End Sub
+
+    [TestCase]
+    Public Sub End_ALineThatIsNotAnObjectEndsTheConnection()
+        Kit.Begin
+        Dim lines As Long = Kit.Sink.Count
+        Assert.Strict.IsFalse Kit.Send("[1]")
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Assert.Strict.AreEqual 1&, Kit.Backend.EndedCode
+        Assert.Strict.IsTrue Kit.Backend.EndedExit
+    End Sub
+
+    [TestCase]
+    Public Sub End_UnderStayTheIdeGoesOn()
+        Kit.Begin "", False
+        Kit.Send "{""id"":1,""method"":""configure"",""params"":{""onDisconnect"":""stay""}}"
+        Kit.Server.ClientLeft
+        Assert.Strict.AreEqual 1&, Kit.Backend.EndedCount
+        Assert.Strict.AreEqual 1&, Kit.Backend.EndedCode
+        Assert.Strict.IsFalse Kit.Backend.EndedExit
+        Kit.Server.ClientLeft
+        Assert.Strict.AreEqual 1&, Kit.Backend.EndedCount
+    End Sub
+
+    [TestCase]
+    Public Sub End_APendingAnswerAfterTheEndIsDropped()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Kit.Server.ClientLeft
+        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
+    [TestCase]
+    Public Sub Feed_SplitsTheBytesIntoRequests()
+        Kit.Begin "ide.get window.get"
+        Kit.Server.SignalReady
+        Dim b() As Byte = IaUtf8.Encode("{""id"":1,""method"":""ide.get""}" & vbCrLf & "{""id"":2,""method"":""window.get""}" & vbLf)
+        Assert.Strict.IsTrue Kit.Server.Feed(b, UBound(b) + 1)
+        Assert.Strict.AreEqual 3&, Kit.Backend.Calls.Count
+        Dim bad() As Byte = IaUtf8.Encode("nonsense" & vbLf)
+        Assert.Strict.IsFalse Kit.Server.Feed(bad, UBound(bad) + 1)
+        Assert.Strict.IsTrue Kit.Server.Ended
+    End Sub
+End Module
+
+[TestFixture]
+Module CatalogueTests
+
+    [TestCase]
+    Public Sub Requests_AreKnownByTheirExactName()
+        Assert.Strict.IsTrue IaCatalogue.IsRequest("ide.get")
+        Assert.Strict.IsTrue IaCatalogue.IsRequest("configure")
+        Assert.Strict.IsTrue IaCatalogue.IsRequest("debugger.errorPanel.press")
+        Assert.Strict.IsFalse IaCatalogue.IsRequest("ide.Get")
+        Assert.Strict.IsFalse IaCatalogue.IsRequest("compile.ended")
+        Assert.Strict.IsFalse IaCatalogue.IsRequest("")
+    End Sub
+
+    [TestCase]
+    Public Sub Actions_AreTheMarkedRequestsAndTest()
+        Assert.Strict.IsTrue IaCatalogue.IsAction("element.click")
+        Assert.Strict.IsTrue IaCatalogue.IsAction("capture.raster")
+        Assert.Strict.IsTrue IaCatalogue.IsAction("test.killCompiler")
+        Assert.Strict.IsFalse IaCatalogue.IsAction("element.find")
+        Assert.Strict.IsFalse IaCatalogue.IsAction("menu.items")
+        Assert.Strict.IsFalse IaCatalogue.IsAction("wait.idle")
+    End Sub
+
+    [TestCase]
+    Public Sub ChannelReads_AreSectionSevensList()
+        Assert.Strict.IsTrue IaCatalogue.IsChannelRead("ide.get")
+        Assert.Strict.IsTrue IaCatalogue.IsChannelRead("wait.idle")
+        Assert.Strict.IsTrue IaCatalogue.IsChannelRead("element.describe")
+        Assert.Strict.IsFalse IaCatalogue.IsChannelRead("element.find")
+    End Sub
+
+    [TestCase]
+    Public Sub Events_AndTheirDomains()
+        Assert.Strict.IsTrue IaCatalogue.IsEvent("hello")
+        Assert.Strict.IsTrue IaCatalogue.IsEvent("compile.ended")
+        Assert.Strict.IsTrue IaCatalogue.IsEvent("test.responseHeld")
+        Assert.Strict.IsFalse IaCatalogue.IsEvent("ide.get")
+        Assert.Strict.IsTrue IaCatalogue.IsDomain("compile")
+        Assert.Strict.IsTrue IaCatalogue.IsDomain("ui")
+        Assert.Strict.IsFalse IaCatalogue.IsDomain("ide.log")
+        Assert.Strict.IsFalse IaCatalogue.IsDomain("hello")
+    End Sub
+End Module

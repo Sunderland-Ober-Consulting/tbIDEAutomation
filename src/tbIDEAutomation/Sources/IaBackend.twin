@@ -1,0 +1,73 @@
+' IaBackend.twin: what a UI gives the library, and what the library gives the host.
+'
+'   IaIdeBackend          the UI half of an IDE (spec/DESIGN.md section 12, "IIdeBackend")
+'   IaIdeBackendFactory   a backend's name, and a way to make one
+'   IaOutput              where the server's lines go: the pipe, or a test's list
+'   IaClock               milliseconds for the request timeouts
+'   IaSystemClock         IaClock over the system's tick count
+'
+' Each interface is a class to Implement. Its methods have no body of their own.
+
+Class IaIdeBackend
+    ' The hello event's ide, pid and arch members (SPEC.md section 3.1), as an object. The
+    ' server adds protocol and capabilities.
+    Public Function Hello() As IaValue
+    End Function
+
+    ' The method and event names the backend serves, and the feature tokens of SPEC.md section
+    ' 10, as an array of strings. The server adds its own methods and events.
+    Public Function Capabilities() As IaValue
+    End Function
+
+    ' A request for a method the backend lists, configure included. The backend answers it
+    ' with c.Respond or c.Fail, at once or later, exactly once.
+    Public Sub Handle(ByVal c As IaCall)
+    End Sub
+
+    ' The ide view (ide.get's result), for the data of a timeout. Called on the server's
+    ' thread, so it must not wait for the UI.
+    Public Function State() As IaValue
+    End Function
+
+    ' The connection has ended: after quit, or once the client left or sent a line that is not
+    ' a JSON object. code is the exit code SPEC.md section 1 gives. exitIde is false under
+    ' onDisconnect "stay", when the IDE goes on without a client.
+    Public Sub Ended(ByVal code As Long, ByVal exitIde As Boolean)
+    End Sub
+End Class
+
+Class IaIdeBackendFactory
+    ' The name a launcher picks the backend by (tblaunch's --backend).
+    Public Function Name() As String
+    End Function
+
+    ' A new backend. options is an object of the launcher's own.
+    Public Function Create(ByVal options As IaValue) As IaIdeBackend
+    End Function
+End Class
+
+Class IaOutput
+    ' One line, without its \n. IaLines.Frame makes its bytes.
+    Public Sub WriteLine(ByVal line As String)
+    End Sub
+
+    ' No line follows: the server has written its last.
+    Public Sub Close()
+    End Sub
+End Class
+
+Class IaClock
+    ' Milliseconds from any fixed point; they never go back.
+    Public Function NowMs() As Double
+    End Function
+End Class
+
+Class IaSystemClock
+    Implements IaClock
+
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+
+    Private Function IaClock_NowMs() As Double
+        Return CDbl(GetTickCount64())
+    End Function
+End Class

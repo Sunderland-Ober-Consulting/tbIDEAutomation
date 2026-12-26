@@ -36,14 +36,14 @@ Module Utf8Tests
     [TestCase]
     Public Sub Encode_EachLength()
         Dim b() As Byte
-        b = IaUtf8.Encode("A" & ChrW$(&HE9) & ChrW$(&H20AC) & ChrW$(&HD83D) & ChrW$(&HDE00))
+        b = IaUtf8.Encode("A" & ChrW$(&HE9) & ChrW$(&H20AC) & ChrW$(&HD83D&) & ChrW$(&HDE00&))
         Assert.Strict.AreEqual "41 C3 A9 E2 82 AC F0 9F 98 80", Hexes(b)
     End Sub
 
     [TestCase]
     Public Sub Encode_ALoneSurrogateIsTheReplacement()
         Dim b() As Byte
-        b = IaUtf8.Encode(ChrW$(&HD800) & "a" & ChrW$(&HDC00))
+        b = IaUtf8.Encode(ChrW$(&HD800&) & "a" & ChrW$(&HDC00&))
         Assert.Strict.AreEqual "EF BF BD 61 EF BF BD", Hexes(b)
     End Sub
 

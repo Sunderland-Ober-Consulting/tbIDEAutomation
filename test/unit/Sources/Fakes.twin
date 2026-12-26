@@ -1,0 +1,126 @@
+' Stand-ins for what a host gives IaServer: a backend, an output and a clock, all in memory.
+
+Class FakeBackend
+    Implements IaIdeBackend
+
+    ' Every call handed to Handle, in order.
+    Public Calls As New Collection
+    ' Answer configure at once with {applied: []}.
+    Public AutoConfigure As Boolean
+    ' Raise an error from Handle for this method.
+    Public FailingMethod As String
+    Public EndedCount As Long
+    Public EndedCode As Long
+    Public EndedExit As Boolean
+    Public StateCalls As Long
+
+    Private mServed As New Collection
+
+    Private Sub Class_Initialize()
+        AutoConfigure = True
+    End Sub
+
+    Public Sub Serve(ParamArray names() As Variant)
+        Dim n As Variant
+        For Each n In names
+            mServed.Add CStr(n)
+        Next
+    End Sub
+
+    ' The last call handed over for this method, or Nothing.
+    Public Function LastCall(ByVal method As String) As IaCall
+        Dim i As Long
+        For i = Calls.Count To 1 Step -1
+            If Calls(i).Method = method Then Return Calls(i)
+        Next
+        Return Nothing
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim ide As IaValue = IaJson.NewObject()
+        ide.SetMember "build", IaJson.NewInt(1007)
+        ide.SetMember "version", IaJson.NewString("0.15.1007")
+        ide.SetMember "product", IaJson.NewString("fake")
+        Dim h As IaValue = IaJson.NewObject()
+        h.SetMember "ide", ide
+        h.SetMember "pid", IaJson.NewInt(42)
+        h.SetMember "arch", IaJson.NewString("win32")
+        Return h
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim n As Variant
+        For Each n In mServed
+            a.AddItem IaJson.NewString(n)
+        Next
+        Return a
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Calls.Add c
+        If c.Method = FailingMethod Then Err.Raise 5, "FakeBackend", "the fake fails " & c.Method
+        If c.Method = "configure" And AutoConfigure Then
+            Dim r As IaValue = IaJson.NewObject()
+            r.SetMember "applied", IaJson.NewArray()
+            c.Respond r
+        End If
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        StateCalls = StateCalls + 1
+        Dim s As IaValue = IaJson.NewObject()
+        s.SetMember "ready", IaJson.NewBool(False)
+        Return s
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        EndedCount = EndedCount + 1
+        EndedCode = code
+        EndedExit = exitIde
+    End Sub
+End Class
+
+Class FakeOutput
+    Implements IaOutput
+
+    Public Lines As New Collection
+    Public Closed As Boolean
+
+    ' The n-th line written, from 1.
+    Public Function Line(ByVal n As Long) As String
+        Return Lines(n)
+    End Function
+
+    Public Function LastLine() As String
+        If Lines.Count = 0 Then Return ""
+        Return Lines(Lines.Count)
+    End Function
+
+    Public Property Get Count() As Long
+        Return Lines.Count
+    End Property
+
+    Private Sub IaOutput_WriteLine(ByVal text As String)
+        If Closed Then Err.Raise 5, "FakeOutput", "a line after Close: " & text
+        Lines.Add text
+    End Sub
+
+    Private Sub IaOutput_Close()
+        Closed = True
+    End Sub
+End Class
+
+Class FakeClock
+    Implements IaClock
+
+    Public Now As Double
+
+    Private Sub Class_Initialize()
+        Now = 1000
+    End Sub
+
+    Private Function IaClock_NowMs() As Double
+        Return Now
+    End Function
+End Class
