@@ -21,7 +21,7 @@
       "cwd": "..",
       "run": [
         "python",
-        "ext/Drover/services/tbbroker/hold.py"
+        "ext/PicoLanes/services/tbbroker/hold.py"
       ],
       "scope": "machine",
       "version": "broker-hold-4",

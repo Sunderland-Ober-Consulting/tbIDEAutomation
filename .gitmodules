@@ -1,3 +1,6 @@
 [submodule "ext/tbLauncher"]
 	path = ext/tbLauncher
 	url = https://github.com/Sunderland-Ober-Consulting/tbLauncher.git
+[submodule "ext/PicoLanes"]
+	path = ext/PicoLanes
+	url = https://github.com/Sunderland-Ober-Consulting/PicoLanes.git

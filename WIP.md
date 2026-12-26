@@ -102,7 +102,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 | [twinBASIC documentation](https://github.com/twinbasic/documentation) | the tools that use the protocol, and the source of `REQUIREMENTS.md`; its client, `scripts/lib/tb-automation.mjs`, stays there; its sessions write the public documentation once publishing is allowed |
 | [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `tbLauncher-10`); a submodule at `ext/tbLauncher` | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from; its tblaunch packs and unpacks this repository's twinBASIC projects, and builds and tests them ([topics/tblaunch.md](topics/tblaunch.md)) |
 | [tbSkiaSVGInterop](https://github.com/Sunderland-Ober-Consulting/tbSkiaSVGInterop) | writes the SVG of a vector capture from the recorded drawing; `SPEC.md` section 8.3 says what the IDE does for it |
-| Drover, of the Lanes project (`Sunderland-Ober-Consulting/Warden`, private); a gitignored clone at `ext/Drover` | runs this repository's builds and tests (`jobs/`, [Building and testing](#building-and-testing)); a clone, not a submodule, until the Lanes project is public |
+| [PicoLanes](https://github.com/Sunderland-Ober-Consulting/PicoLanes), the Lanes project (its runner Drover, its server Warden); a submodule at `ext/PicoLanes` | runs this repository's builds and tests (`jobs/`, [Building and testing](#building-and-testing)) |
 
 **Nothing in tblaunch changes from here.** This work is coordinated with tblaunch's session,
 `tbLauncher-10`, and a message to it goes only on the owner's word
@@ -118,18 +118,18 @@ documentation repository's `ide-automation` branch, where the design was done.
   names, never a branch, so that a build here names the tblaunch it used. The submodule is
   read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
   here on the owner's word.
-- **Drover is a clone at `ext/Drover`, and git ignores the path**, because the Lanes project is
-  not public yet and a submodule's origin has to be reachable by every checkout. The clone's
-  source is in `LOCAL.md`; a new checkout clones it there by hand. Once the Lanes project is
-  public, the clone goes, the path leaves `.gitignore`, and Drover becomes a submodule pinned at
-  a tag the owner names, as tbLauncher is.
+- **PicoLanes is a submodule at `ext/PicoLanes`**, from its GitHub origin, pinned at its release
+  tag `spec-0.29.0`. As with tbLauncher, the pin is a tag the owner names, the submodule is
+  read-only from here, and moving the pin is a commit here on the owner's word. The Lanes session
+  says when a release is out; every project moves to it together, because jobs that declare a
+  shared service at two versions take turns instead of sharing it.
 - **This repository uses SHA-1 object names**, as tbLauncher, tbSkiaSVGInterop and the
   documentation repository do: a repository can hold a submodule only of its own object format,
   and history can be fetched from any of them directly.
 
 ## Building and testing
 
-- **Every build and test is a Drover job in `jobs/`**, run from `ext/Drover/python` as
+- **Every build and test is a Drover job in `jobs/`**, run from `ext/PicoLanes/python` as
   `python -m drover run ../../../jobs/<job>.job.json`, under Warden, with no `--width` and no
   `--alone`. A job starts a twinBASIC program only through tblaunch, which takes its desktop from
   `tbbroker`; the job holds the shared `tbbroker` service as Lanes defines it. Logs go to
