@@ -1,0 +1,40 @@
+{
+	"configuration.inherits": "Defaults",
+	"project.appTitle": "tbIDEAutomation",
+	"project.autoPrettify": true,
+	"project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
+	"project.buildType": "Package TWINPACK",
+	"project.debuggable": false,
+	"project.description": "tbIDEAutomation: the IDE automation protocol's library, independent of the UI under it (spec/SPEC.md, spec/DESIGN.md section 12).",
+	"project.exportPathIsV2": true,
+	"project.id": "{B93E319B-449D-4675-9322-F5D07EA0BC13}",
+	"project.licence": "MIT",
+	"project.name": "tbIDEAutomation",
+	"project.optionExplicit": true,
+	"project.packageVisibility": "PUBLIC",
+	"project.references": [
+		{
+			"id": "{00020430-0000-0000-C000-000000000046}",
+			"lcid": 0,
+			"name": "OLE Automation",
+			"path32": "C:\\Windows\\SysWOW64\\stdole2.tlb",
+			"path64": "C:\\Windows\\System32\\stdole2.tlb",
+			"symbolId": "stdole",
+			"versionMajor": 2,
+			"versionMinor": 0
+		}
+	],
+	"project.settingsVersion": 1,
+	"project.versionBuild": 0,
+	"project.versionMajor": 0,
+	"project.versionMinor": 1,
+	"project.versionRevision": 0,
+	"project.warnings": {
+		"errors": [],
+		"hints": [],
+		"ignored": [],
+		"info": [],
+		"warnings": []
+	},
+	"runtime.useUnicodeStandardLibrary": true
+}

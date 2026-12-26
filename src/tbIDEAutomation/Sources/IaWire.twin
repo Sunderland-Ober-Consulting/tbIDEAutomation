@@ -1,0 +1,153 @@
+' IaWire.twin: the envelopes of SPEC.md section 2, and the error codes of section 2.1.
+'
+'   IaWire.ReadRequest   a line -> IaRequest, or why it is not one
+'   IaWire.ResultLine    the answer {id, result}
+'   IaWire.ErrorLine     the answer {id, error: {code, message, data?}}
+'   IaEventStream        events {event, seq, params}, seq from 1 and gapless on one connection
+'
+' A line is text without its \n; IaLines.Frame makes its bytes.
+
+Class IaRequest
+    ' The id as the client wrote it; a JSON null when the request had none.
+    Public Id As IaValue
+    Public HasId As Boolean
+    Public Method As String
+    ' The params object; an empty object when the request had none.
+    Public Params As IaValue
+    ' For a bad request: the error code, the member at fault, and the message.
+    Public Problem As String
+    Public ProblemMember As String
+    Public Message As String
+End Class
+
+Class IaEventStream
+    Private mSeq As Long
+
+    ' The seq the last event was given; 0 before the first.
+    Public Property Get LastSeq() As Long
+        Return mSeq
+    End Property
+
+    ' The line of the next event. params Nothing is an empty object.
+    Public Function NextLine(ByVal name As String, ByVal params As IaValue) As String
+        mSeq = mSeq + 1
+        Dim e As IaValue = IaJson.NewObject()
+        e.SetMember "event", IaJson.NewString(name)
+        e.SetMember "seq", IaJson.NewInt(mSeq)
+        If params Is Nothing Then Set params = IaJson.NewObject()
+        e.SetMember "params", params
+        Return IaJson.Serialize(e)
+    End Function
+End Class
+
+Module IaWire
+    ' What ReadRequest made of a line.
+    Public Enum IaLineKind
+        ' A request: Method and Params are set.
+        iaLineRequest = 0
+        ' A JSON object that is not a well-formed request: answer it with ErrorLine (Problem,
+        ' ProblemMember), its Id if it had one, else null.
+        iaLineBadRequest = 1
+        ' Not a JSON object: the connection ends, since what follows cannot be trusted.
+        iaLineFatal = 2
+    End Enum
+
+    ' SPEC.md section 2.1.
+    Public Const ErrInvalidParams As String = "invalidParams"
+    Public Const ErrUnknownMethod As String = "unknownMethod"
+    Public Const ErrUnsupported As String = "unsupported"
+    Public Const ErrBusy As String = "busy"
+    Public Const ErrTimeout As String = "timeout"
+    Public Const ErrNotReady As String = "notReady"
+    Public Const ErrNoSuchElement As String = "noSuchElement"
+    Public Const ErrAmbiguous As String = "ambiguous"
+    Public Const ErrStale As String = "stale"
+    Public Const ErrNotVisible As String = "notVisible"
+    Public Const ErrZeroSize As String = "zeroSize"
+    Public Const ErrCovered As String = "covered"
+    Public Const ErrLandedElsewhere As String = "landedElsewhere"
+    Public Const ErrNoProject As String = "noProject"
+    Public Const ErrDialogOpen As String = "dialogOpen"
+    Public Const ErrCompilerDown As String = "compilerDown"
+    Public Const ErrNotIdle As String = "notIdle"
+    Public Const ErrUnknownCommand As String = "unknownCommand"
+    Public Const ErrDisabled As String = "disabled"
+    Public Const ErrLicencePending As String = "licencePending"
+    Public Const ErrUiLocked As String = "uiLocked"
+    Public Const ErrForbidden As String = "forbidden"
+    Public Const ErrRefused As String = "refused"
+    Public Const ErrWebRefused As String = "webRefused"
+
+    ' Reads one line. Unknown members are ignored (SPEC.md section 2).
+    Public Function ReadRequest(ByVal line As String, ByRef req As IaRequest) As IaLineKind
+        Set req = New IaRequest
+        Set req.Id = IaJson.NewNull()
+        Dim v As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(line, v, problem) Then
+            req.Message = problem
+            Return iaLineFatal
+        End If
+        If v.Kind <> iaObject Then
+            req.Message = "a line must be a JSON object"
+            Return iaLineFatal
+        End If
+        Dim id As IaValue = v.Member("id")
+        If Not id Is Nothing Then
+            Set req.Id = id
+            req.HasId = True
+        End If
+        Dim method As IaValue = v.Member("method")
+        If Not req.HasId Then Return Bad(req, "id", "a request needs an id")
+        If method Is Nothing Then Return Bad(req, "method", "a request needs a method")
+        If method.Kind <> iaString Then Return Bad(req, "method", "method must be a string")
+        req.Method = method.StrValue
+        Dim params As IaValue = v.Member("params")
+        If params Is Nothing Then
+            Set req.Params = IaJson.NewObject()
+        ElseIf params.Kind <> iaObject Then
+            Return Bad(req, "params", "params must be an object")
+        Else
+            Set req.Params = params
+        End If
+        Return iaLineRequest
+    End Function
+
+    Private Function Bad(ByVal req As IaRequest, ByVal member As String, ByVal message As String) As IaLineKind
+        req.Problem = ErrInvalidParams
+        req.ProblemMember = member
+        req.Message = message
+        Return iaLineBadRequest
+    End Function
+
+    ' The answer to a bad request, as ReadRequest described it.
+    Public Function BadRequestLine(ByVal req As IaRequest) As String
+        Dim data As IaValue = IaJson.NewObject()
+        data.SetMember "member", IaJson.NewString(req.ProblemMember)
+        Return ErrorLine(req.Id, req.Problem, req.Message, data)
+    End Function
+
+    ' {id, result}. id Nothing is a JSON null; result Nothing is an empty object.
+    Public Function ResultLine(ByVal id As IaValue, ByVal result As IaValue) As String
+        Dim a As IaValue = IaJson.NewObject()
+        If id Is Nothing Then Set id = IaJson.NewNull()
+        a.SetMember "id", id
+        If result Is Nothing Then Set result = IaJson.NewObject()
+        a.SetMember "result", result
+        Return IaJson.Serialize(a)
+    End Function
+
+    ' {id, error: {code, message, data?}}. data Nothing leaves data out.
+    Public Function ErrorLine(ByVal id As IaValue, ByVal code As String, ByVal message As String, _
+            Optional ByVal data As IaValue = Nothing) As String
+        Dim e As IaValue = IaJson.NewObject()
+        e.SetMember "code", IaJson.NewString(code)
+        e.SetMember "message", IaJson.NewString(message)
+        If Not data Is Nothing Then e.SetMember "data", data
+        Dim a As IaValue = IaJson.NewObject()
+        If id Is Nothing Then Set id = IaJson.NewNull()
+        a.SetMember "id", id
+        a.SetMember "error", e
+        Return IaJson.Serialize(a)
+    End Function
+End Module

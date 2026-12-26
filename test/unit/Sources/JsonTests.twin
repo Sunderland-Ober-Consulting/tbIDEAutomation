@@ -1,0 +1,139 @@
+' IaJson: the parser's grammar, the numbers, and the writer's escapes.
+[TestFixture]
+Module JsonTests
+
+    ' Parses text that must be JSON, or fails the case with the parser's message.
+    Private Function P(ByVal text As String) As IaValue
+        Dim v As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(text, v, problem) Then Err.Raise 5, "JsonTests", "not parsed: " & problem
+        Return v
+    End Function
+
+    Private Function Refused(ByVal text As String) As Boolean
+        Dim v As IaValue
+        Dim problem As String
+        Return Not IaJson.TryParse(text, v, problem)
+    End Function
+
+    [TestCase]
+    Public Sub Object_KeepsMembersInTheOrderWritten()
+        Dim v As IaValue = P("{""b"":1,""a"":2,""c"":3}")
+        Assert.Strict.AreEqual 3&, v.Count
+        Assert.Strict.AreEqual "b", v.KeyAt(0)
+        Assert.Strict.AreEqual "a", v.KeyAt(1)
+        Assert.Strict.AreEqual "c", v.KeyAt(2)
+        Assert.Strict.AreEqual "{""b"":1,""a"":2,""c"":3}", IaJson.Serialize(v)
+    End Sub
+
+    [TestCase]
+    Public Sub Object_ALaterMemberOfTheSameNameWins()
+        Dim v As IaValue = P("{""a"":1,""a"":2}")
+        Assert.Strict.AreEqual 1&, v.Count
+        Assert.Strict.AreEqual "2", v.Member("a").StrValue
+    End Sub
+
+    [TestCase]
+    Public Sub Member_IsNothingWhenAbsent()
+        Dim v As IaValue = P("{""a"":null}")
+        Assert.Strict.IsTrue v.Member("b") Is Nothing
+        Assert.Strict.IsTrue v.Has("a")
+        Assert.Strict.AreEqual CLng(iaNull), CLng(v.Member("a").Kind)
+    End Sub
+
+    [TestCase]
+    Public Sub Nesting_RoundTrips()
+        Const T As String = "{""a"":[1,{""b"":[true,false,null]},""x""],""c"":{}}"
+        Assert.Strict.AreEqual T, IaJson.Serialize(P(T))
+        Assert.Strict.AreEqual "[]", IaJson.Serialize(P(" [ ] "))
+    End Sub
+
+    [TestCase]
+    Public Sub WhiteSpace_IsAllowedBetweenTokens()
+        Dim v As IaValue = P(" " & vbTab & "{ ""a"" :" & vbCrLf & " [ 1 , 2 ] }" & vbLf)
+        Assert.Strict.AreEqual "{""a"":[1,2]}", IaJson.Serialize(v)
+    End Sub
+
+    [TestCase]
+    Public Sub Integers_AreHeldExactly()
+        Dim v As IaValue = P("[0,-7,123456789012345678]")
+        Assert.Strict.IsTrue v.ItemAt(0).IsInteger
+        Assert.Strict.AreEqual CLngLng(-7), v.ItemAt(1).IntValue
+        Assert.Strict.AreEqual CLngLng("123456789012345678"), v.ItemAt(2).IntValue
+    End Sub
+
+    [TestCase]
+    Public Sub Numbers_KeepTheirText()
+        Const T As String = "[1.50,-0.0,1e3,2E-7,12345678901234567890]"
+        Dim v As IaValue = P(T)
+        Assert.Strict.AreEqual T, IaJson.Serialize(v)
+        Assert.Strict.IsFalse v.ItemAt(0).IsInteger
+        Assert.Strict.AreEqual 1.5, v.ItemAt(0).DblValue
+        Assert.Strict.AreEqual 1000#, v.ItemAt(2).DblValue
+        Assert.Strict.IsFalse v.ItemAt(4).IsInteger
+    End Sub
+
+    [TestCase]
+    Public Sub Numbers_TooLargeForADoubleAreTheLargest()
+        Dim v As IaValue = P("[1e400,-1e400]")
+        Assert.Strict.IsTrue v.ItemAt(0).DblValue > 1E+308
+        Assert.Strict.IsTrue v.ItemAt(1).DblValue < -1E+308
+    End Sub
+
+    [TestCase]
+    Public Sub NewDouble_WritesAsJavaScriptDoes()
+        Assert.Strict.AreEqual "3", IaJson.Serialize(IaJson.NewDouble(3#))
+        Assert.Strict.AreEqual "0.5", IaJson.Serialize(IaJson.NewDouble(0.5))
+        Assert.Strict.AreEqual "-0.25", IaJson.Serialize(IaJson.NewDouble(-0.25))
+        Assert.Strict.AreEqual "-12", IaJson.Serialize(IaJson.NewInt(-12))
+    End Sub
+
+    [TestCase]
+    Public Sub Strings_Escapes()
+        Dim v As IaValue = P("""a\""b\\c\/d\b\f\n\r\t\u0041\u00e9""")
+        Assert.Strict.AreEqual "a""b\c/d" & ChrW$(8) & ChrW$(12) & vbLf & vbCr & vbTab & "A" & ChrW$(&HE9), v.StrValue
+    End Sub
+
+    [TestCase]
+    Public Sub Strings_ASurrogatePairInEscapesIsThePair()
+        Dim v As IaValue = P("""\ud83d\ude00""")
+        Assert.Strict.AreEqual 2&, CLng(Len(v.StrValue))
+        Assert.Strict.AreEqual &HD83D&, AscW(Left$(v.StrValue, 1)) And &HFFFF&
+        Assert.Strict.AreEqual &HDE00&, AscW(Right$(v.StrValue, 1)) And &HFFFF&
+    End Sub
+
+    [TestCase]
+    Public Sub Quote_EscapesAsJsonStringifyDoes()
+        Assert.Strict.AreEqual """a\""b\\c""", IaJson.Quote("a""b\c")
+        Assert.Strict.AreEqual """\n\r\t\b\f""", IaJson.Quote(vbLf & vbCr & vbTab & ChrW$(8) & ChrW$(12))
+        Assert.Strict.AreEqual """\u0001\u001f""", IaJson.Quote(ChrW$(1) & ChrW$(31))
+        Assert.Strict.AreEqual """/" & ChrW$(&HE9) & """", IaJson.Quote("/" & ChrW$(&HE9))
+    End Sub
+
+    [TestCase]
+    Public Sub Refuses_WhatIsNotJson()
+        Assert.Strict.IsTrue Refused("")
+        Assert.Strict.IsTrue Refused("{")
+        Assert.Strict.IsTrue Refused("{""a"":1,}")
+        Assert.Strict.IsTrue Refused("[1,]")
+        Assert.Strict.IsTrue Refused("{a:1}")
+        Assert.Strict.IsTrue Refused("'a'")
+        Assert.Strict.IsTrue Refused("01")
+        Assert.Strict.IsTrue Refused("1.")
+        Assert.Strict.IsTrue Refused("-")
+        Assert.Strict.IsTrue Refused("1e")
+        Assert.Strict.IsTrue Refused("tru")
+        Assert.Strict.IsTrue Refused("""a" & vbLf & "b""")
+        Assert.Strict.IsTrue Refused("""\x""")
+        Assert.Strict.IsTrue Refused("""\u12""")
+        Assert.Strict.IsTrue Refused("""abc")
+        Assert.Strict.IsTrue Refused("{} {}")
+    End Sub
+
+    [TestCase]
+    Public Sub Refuses_NestingDeeperThan512()
+        Assert.Strict.IsFalse Refused(String$(512, "[") & String$(512, "]"))
+        Assert.Strict.IsTrue Refused(String$(514, "[") & String$(514, "]"))
+    End Sub
+
+End Module

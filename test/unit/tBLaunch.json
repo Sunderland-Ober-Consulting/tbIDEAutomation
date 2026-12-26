@@ -1,0 +1,20 @@
+{
+  "include": [
+    [
+      "../../src/tbIDEAutomation/Sources/IaJson.twin",
+      "Sources/Library/IaJson.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaUtf8.twin",
+      "Sources/Library/IaUtf8.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaLines.twin",
+      "Sources/Library/IaLines.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaWire.twin",
+      "Sources/Library/IaWire.twin"
+    ]
+  ]
+}

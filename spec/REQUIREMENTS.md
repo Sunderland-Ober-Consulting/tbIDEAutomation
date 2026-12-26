@@ -34,7 +34,7 @@ What it already defines:
 - **Rules:** a client that leaves ends the run; no box is ever shown that nobody can answer.
 - **Script helpers:** its `tb.ide` helpers (`command`, `theme`, `menu`, `dialogs`, `waitDialog`, `closeDialog`, `resetUi`, `settled`, `problems`, `target`/`setTarget`, `openProject`, `closeProject`, `editorTabs`, `closeTabs`, `openFile`, `revealed`) are close to the semantic layer the new API needs.
 
-The docs repo reaches it through `scripts/lib/tb-ide-control.mjs` (with `tblaunch-install.mjs`, `MIN_CONTRACT = 50`).
+The docs repo's tools do not use it: they reach the IDE over the DevTools port alone.
 
 That channel's semantic events are the part to keep. Its `cdp` op is the part to replace.
 
@@ -93,7 +93,7 @@ That channel's semantic events are the part to keep. Its `cdp` op is the part to
   - Waits up to 5 s for the process to exit, then removes the temp and profile folders.
   - Why forced: an IDE showing a modal ignores a normal close.
 - **[G] An IDE and its children must be killable without leaving orphaned compilers.**
-- **[G] Pipe mode: closing the connection ends the IDE** (`tb-ide-control.mjs` header).
+- **[G] Closing the connection ends the IDE** (the control pipe's rule, above).
 
 **Health and crash detection:**
 - **[G] Compiler crash.**
@@ -651,7 +651,7 @@ Policy (owner): settle by condition, never by sleep. The new IDE should offer th
 - **Transport and input:** `scripts/lib/tb-cdp.mjs`, `tb-input.mjs`, `tb-click.mjs`
 - **Core lifecycle, compile and build:** `scripts/lib/tb-ide.mjs`
 - **Console, add-ins, editor, compile traffic:** `scripts/lib/tb-ide-console.mjs`, `tb-ide-addins.mjs`, `tb-editor.mjs`, `tb-wire.mjs`
-- **Settings isolation and pipe client:** `scripts/lib/tb-defaults.mjs`, `tb-ide-control.mjs`
+- **Settings isolation:** `scripts/lib/tb-defaults.mjs`
 - **Lanes, sessions, runs, tests:** `scripts/lib/tb-lane.mjs`, `tb-session.mjs`, `tb-run.mjs`, `tb-tests.mjs`, `tb-operate.mjs`, `tb-addin.mjs`, `tb-wait-record.mjs`, `tb_windows.py`
 - **Screenshot modules:** `scripts/lib/shot-page.mjs`, `shot-theme.mjs`, `shot-menus.mjs`, `shot-panels.mjs`, `shot-debug.mjs`, `shot-code.mjs`, `shot-explorer.mjs`, `shot-tabs.mjs`, `shot-tooltip.mjs`, `shot-geometry.mjs`, `shot-shown.mjs`, `shot-open.mjs`, `shot-first-run.mjs`, `shot-freeze.mjs`, `shot-time.mjs`, `shot-build.mjs`, `shot-tear.mjs`, `shot-settle.mjs`
 - **Screenshot tool and CLIs:** `scripts/shoot_docs.mjs` (header :151-204, `capture` :1401), `scripts/tbrun.mjs` (header :86-144), `scripts/tbbuild.mjs`

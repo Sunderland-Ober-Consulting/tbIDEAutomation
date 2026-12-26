@@ -1,0 +1,132 @@
+' IaUtf8.twin: UTF-8 to and from twinBASIC's UTF-16 Strings, the encoding of every line
+' (SPEC.md section 2). It holds no Declare, and no module-level state, so it can be called from
+' any thread.
+'
+' Decode replaces each byte that does not begin or continue a well-formed sequence, an overlong
+' form, a surrogate and a code point above U+10FFFF with U+FFFD, one for each maximal bad part,
+' as the WHATWG decoder does. Encode writes a lone surrogate as U+FFFD.
+
+Module IaUtf8
+    Private Const REPLACEMENT As Long = &HFFFD&
+
+    ' The bytes from start (0-based) for count bytes, as a String.
+    Public Function Decode(ByRef bytes() As Byte, ByVal start As Long, ByVal count As Long) As String
+        Dim b As New IaBuf
+        Dim i As Long = start
+        Dim last As Long = start + count - 1
+        Dim c As Long
+        Dim need As Long
+        Dim cp As Long
+        Dim lower As Long
+        Dim upper As Long
+        Dim k As Long
+        Dim c2 As Long
+        Do While i <= last
+            c = bytes(i)
+            If c < &H80& Then
+                b.AppendUnit c
+                i = i + 1
+            Else
+                lower = &H80&
+                upper = &HBF&
+                Select Case c
+                    Case &HC2& To &HDF&
+                        need = 1
+                        cp = c And &H1F&
+                    Case &HE0& To &HEF&
+                        need = 2
+                        cp = c And &HF&
+                        If c = &HE0& Then lower = &HA0&
+                        If c = &HED& Then upper = &H9F&
+                    Case &HF0& To &HF4&
+                        need = 3
+                        cp = c And &H7&
+                        If c = &HF0& Then lower = &H90&
+                        If c = &HF4& Then upper = &H8F&
+                    Case Else
+                        need = 0
+                End Select
+                i = i + 1
+                If need = 0 Then
+                    b.AppendUnit REPLACEMENT
+                Else
+                    For k = 1 To need
+                        If i > last Then Exit For
+                        c2 = bytes(i)
+                        If c2 < lower Or c2 > upper Then Exit For
+                        lower = &H80&
+                        upper = &HBF&
+                        cp = cp * 64 + (c2 And &H3F&)
+                        i = i + 1
+                    Next
+                    If k <= need Then
+                        b.AppendUnit REPLACEMENT
+                    ElseIf cp >= &H10000 Then
+                        cp = cp - &H10000
+                        b.AppendUnit &HD800& + (cp \ 1024)
+                        b.AppendUnit &HDC00& + (cp And &H3FF&)
+                    Else
+                        b.AppendUnit cp
+                    End If
+                End If
+            End If
+        Loop
+        Return b.Value()
+    End Function
+
+    ' The whole of bytes as a String; an array never dimensioned is "".
+    Public Function DecodeAll(ByRef bytes() As Byte) As String
+        If Not IsArrayInitialized(bytes) Then Return ""
+        Return Decode(bytes, LBound(bytes), UBound(bytes) - LBound(bytes) + 1)
+    End Function
+
+    ' The UTF-8 bytes of s. An empty s gives an array never dimensioned.
+    Public Function Encode(ByVal s As String) As Byte()
+        Dim n As Long = Len(s)
+        Dim out() As Byte
+        If n = 0 Then Return out
+        ReDim out(n * 3 - 1)
+        Dim u() As Byte = s
+        Dim i As Long = 1
+        Dim o As Long
+        Dim c As Long
+        Dim c2 As Long
+        Do While i <= n
+            c = CLng(u(2 * i - 1)) * 256 Or u(2 * i - 2)
+            i = i + 1
+            If c >= &HD800& And c <= &HDBFF& Then
+                c2 = -1
+                If i <= n Then c2 = CLng(u(2 * i - 1)) * 256 Or u(2 * i - 2)
+                If c2 >= &HDC00& And c2 <= &HDFFF& Then
+                    c = &H10000 + (c - &HD800&) * 1024 + (c2 - &HDC00&)
+                    i = i + 1
+                Else
+                    c = REPLACEMENT
+                End If
+            ElseIf c >= &HDC00& And c <= &HDFFF& Then
+                c = REPLACEMENT
+            End If
+            If c < &H80& Then
+                out(o) = c
+                o = o + 1
+            ElseIf c < &H800& Then
+                out(o) = &HC0& Or (c \ 64)
+                out(o + 1) = &H80& Or (c And &H3F&)
+                o = o + 2
+            ElseIf c < &H10000 Then
+                out(o) = &HE0& Or (c \ 4096)
+                out(o + 1) = &H80& Or ((c \ 64) And &H3F&)
+                out(o + 2) = &H80& Or (c And &H3F&)
+                o = o + 3
+            Else
+                out(o) = &HF0& Or (c \ 262144)
+                out(o + 1) = &H80& Or ((c \ 4096) And &H3F&)
+                out(o + 2) = &H80& Or ((c \ 64) And &H3F&)
+                out(o + 3) = &H80& Or (c And &H3F&)
+                o = o + 4
+            End If
+        Loop
+        ReDim Preserve out(o - 1)
+        Return out
+    End Function
+End Module

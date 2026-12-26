@@ -1,0 +1,114 @@
+' IaUtf8: each length of sequence both ways, and what a bad sequence decodes to.
+[TestFixture]
+Module Utf8Tests
+
+    Private Function Bytes(ParamArray values() As Variant) As Byte()
+        Dim b() As Byte
+        Dim i As Long
+        ReDim b(UBound(values))
+        For i = 0 To UBound(values)
+            b(i) = CByte(values(i))
+        Next
+        Return b
+    End Function
+
+    Private Function Hexes(ByRef b() As Byte) As String
+        Dim i As Long
+        Dim s As String
+        If Not IsArrayInitialized(b) Then Return ""
+        For i = LBound(b) To UBound(b)
+            If i > LBound(b) Then s = s & " "
+            s = s & Right$("0" & Hex$(b(i)), 2)
+        Next
+        Return s
+    End Function
+
+    Private Function Units(ByVal s As String) As String
+        Dim i As Long
+        Dim r As String
+        For i = 1 To Len(s)
+            If i > 1 Then r = r & " "
+            r = r & Hex$(AscW(Mid$(s, i, 1)) And &HFFFF&)
+        Next
+        Return r
+    End Function
+
+    [TestCase]
+    Public Sub Encode_EachLength()
+        Dim b() As Byte
+        b = IaUtf8.Encode("A" & ChrW$(&HE9) & ChrW$(&H20AC) & ChrW$(&HD83D) & ChrW$(&HDE00))
+        Assert.Strict.AreEqual "41 C3 A9 E2 82 AC F0 9F 98 80", Hexes(b)
+    End Sub
+
+    [TestCase]
+    Public Sub Encode_ALoneSurrogateIsTheReplacement()
+        Dim b() As Byte
+        b = IaUtf8.Encode(ChrW$(&HD800) & "a" & ChrW$(&HDC00))
+        Assert.Strict.AreEqual "EF BF BD 61 EF BF BD", Hexes(b)
+    End Sub
+
+    [TestCase]
+    Public Sub Encode_EmptyIsNoBytes()
+        Dim b() As Byte
+        b = IaUtf8.Encode("")
+        Assert.Strict.IsFalse IsArrayInitialized(b)
+        Assert.Strict.AreEqual "", IaUtf8.DecodeAll(b)
+    End Sub
+
+    [TestCase]
+    Public Sub Decode_EachLength()
+        Dim b() As Byte
+        b = Bytes(&H41, &HC3, &HA9, &HE2, &H82, &HAC, &HF0, &H9F, &H98, &H80)
+        Assert.Strict.AreEqual "41 E9 20AC D83D DE00", Units(IaUtf8.DecodeAll(b))
+    End Sub
+
+    [TestCase]
+    Public Sub Decode_APartOfTheArray()
+        Dim b() As Byte
+        b = Bytes(&H61, &H62, &H63, &H64)
+        Assert.Strict.AreEqual "bc", IaUtf8.Decode(b, 1, 2)
+    End Sub
+
+    [TestCase]
+    Public Sub Decode_BadBytesAreReplacements()
+        Dim b() As Byte
+        ' a stray continuation byte; C0 and F5 never begin a sequence
+        b = Bytes(&H80, &HC0, &HF5)
+        Assert.Strict.AreEqual "FFFD FFFD FFFD", Units(IaUtf8.DecodeAll(b))
+        ' a sequence cut short by an ASCII byte: one replacement, and the byte kept
+        b = Bytes(&HE2, &H82, &H41)
+        Assert.Strict.AreEqual "FFFD 41", Units(IaUtf8.DecodeAll(b))
+        ' cut short by the end
+        b = Bytes(&HF0, &H9F, &H98)
+        Assert.Strict.AreEqual "FFFD", Units(IaUtf8.DecodeAll(b))
+    End Sub
+
+    [TestCase]
+    Public Sub Decode_OverlongAndSurrogateFormsAreRefused()
+        Dim b() As Byte
+        ' E0 80 80 would be an overlong NUL; ED A0 80 a surrogate; F4 90 80 80 above U+10FFFF
+        b = Bytes(&HE0, &H80, &H80)
+        Assert.Strict.AreEqual "FFFD FFFD FFFD", Units(IaUtf8.DecodeAll(b))
+        b = Bytes(&HED, &HA0, &H80)
+        Assert.Strict.AreEqual "FFFD FFFD FFFD", Units(IaUtf8.DecodeAll(b))
+        b = Bytes(&HF4, &H90, &H80, &H80)
+        Assert.Strict.AreEqual "FFFD FFFD FFFD FFFD", Units(IaUtf8.DecodeAll(b))
+    End Sub
+
+    [TestCase]
+    Public Sub RoundTrip_EveryBmpCharacterButSurrogates()
+        Dim s As String = Space$(65536 - 2048)
+        Dim i As Long
+        Dim k As Long = 1
+        For i = 0 To 65535
+            If i < &HD800& Or i > &HDFFF& Then
+                Mid$(s, k, 1) = ChrW$(i)
+                k = k + 1
+            End If
+        Next
+        Dim b() As Byte
+        b = IaUtf8.Encode(s)
+        Assert.Strict.IsTrue IaUtf8.DecodeAll(b) = s
+    End Sub
+
+End Module

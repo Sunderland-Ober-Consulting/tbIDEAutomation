@@ -1,0 +1,29 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "unit",
+  "version": "0.2",
+  "params": { "docs": null },
+  "env": { "TB_DOCS": "{docs}", "NODE_NO_WARNINGS": "1" },
+  "logs": "../out/drover/unit",
+  "needs": [ { "tree": ".." } ],
+  "services": [
+    { "name": "tbbroker", "cwd": "..",
+      "run": ["python", "ext/Drover/services/tbbroker/hold.py"],
+      "scope": "machine", "version": "broker-hold-3",
+      "ready": { "line": "\"broker\":\"ready\"" }, "hold": 60 }
+  ],
+  "processes": [
+    { "name": "tblaunch", "plain": true, "cwd": "../ext/tbLauncher", "width": [1, 2],
+      "run": ["node", "build.mjs", "launcher", "--tblaunch", "bootstrap\\tblaunch.exe", "--out", "{jobdir}\\tblaunch", "--jobs", "{n}"] },
+
+    { "name": "package-32", "plain": true, "cwd": "..", "after": ["tblaunch"],
+      "run": ["cmd", "/c", "{jobdir}\\tblaunch\\launcher\\tblaunch.exe", "compile", "src\\tbIDEAutomation", "--arch", "win32"] },
+    { "name": "package-64", "plain": true, "cwd": "..", "after": ["tblaunch"],
+      "run": ["cmd", "/c", "{jobdir}\\tblaunch\\launcher\\tblaunch.exe", "compile", "src\\tbIDEAutomation", "--arch", "win64"] },
+
+    { "name": "unit-32", "plain": true, "cwd": "..", "after": ["tblaunch"],
+      "run": ["cmd", "/c", "{jobdir}\\tblaunch\\launcher\\tblaunch.exe", "run", "test\\unit", "--tests", "--arch", "win32"] },
+    { "name": "unit-64", "plain": true, "cwd": "..", "after": ["tblaunch"],
+      "run": ["cmd", "/c", "{jobdir}\\tblaunch\\launcher\\tblaunch.exe", "run", "test\\unit", "--tests", "--arch", "win64"] }
+  ]
+}

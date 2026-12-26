@@ -1,0 +1,128 @@
+' IaLineReader and IaLines.Frame: lines from bytes given in pieces of any size, \r\n, and the
+' longest line.
+[TestFixture]
+Module LinesTests
+
+    Private Sub FeedText(ByVal r As IaLineReader, ByVal s As String)
+        Dim b() As Byte
+        b = IaUtf8.Encode(s)
+        If IsArrayInitialized(b) Then r.Feed b, UBound(b) + 1
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_EndWithLf()
+        Dim r As New IaLineReader
+        Dim line As String
+        FeedText r, "{""a"":1}" & vbLf & "{}" & vbLf
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "{""a"":1}", line
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "{}", line
+        Assert.Strict.IsFalse r.NextLine(line)
+        Assert.Strict.AreEqual 0&, r.Pending
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_ACrBeforeTheLfIsDropped()
+        Dim r As New IaLineReader
+        Dim line As String
+        FeedText r, "x" & vbCrLf & vbCrLf & "y" & vbCr & "z" & vbLf
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "x", line
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "", line
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "y" & vbCr & "z", line
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_ArriveInPiecesOfAnySize()
+        Dim r As New IaLineReader
+        Dim line As String
+        Dim b() As Byte
+        Dim one(0) As Byte
+        Dim i As Long
+        Dim got As Long
+        ' a two-byte character split between two pieces, and a line on each side of it
+        b = IaUtf8.Encode("ab" & vbLf & "c" & ChrW$(&HE9) & "d" & vbLf & "e")
+        For i = 0 To UBound(b)
+            one(0) = b(i)
+            r.Feed one, 1
+            Do While r.NextLine(line)
+                got = got + 1
+                If got = 1 Then Assert.Strict.AreEqual "ab", line
+                If got = 2 Then Assert.Strict.AreEqual "c" & ChrW$(&HE9) & "d", line
+            Loop
+        Next
+        Assert.Strict.AreEqual 2&, got
+        Assert.Strict.AreEqual 1&, r.Pending
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_ManyLinesGrowAndCompactTheBuffer()
+        Dim r As New IaLineReader
+        Dim line As String
+        Dim i As Long
+        Dim got As Long
+        For i = 1 To 2000
+            FeedText r, "{""n"":" & i & "}" & vbLf
+            If i Mod 7 = 0 Then
+                Do While r.NextLine(line)
+                    got = got + 1
+                    Assert.Strict.AreEqual "{""n"":" & got & "}", line
+                Loop
+            End If
+        Next
+        Do While r.NextLine(line)
+            got = got + 1
+            Assert.Strict.AreEqual "{""n"":" & got & "}", line
+        Loop
+        Assert.Strict.AreEqual 2000&, got
+    End Sub
+
+    [TestCase]
+    Public Sub MaxLine_ALineOfExactlyMaxLineIsTaken()
+        Dim r As New IaLineReader
+        Dim line As String
+        r.MaxLine = 8
+        FeedText r, "12345678" & vbCrLf
+        Assert.Strict.IsTrue r.NextLine(line)
+        Assert.Strict.AreEqual "12345678", line
+        Assert.Strict.IsFalse r.Overlong
+    End Sub
+
+    [TestCase]
+    Public Sub MaxLine_ALongerLineTurnsTheReaderOverlong()
+        Dim r As New IaLineReader
+        Dim line As String
+        r.MaxLine = 8
+        FeedText r, "123456789" & vbLf & "{}" & vbLf
+        Assert.Strict.IsFalse r.NextLine(line)
+        Assert.Strict.IsTrue r.Overlong
+        FeedText r, "{}" & vbLf
+        Assert.Strict.IsFalse r.NextLine(line)
+    End Sub
+
+    [TestCase]
+    Public Sub MaxLine_ALongerLineWithNoLfYetTurnsItOverlong()
+        Dim r As New IaLineReader
+        Dim line As String
+        r.MaxLine = 8
+        FeedText r, "123456789"
+        Assert.Strict.IsFalse r.NextLine(line)
+        Assert.Strict.IsFalse r.Overlong
+        FeedText r, "0"
+        Assert.Strict.IsFalse r.NextLine(line)
+        Assert.Strict.IsTrue r.Overlong
+    End Sub
+
+    [TestCase]
+    Public Sub Frame_IsTheUtf8AndALf()
+        Dim b() As Byte
+        b = IaLines.Frame("{""a"":""" & ChrW$(&HE9) & """}")
+        Assert.Strict.AreEqual 11&, UBound(b) + 1
+        Assert.Strict.AreEqual CByte(10), b(UBound(b))
+        Assert.Strict.AreEqual CByte(&HC3), b(6)
+    End Sub
+
+End Module

@@ -1,0 +1,590 @@
+' IaJson.twin: the JSON of the protocol's lines (SPEC.md section 2).
+'
+'   IaJson.Parse / TryParse   text -> IaValue; an object keeps its members in the order written
+'   IaJson.Serialize          IaValue -> text with no spaces, as JavaScript's JSON.stringify writes it
+'   IaJson.Quote              one String as a JSON string literal
+'
+' A number keeps the text it was parsed from, so a parsed value serialises to the same digits. An
+' integer written with no fraction and no exponent, and with at most 18 digits, is also held exactly
+' in IntValue. Every number is held as a Double too. No part of this file reads the locale.
+'
+' Every public name starts with Ia: a project that compiles these sources in beside its own (tblaunch)
+' must not meet a name of its own here, since a module's public names are global to a project.
+
+' One JSON value. An array's elements and an object's members are read by index from 0.
+Class IaValue
+    Public Kind As IaKind
+    Public StrValue As String      ' a string's content; a number's text
+    Public BoolValue As Boolean
+    Public IsInteger As Boolean    ' a number with no fraction and no exponent, held in IntValue
+    Public IntValue As LongLong
+    Public DblValue As Double
+    Private mKeys() As String
+    Private mItems() As IaValue
+    Private mCount As Long
+
+    ' The number of an array's elements or of an object's members; 0 for any other kind.
+    Public Property Get Count() As Long
+        Return mCount
+    End Property
+
+    Public Function ItemAt(ByVal index As Long) As IaValue
+        Return mItems(index)
+    End Function
+
+    Public Function KeyAt(ByVal index As Long) As String
+        Return mKeys(index)
+    End Function
+
+    ' The index of the member with this name, compared exactly, or -1.
+    Public Function IndexOfKey(ByVal key As String) As Long
+        Dim i As Long
+        For i = 0 To mCount - 1
+            If mKeys(i) = key Then Return i
+        Next
+        Return -1
+    End Function
+
+    ' The value of the member with this name, or Nothing.
+    Public Function Member(ByVal key As String) As IaValue
+        Dim i As Long = IndexOfKey(key)
+        If i < 0 Then Return Nothing
+        Return mItems(i)
+    End Function
+
+    Public Function Has(ByVal key As String) As Boolean
+        Return IndexOfKey(key) >= 0
+    End Function
+
+    ' Appends an element to an array.
+    Public Sub AddItem(ByVal v As IaValue)
+        Grow
+        Set mItems(mCount) = v
+        mKeys(mCount) = ""
+        mCount = mCount + 1
+    End Sub
+
+    ' Sets a member of an object: replaces the value of a name it has, else appends the member.
+    Public Sub SetMember(ByVal key As String, ByVal v As IaValue)
+        Dim i As Long = IndexOfKey(key)
+        If i >= 0 Then
+            Set mItems(i) = v
+            Exit Sub
+        End If
+        Grow
+        Set mItems(mCount) = v
+        mKeys(mCount) = key
+        mCount = mCount + 1
+    End Sub
+
+    Private Sub Grow()
+        If mCount = 0 Then
+            If Not IsArrayInitialized(mItems) Then
+                ReDim mItems(3)
+                ReDim mKeys(3)
+            End If
+        ElseIf mCount > UBound(mItems) Then
+            ReDim Preserve mItems(mCount * 2 - 1)
+            ReDim Preserve mKeys(mCount * 2 - 1)
+        End If
+    End Sub
+End Class
+
+' A String that grows by doubling, so that building a long text costs one copy per doubling.
+Class IaBuf
+    Private b As String
+    Private n As Long
+
+    Public Sub Append(ByVal s As String)
+        Dim l As Long = Len(s)
+        If l = 0 Then Exit Sub
+        If n + l > Len(b) Then Grow n + l
+        Mid$(b, n + 1, l) = s
+        n = n + l
+    End Sub
+
+    ' Appends one UTF-16 code unit, 0 to 65535.
+    Public Sub AppendUnit(ByVal code As Long)
+        If n + 1 > Len(b) Then Grow n + 1
+        Mid$(b, n + 1, 1) = ChrW$(code)
+        n = n + 1
+    End Sub
+
+    Public Property Get Length() As Long
+        Return n
+    End Property
+
+    Public Function Value() As String
+        Return Left$(b, n)
+    End Function
+
+    Private Sub Grow(ByVal need As Long)
+        Dim cap As Long = Len(b)
+        If cap < 64 Then cap = 64
+        Do While cap < need
+            cap = cap * 2
+        Loop
+        Dim nb As String = Space$(cap)
+        If n > 0 Then Mid$(nb, 1, n) = Left$(b, n)
+        b = nb
+    End Sub
+End Class
+
+' One parse, by RFC 8259's grammar: the escapes \" \\ \/ \b \f \n \r \t \uXXXX, no control
+' character inside a string, a number as -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?, and
+' nothing but white space after the value. A \u escape is one UTF-16 code unit, so a surrogate
+' pair written as two escapes becomes the pair. Bad input raises error IaJson.ParseError, its
+' description naming the position (1-based, in UTF-16 units).
+Class IaParser
+    Private s As String
+    Private u() As Byte        ' s's UTF-16 code units, two bytes each
+    Private p As Long
+    Private n As Long
+
+    Public Function ParseDocument(ByVal text As String) As IaValue
+        s = text
+        n = Len(text)
+        If n > 0 Then u = text
+        p = 1
+        SkipWs
+        Dim v As IaValue = ParseValue(0)
+        SkipWs
+        If p <= n Then Fail "unexpected text after the value"
+        Return v
+    End Function
+
+    Private Sub Fail(ByVal msg As String)
+        Err.Raise IaJson.ParseError, "IaJson", msg & " (at position " & p & ")"
+    End Sub
+
+    Private Function CharAt(ByVal i As Long) As Long
+        Return CLng(u(2 * i - 1)) * 256 Or u(2 * i - 2)
+    End Function
+
+    Private Sub SkipWs()
+        Dim c As Long
+        Do While p <= n
+            c = CharAt(p)
+            If c = 32 Or c = 9 Or c = 10 Or c = 13 Then
+                p = p + 1
+            Else
+                Exit Do
+            End If
+        Loop
+    End Sub
+
+    Private Function ParseValue(ByVal depth As Long) As IaValue
+        If depth > 512 Then Fail "nesting too deep"
+        If p > n Then Fail "unexpected end of text"
+        Dim c As Long = CharAt(p)
+        Select Case c
+            Case 123
+                Return ParseObject(depth)
+            Case 91
+                Return ParseArray(depth)
+            Case 34
+                Return IaJson.NewString(ParseString())
+            Case 116
+                Expect "true"
+                Return IaJson.NewBool(True)
+            Case 102
+                Expect "false"
+                Return IaJson.NewBool(False)
+            Case 110
+                Expect "null"
+                Return IaJson.NewNull()
+            Case Else
+                If c = 45 Or (c >= 48 And c <= 57) Then Return ParseNumber()
+                Fail "unexpected character"
+        End Select
+        Return Nothing
+    End Function
+
+    Private Sub Expect(ByVal word As String)
+        If Mid$(s, p, Len(word)) <> word Then Fail "bad literal"
+        p = p + Len(word)
+    End Sub
+
+    Private Function ParseObject(ByVal depth As Long) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        Dim c As Long
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 125 Then
+                p = p + 1
+                Return v
+            End If
+        End If
+        Do
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 34 Then Fail "object member name expected"
+            Dim key As String = ParseString()
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            If CharAt(p) <> 58 Then Fail "':' expected"
+            p = p + 1
+            SkipWs
+            v.SetMember key, ParseValue(depth + 1)
+            SkipWs
+            If p > n Then Fail "unterminated object"
+            c = CharAt(p)
+            p = p + 1
+            If c = 125 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or '}' expected"
+            End If
+        Loop
+        Return v
+    End Function
+
+    Private Function ParseArray(ByVal depth As Long) As IaValue
+        Dim v As IaValue = IaJson.NewArray()
+        Dim c As Long
+        p = p + 1
+        SkipWs
+        If p <= n Then
+            If CharAt(p) = 93 Then
+                p = p + 1
+                Return v
+            End If
+        End If
+        Do
+            SkipWs
+            v.AddItem ParseValue(depth + 1)
+            SkipWs
+            If p > n Then Fail "unterminated array"
+            c = CharAt(p)
+            p = p + 1
+            If c = 93 Then Exit Do
+            If c <> 44 Then
+                p = p - 1
+                Fail "',' or ']' expected"
+            End If
+        Loop
+        Return v
+    End Function
+
+    ' p is on the opening quote; leaves p after the closing one.
+    Private Function ParseString() As String
+        Dim b As New IaBuf
+        Dim c As Long
+        Dim start As Long
+        p = p + 1
+        Do While p <= n
+            ' A run with no quote, backslash or control character is copied in one piece.
+            start = p
+            Do While p <= n
+                c = CharAt(p)
+                If c = 34 Or c = 92 Or c < 32 Then Exit Do
+                p = p + 1
+            Loop
+            If p > start Then b.Append Mid$(s, start, p - start)
+            If p > n Then Exit Do
+            If c = 34 Then
+                p = p + 1
+                Return b.Value()
+            End If
+            If c < 32 Then Fail "control character in a string"
+            p = p + 1
+            If p > n Then Exit Do
+            c = CharAt(p)
+            p = p + 1
+            Select Case c
+                Case 34, 92, 47
+                    b.AppendUnit c
+                Case 98
+                    b.AppendUnit 8
+                Case 102
+                    b.AppendUnit 12
+                Case 110
+                    b.AppendUnit 10
+                Case 114
+                    b.AppendUnit 13
+                Case 116
+                    b.AppendUnit 9
+                Case 117
+                    b.AppendUnit ParseHex4()
+                Case Else
+                    p = p - 1
+                    Fail "bad escape"
+            End Select
+        Loop
+        Fail "unterminated string"
+        Return ""
+    End Function
+
+    Private Function ParseHex4() As Long
+        Dim r As Long
+        Dim i As Long
+        Dim c As Long
+        If p + 3 > n Then Fail "short \u escape"
+        For i = 0 To 3
+            c = CharAt(p + i)
+            Select Case c
+                Case 48 To 57
+                    r = r * 16 + (c - 48)
+                Case 65 To 70
+                    r = r * 16 + (c - 55)
+                Case 97 To 102
+                    r = r * 16 + (c - 87)
+                Case Else
+                    Fail "bad \u escape"
+            End Select
+        Next
+        p = p + 4
+        Return r
+    End Function
+
+    Private Function ParseNumber() As IaValue
+        Dim start As Long = p
+        Dim isInt As Boolean = True
+        If CharAt(p) = 45 Then p = p + 1
+        If p > n Then Fail "bad number"
+        If CharAt(p) = 48 Then
+            p = p + 1
+        ElseIf CharAt(p) >= 49 And CharAt(p) <= 57 Then
+            SkipDigits
+        Else
+            Fail "bad number"
+        End If
+        If p <= n Then
+            If CharAt(p) = 46 Then
+                isInt = False
+                p = p + 1
+                If p > n Then Fail "bad number"
+                If CharAt(p) < 48 Or CharAt(p) > 57 Then Fail "bad number"
+                SkipDigits
+            End If
+        End If
+        If p <= n Then
+            If CharAt(p) = 101 Or CharAt(p) = 69 Then
+                isInt = False
+                p = p + 1
+                If p <= n Then
+                    If CharAt(p) = 43 Or CharAt(p) = 45 Then p = p + 1
+                End If
+                If p > n Then Fail "bad number"
+                If CharAt(p) < 48 Or CharAt(p) > 57 Then Fail "bad number"
+                SkipDigits
+            End If
+        End If
+        Return IaJson.NewNumberFromText(Mid$(s, start, p - start), isInt)
+    End Function
+
+    Private Sub SkipDigits()
+        Do While p <= n
+            If CharAt(p) < 48 Or CharAt(p) > 57 Then Exit Do
+            p = p + 1
+        Loop
+    End Sub
+End Class
+
+Module IaJson
+    Public Enum IaKind
+        iaNull = 0
+        iaBool = 1
+        iaNumber = 2
+        iaString = 3
+        iaArray = 4
+        iaObject = 5
+    End Enum
+
+    ' The error a parse raises on text that is not JSON.
+    Public Const ParseError As Long = vbObjectError + 3100
+
+    Public Function NewNull() As IaValue
+        Dim v As New IaValue
+        v.Kind = iaNull
+        Return v
+    End Function
+
+    Public Function NewBool(ByVal b As Boolean) As IaValue
+        Dim v As New IaValue
+        v.Kind = iaBool
+        v.BoolValue = b
+        Return v
+    End Function
+
+    Public Function NewString(ByVal s As String) As IaValue
+        Dim v As New IaValue
+        v.Kind = iaString
+        v.StrValue = s
+        Return v
+    End Function
+
+    Public Function NewInt(ByVal i As LongLong) As IaValue
+        Dim v As New IaValue
+        v.Kind = iaNumber
+        v.IsInteger = True
+        v.IntValue = i
+        v.DblValue = CDbl(i)
+        v.StrValue = CStr(i)
+        Return v
+    End Function
+
+    ' A Double that is a whole number below 10^15 is written as an integer, as JSON.stringify writes it.
+    Public Function NewDouble(ByVal d As Double) As IaValue
+        If d = Int(d) And Abs(d) < 1E+15 Then Return NewInt(CLngLng(d))
+        Dim v As New IaValue
+        v.Kind = iaNumber
+        v.DblValue = d
+        v.StrValue = DoubleText(d)
+        Return v
+    End Function
+
+    ' A number from its text as the grammar read it.
+    Public Function NewNumberFromText(ByVal text As String, ByVal isInt As Boolean) As IaValue
+        Dim v As New IaValue
+        v.Kind = iaNumber
+        v.StrValue = text
+        Dim digits As Long = Len(text)
+        If Left$(text, 1) = "-" Then digits = digits - 1
+        If isInt And digits <= 18 Then
+            v.IsInteger = True
+            v.IntValue = CLngLng(text)
+            v.DblValue = CDbl(v.IntValue)
+        Else
+            v.DblValue = ValueOf(text)
+        End If
+        Return v
+    End Function
+
+    Public Function NewArray() As IaValue
+        Dim v As New IaValue
+        v.Kind = iaArray
+        Return v
+    End Function
+
+    Public Function NewObject() As IaValue
+        Dim v As New IaValue
+        v.Kind = iaObject
+        Return v
+    End Function
+
+    ' Raises ParseError on text that is not JSON.
+    Public Function Parse(ByVal text As String) As IaValue
+        Dim parser As New IaParser
+        Return parser.ParseDocument(text)
+    End Function
+
+    ' False, with what is wrong in problem, on text that is not JSON.
+    Public Function TryParse(ByVal text As String, ByRef v As IaValue, ByRef problem As String) As Boolean
+        On Error GoTo Bad
+        Set v = Parse(text)
+        problem = ""
+        TryParse = True
+        Exit Function
+    Bad:
+        problem = Err.Description
+        Set v = Nothing
+        TryParse = False
+    End Function
+
+    Public Function Serialize(ByVal v As IaValue) As String
+        Dim b As New IaBuf
+        WriteValue b, v
+        Return b.Value()
+    End Function
+
+    Public Function Quote(ByVal s As String) As String
+        Dim b As New IaBuf
+        WriteString b, s
+        Return b.Value()
+    End Function
+
+    Private Sub WriteValue(ByVal b As IaBuf, ByVal v As IaValue)
+        Dim i As Long
+        If v Is Nothing Then
+            b.Append "null"
+            Exit Sub
+        End If
+        Select Case v.Kind
+            Case iaNull
+                b.Append "null"
+            Case iaBool
+                If v.BoolValue Then b.Append "true" Else b.Append "false"
+            Case iaNumber
+                b.Append v.StrValue
+            Case iaString
+                WriteString b, v.StrValue
+            Case iaArray
+                b.Append "["
+                For i = 0 To v.Count - 1
+                    If i > 0 Then b.Append ","
+                    WriteValue b, v.ItemAt(i)
+                Next
+                b.Append "]"
+            Case iaObject
+                b.Append "{"
+                For i = 0 To v.Count - 1
+                    If i > 0 Then b.Append ","
+                    WriteString b, v.KeyAt(i)
+                    b.Append ":"
+                    WriteValue b, v.ItemAt(i)
+                Next
+                b.Append "}"
+        End Select
+    End Sub
+
+    ' As JSON.stringify escapes: " and \, and the control characters below 32, the five with a
+    ' short form by it and the rest as \u00XX in lower case. Nothing else is escaped.
+    Private Sub WriteString(ByVal b As IaBuf, ByVal s As String)
+        Dim i As Long
+        Dim c As Long
+        Dim start As Long = 1
+        Dim n As Long = Len(s)
+        b.Append """"
+        For i = 1 To n
+            c = AscW(Mid$(s, i, 1)) And &HFFFF&
+            If c < 32 Or c = 34 Or c = 92 Then
+                If i > start Then b.Append Mid$(s, start, i - start)
+                start = i + 1
+                Select Case c
+                    Case 34
+                        b.Append "\"""
+                    Case 92
+                        b.Append "\\"
+                    Case 8
+                        b.Append "\b"
+                    Case 12
+                        b.Append "\f"
+                    Case 10
+                        b.Append "\n"
+                    Case 13
+                        b.Append "\r"
+                    Case 9
+                        b.Append "\t"
+                    Case Else
+                        b.Append "\u00" & LCase$(Right$("0" & Hex$(c), 2))
+                End Select
+            End If
+        Next
+        If n >= start Then b.Append Mid$(s, start, n - start + 1)
+        b.Append """"
+    End Sub
+
+    ' Val reads "." as the decimal point whatever the locale. A number too large for a Double is
+    ' held as the largest Double of its sign.
+    Private Function ValueOf(ByVal text As String) As Double
+        On Error GoTo Overflowed
+        ValueOf = Val(text)
+        Exit Function
+    Overflowed:
+        If Left$(text, 1) = "-" Then ValueOf = -1.79769313486231E+308 Else ValueOf = 1.79769313486231E+308
+    End Function
+
+    ' Str$ writes "." as the decimal point whatever the locale, and a leading space for a positive
+    ' number, and drops the 0 before the point; JSON wants it.
+    Private Function DoubleText(ByVal d As Double) As String
+        Dim t As String = Trim$(Str$(d))
+        If Left$(t, 1) = "." Then
+            t = "0" & t
+        ElseIf Left$(t, 2) = "-." Then
+            t = "-0" & Mid$(t, 2)
+        End If
+        Return t
+    End Function
+End Module

@@ -1,0 +1,7 @@
+' The project is run only for its [TestCase] Subs (tblaunch run --tests); Main does nothing.
+Module Startup
+
+    Public Sub Main()
+    End Sub
+
+End Module

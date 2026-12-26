@@ -1018,23 +1018,18 @@ cannot be one of them: it runs inside Wayne's IDE, over his framework. The backe
 3. *A scripted backend with no IDE behind it*, with a scripted `ICompilerFeed`, for the library's
    own tests and for testing the conformance suite itself.
 
-**The `--control` channel stays until the documentation's tools are on the protocol.** It is a
-second front end over the WebView backend, not a backend, and the factory does not need it. The
-documentation repository's screenshot tools can run over it (`shoot_docs --pipe-launcher`,
-`shot_ab`, `shot_review`), and it is not taken away from them before they are ported to the
-protocol over tblaunch's implementation (owner, 2026-12-26). The documentation repository's
-session finds that its tools lose nothing without it (2026-12-26): no published picture or
-comparison depends on it, and the port gives the same pictures. The channel's one advantage, the
-settings script put in before the page loads, costs reliability under load if it goes, not
-correctness, since a setup whose page ran no hook fails and is retried. tbLauncher's two jobs
-that run `shoot_docs --pipe-launcher` (`docs-shots-pipe`, `pipe-order`) are not needed as a check
-on tblaunch either, its session finds. But tblaunch's own tests and probes drive the IDE over
-`--control`: the `webview-ide` control units, `window-toggle`, `control-lanes`, `compiler-race`
-and the other probes beside a raw compiler client. So the order is: those two jobs go, the
-documentation's tools drop the pipe, and tblaunch drops `--control` only once its own tests and
-probes drive the IDE over the protocol, or are retired. The protocol's front end in tblaunch
-serves a pipe as `--control` does, so dropping `--control` changes tblaunch's channel code; it is
-not a deletion alone.
+**The `--control` channel stays until tblaunch's own tests drive the IDE over the protocol.**
+It is a second front end over the WebView backend, not a backend, and the factory does not need
+it. The documentation's tools do not use it: they reach the IDE over the DevTools port alone, and
+lose nothing by it, since the port gives the same pictures; the channel's one advantage there,
+the settings script put in before the page loads, costs reliability under load and not
+correctness, since a setup whose page ran no hook fails and is retried. tbLauncher runs no
+documentation tool over it either. What still drives the IDE over `--control` is tblaunch's own
+tests and probes: the `webview-ide` control units, `window-toggle`, `control-lanes`,
+`compiler-race` and the other probes beside a raw compiler client. The channel goes once they
+drive the IDE over the protocol, or are retired. The protocol's front end in tblaunch serves a
+pipe as `--control` does, so dropping `--control` changes tblaunch's channel code; it is not a
+deletion alone.
 
 **What it changes in the count of reusable code.** `CompilerLink` moves from throwaway to
 reusable, and the throwaway part shrinks to the UI half of the WebView backend. By the ratio test

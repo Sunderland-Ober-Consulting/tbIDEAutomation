@@ -32,8 +32,15 @@ to the page; none of that survives the move. This repository holds:
   tagged `[G]` (a real need), `[A]` (a real need met today by a WebView-specific mechanism) or
   `[W]` (a workaround that needs no counterpart). The protocol is complete when every `[G]` and
   `[A]` item has a call, or a stated reason why it needs none.
-- **To come**: the `tbIDEAutomation` library in twinBASIC (`src/`), and the conformance suite
-  (`test/`), which runs against any IDE by its pipe's name.
+- **`src/tbIDEAutomation/`**: the library, a twinBASIC package (`Package TWINPACK`), kept as the
+  unpacked project tree (`Settings`, `Sources/*.twin`). Its `.twinproj` and `.twinpack` are built,
+  never committed. Every public name starts with `Ia`, so that a project that compiles the sources
+  in beside its own (tblaunch) meets none of its own names: a module's public names are global to
+  a project.
+- **`test/unit/`**: the library's unit tests, a project of its own whose `tBLaunch.json` includes
+  the library's sources, so that the package holds no test. Its `[TestCase]` Subs run with
+  `tblaunch run --tests`.
+- **To come**: the conformance suite (`test/`), which runs against any IDE by its pipe's name.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -56,11 +63,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   IDE's pages itself), a twinBASIC.exe backend that automates the shipped IDE from outside, only
   if time allows, and a scripted backend for testing. Wayne gets the library, `SPEC.md` and the
   conformance suite, and writes a Skia backend.
-- **tblaunch's `--control` channel stays until the documentation's tools are on the protocol**,
-  since the screenshot tools run over it. The documentation's tools lose nothing without it, and
-  tbLauncher's two jobs that run them over it (`docs-shots-pipe`, `pipe-order`) are not needed;
-  but tblaunch's own tests and probes drive the IDE over `--control`, so the channel goes only once
-  they run over the protocol, or are retired.
+- **tblaunch's `--control` channel stays until tblaunch's own tests and probes drive the IDE over
+  the protocol**, or are retired. The documentation's tools reach the IDE over the DevTools port
+  alone, and no job runs them over the channel.
 - **Settings.** Isolation by a profile folder (`--profile`). The licence is read from the registry
   by default, but the client may give the registry's contents as a JSON structure when it connects
   the pipe, and the IDE then reads and writes that instead; the library keeps such a fake registry
@@ -93,7 +98,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 | [twinBASIC documentation](https://github.com/twinbasic/documentation) | the tools that use the protocol, and the source of `REQUIREMENTS.md`; its client, `scripts/lib/tb-automation.mjs`, stays there; its sessions write the public documentation once publishing is allowed |
 | [tbLauncher](https://github.com/Sunderland-Ober-Consulting/tbLauncher), whose program is tblaunch (session `tbLauncher-10`); a submodule at `ext/tbLauncher` | hosts the `WebViewBackend`; its control pipe is the prior art this protocol grew from; its tblaunch packs and unpacks this repository's twinBASIC projects, and builds and tests them ([topics/tblaunch.md](topics/tblaunch.md)) |
 | [tbSkiaSVGInterop](https://github.com/Sunderland-Ober-Consulting/tbSkiaSVGInterop) | writes the SVG of a vector capture from the recorded drawing; `SPEC.md` section 8.3 says what the IDE does for it |
-| Drover, of the Lanes project (`Sunderland-Ober-Consulting/Warden`, private); a gitignored clone at `ext/Drover` | used by this repository; a clone, not a submodule, until the Lanes project is public |
+| Drover, of the Lanes project (`Sunderland-Ober-Consulting/Warden`, private); a gitignored clone at `ext/Drover` | runs this repository's builds and tests (`jobs/`, [Building and testing](#building-and-testing)); a clone, not a submodule, until the Lanes project is public |
 
 **Nothing in tblaunch changes from here.** This work is coordinated with tblaunch's session,
 `tbLauncher-10`, and a message to it goes only on the owner's word
@@ -117,6 +122,21 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **This repository uses SHA-1 object names**, as tbLauncher, tbSkiaSVGInterop and the
   documentation repository do: a repository can hold a submodule only of its own object format,
   and history can be fetched from any of them directly.
+
+## Building and testing
+
+- **Every build and test is a Drover job in `jobs/`**, run from `ext/Drover/python` as
+  `python -m drover run ../../../jobs/<job>.job.json`, under Warden, with no `--width` and no
+  `--alone`. A job starts a twinBASIC program only through tblaunch, which takes its desktop from
+  `tbbroker`; the job holds the shared `tbbroker` service as Lanes defines it. Logs go to
+  `out/drover/<job>/`, which git ignores.
+- **A job builds the tblaunch it uses from the submodule**, into its own folder, so that a run
+  names the tblaunch it used: the tag of the pin. The build needs the documentation repository
+  (for `impexp` and the broker's sources), given as the job's `docs` parameter, the checkout that
+  `LOCAL.md` lists: `--param docs=<checkout>`.
+- **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
+  (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
+  (`tblaunch run test\unit --tests`).
 
 ## Versions and tags
 

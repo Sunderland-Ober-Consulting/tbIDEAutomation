@@ -1,0 +1,106 @@
+' IaLines.twin: the protocol's framing (SPEC.md section 2), one JSON text per line each way.
+'
+' IaLineReader takes the bytes as a pipe gives them, in pieces of any size, and gives back whole
+' lines: a line ends with \n, a \r before it is dropped, and the line is decoded from UTF-8. A line
+' longer than MaxLine bytes (64 MB by default) is never kept: the reader turns Overlong and gives
+' nothing more, since what follows such a line cannot be trusted. IaLines.Frame makes the bytes of
+' one line to send.
+
+Class IaLineReader
+    ' The longest line, in bytes, \n not counted.
+    Public MaxLine As Long
+    Private mBuf() As Byte
+    Private mStart As Long      ' the first byte not yet given out
+    Private mEnd As Long        ' one past the last byte held
+    Private mScan As Long       ' the first byte not yet looked at for \n
+    Private mOverlong As Boolean
+
+    Private Sub Class_Initialize()
+        MaxLine = 64& * 1024& * 1024&
+        ReDim mBuf(4095)
+    End Sub
+
+    ' True once a line passed MaxLine; nothing is given after that.
+    Public Property Get Overlong() As Boolean
+        Return mOverlong
+    End Property
+
+    ' The bytes held that do not yet end a line.
+    Public Property Get Pending() As Long
+        Return mEnd - mStart
+    End Property
+
+    ' Takes count bytes of data from its index 0.
+    Public Sub Feed(ByRef data() As Byte, ByVal count As Long)
+        If mOverlong Or count <= 0 Then Exit Sub
+        Dim lo As Long = LBound(data)
+        Dim i As Long
+        Make count
+        For i = 0 To count - 1
+            mBuf(mEnd + i) = data(lo + i)
+        Next
+        mEnd = mEnd + count
+    End Sub
+
+    ' The next whole line into line, and True; False when no whole line is held.
+    Public Function NextLine(ByRef line As String) As Boolean
+        If mOverlong Then Return False
+        Dim i As Long
+        For i = mScan To mEnd - 1
+            If mBuf(i) = 10 Then
+                Dim length As Long = i - mStart
+                If length > 0 Then
+                    If mBuf(i - 1) = 13 Then length = length - 1
+                End If
+                If length > MaxLine Then
+                    TurnOverlong
+                    Return False
+                End If
+                If length > 0 Then line = IaUtf8.Decode(mBuf, mStart, length) Else line = ""
+                mStart = i + 1
+                mScan = mStart
+                Return True
+            End If
+        Next
+        mScan = mEnd
+        If mEnd - mStart > MaxLine + 1 Then TurnOverlong
+        Return False
+    End Function
+
+    Private Sub TurnOverlong()
+        mOverlong = True
+        mStart = 0
+        mEnd = 0
+        mScan = 0
+        ReDim mBuf(0)
+    End Sub
+
+    ' Room for count more bytes after mEnd: the bytes already given out are dropped first, and the
+    ' buffer doubles only when that is not enough.
+    Private Sub Make(ByVal count As Long)
+        Dim i As Long
+        If mEnd + count <= UBound(mBuf) + 1 Then Exit Sub
+        If mStart > 0 Then
+            For i = mStart To mEnd - 1
+                mBuf(i - mStart) = mBuf(i)
+            Next
+            mEnd = mEnd - mStart
+            mScan = mScan - mStart
+            mStart = 0
+        End If
+        If mEnd + count <= UBound(mBuf) + 1 Then Exit Sub
+        Dim cap As Long = UBound(mBuf) + 1
+        Do While cap < mEnd + count
+            cap = cap * 2
+        Loop
+        ReDim Preserve mBuf(cap - 1)
+    End Sub
+End Class
+
+Module IaLines
+    ' The bytes to send for one line: its UTF-8 and a \n. The line must hold no \n of its own,
+    ' which a line from IaJson.Serialize never does.
+    Public Function Frame(ByVal line As String) As Byte()
+        Return IaUtf8.Encode(line & vbLf)
+    End Function
+End Module

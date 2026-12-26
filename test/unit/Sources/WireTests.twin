@@ -1,0 +1,87 @@
+' IaWire and IaEventStream: requests read, answers and errors written, and events numbered
+' (SPEC.md section 2).
+[TestFixture]
+Module WireTests
+
+    [TestCase]
+    Public Sub Request_IdMethodAndParams()
+        Dim req As IaRequest
+        Assert.Strict.AreEqual CLng(iaLineRequest), CLng(IaWire.ReadRequest("{""id"":7,""method"":""ide.get"",""params"":{""a"":1}}", req))
+        Assert.Strict.AreEqual "ide.get", req.Method
+        Assert.Strict.AreEqual "7", IaJson.Serialize(req.Id)
+        Assert.Strict.AreEqual "{""a"":1}", IaJson.Serialize(req.Params)
+    End Sub
+
+    [TestCase]
+    Public Sub Request_TheIdIsReturnedAsWritten()
+        Dim req As IaRequest
+        IaWire.ReadRequest "{""id"":{""k"":[1,""x""]},""method"":""quit""}", req
+        Assert.Strict.AreEqual "{""id"":{""k"":[1,""x""]},""result"":{}}", IaWire.ResultLine(req.Id, Nothing)
+        IaWire.ReadRequest "{""id"":""a\nb"",""method"":""quit""}", req
+        Assert.Strict.AreEqual "{""id"":""a\nb"",""result"":{}}", IaWire.ResultLine(req.Id, Nothing)
+    End Sub
+
+    [TestCase]
+    Public Sub Request_NoParamsIsAnEmptyObject()
+        Dim req As IaRequest
+        IaWire.ReadRequest "{""id"":1,""method"":""ide.get""}", req
+        Assert.Strict.AreEqual CLng(iaObject), CLng(req.Params.Kind)
+        Assert.Strict.AreEqual 0&, req.Params.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Request_AnUnknownMemberIsIgnored()
+        Dim req As IaRequest
+        Assert.Strict.AreEqual CLng(iaLineRequest), CLng(IaWire.ReadRequest("{""id"":1,""method"":""ide.get"",""later"":true}", req))
+    End Sub
+
+    [TestCase]
+    Public Sub Request_ABadOneIsInvalidParamsNamingTheMember()
+        Dim req As IaRequest
+        Assert.Strict.AreEqual CLng(iaLineBadRequest), CLng(IaWire.ReadRequest("{""id"":2,""method"":3}", req))
+        Assert.Strict.AreEqual "method", req.ProblemMember
+        Assert.Strict.AreEqual "{""id"":2,""error"":{""code"":""invalidParams"",""message"":""method must be a string"",""data"":{""member"":""method""}}}", IaWire.BadRequestLine(req)
+        Assert.Strict.AreEqual CLng(iaLineBadRequest), CLng(IaWire.ReadRequest("{""id"":2,""method"":""x"",""params"":[]}", req))
+        Assert.Strict.AreEqual "params", req.ProblemMember
+        Assert.Strict.AreEqual CLng(iaLineBadRequest), CLng(IaWire.ReadRequest("{""id"":2}", req))
+        Assert.Strict.AreEqual "method", req.ProblemMember
+    End Sub
+
+    [TestCase]
+    Public Sub Request_WithNoIdIsAnsweredWithANullId()
+        Dim req As IaRequest
+        Assert.Strict.AreEqual CLng(iaLineBadRequest), CLng(IaWire.ReadRequest("{""method"":""ide.get""}", req))
+        Assert.Strict.AreEqual "id", req.ProblemMember
+        Assert.Strict.AreEqual "{""id"":null,""error"":{""code"":""invalidParams"",""message"":""a request needs an id"",""data"":{""member"":""id""}}}", IaWire.BadRequestLine(req)
+    End Sub
+
+    [TestCase]
+    Public Sub Request_ALineThatIsNotAnObjectIsFatal()
+        Dim req As IaRequest
+        Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("[1]", req))
+        Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("{""id"":1", req))
+        Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("", req))
+    End Sub
+
+    [TestCase]
+    Public Sub ErrorLine_WithAndWithoutData()
+        Dim data As IaValue = IaJson.NewObject()
+        data.SetMember "id", IaJson.NewInt(4)
+        Assert.Strict.AreEqual "{""id"":5,""error"":{""code"":""busy"",""message"":""an action is running"",""data"":{""id"":4}}}", _
+            IaWire.ErrorLine(IaJson.NewInt(5), IaWire.ErrBusy, "an action is running", data)
+        Assert.Strict.AreEqual "{""id"":5,""error"":{""code"":""unknownMethod"",""message"":""no such method""}}", _
+            IaWire.ErrorLine(IaJson.NewInt(5), IaWire.ErrUnknownMethod, "no such method")
+    End Sub
+
+    [TestCase]
+    Public Sub Events_SeqStartsAtOneAndHasNoGap()
+        Dim es As New IaEventStream
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "line", IaJson.NewString("x")
+        Assert.Strict.AreEqual 0&, es.LastSeq
+        Assert.Strict.AreEqual "{""event"":""hello"",""seq"":1,""params"":{}}", es.NextLine("hello", Nothing)
+        Assert.Strict.AreEqual "{""event"":""ide.log"",""seq"":2,""params"":{""line"":""x""}}", es.NextLine("ide.log", p)
+        Assert.Strict.AreEqual 2&, es.LastSeq
+    End Sub
+
+End Module
