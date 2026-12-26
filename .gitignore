@@ -4,3 +4,5 @@ CLAUDE.md
 LOCAL.md
 # Claude Code worktrees and settings
 .claude/
+# Drover: a local clone until the Lanes project is public, then a submodule
+/ext/Drover/
