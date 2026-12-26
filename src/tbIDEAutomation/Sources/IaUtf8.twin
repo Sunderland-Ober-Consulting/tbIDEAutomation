@@ -10,6 +10,7 @@ Module IaUtf8
     Private Const REPLACEMENT As Long = &HFFFD&
 
     ' The bytes from start (0-based) for count bytes, as a String.
+    [MustBeQualified]
     Public Function Decode(ByRef bytes() As Byte, ByVal start As Long, ByVal count As Long) As String
         Dim b As New IaBuf
         Dim i As Long = start
@@ -75,12 +76,14 @@ Module IaUtf8
     End Function
 
     ' The whole of bytes as a String; an array never dimensioned is "".
+    [MustBeQualified]
     Public Function DecodeAll(ByRef bytes() As Byte) As String
         If Not IsArrayInitialized(bytes) Then Return ""
         Return Decode(bytes, LBound(bytes), UBound(bytes) - LBound(bytes) + 1)
     End Function
 
     ' The UTF-8 bytes of s. An empty s gives an array never dimensioned.
+    [MustBeQualified]
     Public Function Encode(ByVal s As String) As Byte()
         Dim n As Long = Len(s)
         Dim out() As Byte

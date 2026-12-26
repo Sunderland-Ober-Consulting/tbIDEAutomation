@@ -32,6 +32,7 @@ Module IaRegTree
     Private Const QwordMax As String = "18446744073709551615"
 
     ' Whether two names are the same name to the registry.
+    [MustBeQualified]
     Public Function SameName(ByVal a As String, ByVal b As String) As Boolean
         If Len(a) <> Len(b) Then Return False
         If Len(a) = 0 Then Return True
@@ -40,6 +41,7 @@ Module IaRegTree
 
     ' The index of the member of obj with this name, or -1. skipValues leaves out a key's ""
     ' member, so that a subkey is looked for among the subkeys alone.
+    [MustBeQualified]
     Public Function IndexOfName(ByVal obj As IaValue, ByVal name As String, ByVal skipValues As Boolean) As Long
         Dim i As Long
         For i = 0 To obj.Count - 1
@@ -52,6 +54,7 @@ Module IaRegTree
     End Function
 
     ' A key with no subkey and no value.
+    [MustBeQualified]
     Public Function NewKey() As IaValue
         Dim k As IaValue = IaJson.NewObject()
         k.SetMember "", IaJson.NewObject()
@@ -59,6 +62,7 @@ Module IaRegTree
     End Function
 
     ' A value of a type other than REG_SZ.
+    [MustBeQualified]
     Public Function TypedValue(ByVal typeName As String, ByVal data As IaValue) As IaValue
         Dim v As IaValue = IaJson.NewObject()
         v.SetMember "type", IaJson.NewString(typeName)
@@ -67,6 +71,7 @@ Module IaRegTree
     End Function
 
     ' The type of a canonical value.
+    [MustBeQualified]
     Public Function ValueType(ByVal v As IaValue) As String
         If v.Kind = iaString Then Return "REG_SZ"
         Return v.Member("type").StrValue
@@ -74,6 +79,7 @@ Module IaRegTree
 
     ' A key path, "HKEY_CURRENT_USER\Software\...", split into its names. Returns false, with
     ' why, for an empty path or an empty name in it.
+    [MustBeQualified]
     Public Function SplitKeyPath(ByVal path As String, ByRef parts() As String, ByRef why As String) As Boolean
         If Len(path) = 0 Then
             why = "a key path must not be empty"
@@ -92,6 +98,7 @@ Module IaRegTree
 
     ' v as a canonical RegistryKey in result. Returns false, with why, for anything SPEC.md
     ' section 3.3 refuses. where names v in why.
+    [MustBeQualified]
     Public Function NormalizeKey(ByVal v As IaValue, ByVal where As String, ByRef result As IaValue, ByRef why As String) As Boolean
         If v Is Nothing Then
             why = where & " is missing"
@@ -147,6 +154,7 @@ Module IaRegTree
 
     ' v as a canonical RegistryValue in result. Returns false, with why, for a type SPEC.md
     ' section 3.3 refuses or data that does not fit the type.
+    [MustBeQualified]
     Public Function NormalizeValue(ByVal v As IaValue, ByRef result As IaValue, ByRef why As String) As Boolean
         If v Is Nothing Then
             why = "the value is missing"
@@ -274,6 +282,7 @@ Module IaBase64
     Private Const Alphabet As String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
     ' The first count bytes of b, from b(0), as padded base64.
+    [MustBeQualified]
     Public Function Encode(ByRef b() As Byte, ByVal count As Long) As String
         If count <= 0 Then Return ""
         Dim buf As New IaBuf
@@ -302,6 +311,7 @@ Module IaBase64
     ' s decoded into b, count bytes from b(0). Strict: padded to a multiple of four, no white
     ' space, no "=" but at the end, and no bits set that the padding drops, so that Encode gives
     ' s back. An empty s is no bytes.
+    [MustBeQualified]
     Public Function TryDecode(ByVal s As String, ByRef b() As Byte, ByRef count As Long) As Boolean
         count = 0
         Dim n As Long = Len(s)

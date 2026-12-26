@@ -100,6 +100,7 @@ End Class
 Module IaLines
     ' The bytes to send for one line: its UTF-8 and a \n. The line must hold no \n of its own,
     ' which a line from IaJson.Serialize never does.
+    [MustBeQualified]
     Public Function Frame(ByVal line As String) As Byte()
         Return IaUtf8.Encode(line & vbLf)
     End Function

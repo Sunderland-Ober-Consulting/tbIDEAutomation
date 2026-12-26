@@ -380,6 +380,7 @@ Module IaCompilerIdle
     ' iaIdleYes when every thread of pid is waiting, or the process has ended; iaIdleNo when one
     ' is not; iaIdleUnknown for pid 0, or when Windows gives no answer. One query of the whole
     ' system's processes: 6 to 10 ms on a busy machine, and no handle to the process.
+    [MustBeQualified]
     Public Function IdleState(ByVal pid As Long) As IaIdleState
         mThreads = 0
         mBusy = 0
@@ -423,6 +424,7 @@ Module IaCompilerIdle
     End Function
 
     ' The latest IdleState's counts, for a log.
+    [MustBeQualified]
     Public Function IdleText() As String
         Return mBusy & " of " & mThreads & " thread(s) not waiting"
     End Function

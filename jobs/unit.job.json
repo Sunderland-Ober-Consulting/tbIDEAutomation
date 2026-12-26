@@ -161,6 +161,49 @@
         "--arch",
         "win64"
       ]
+    },
+    {
+      "name": "names",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "tools\\check-names.mjs"
+      ]
+    },
+    {
+      "name": "clash-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "compile",
+        "test\\clash",
+        "--arch",
+        "win32"
+      ]
+    },
+    {
+      "name": "clash-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "compile",
+        "test\\clash",
+        "--arch",
+        "win64"
+      ]
     }
   ]
 }

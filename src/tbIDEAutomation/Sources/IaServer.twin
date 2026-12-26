@@ -144,8 +144,10 @@ Class IaServer
     ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
     ' host has none.
     Private mLink As IaCompilerLink
-    ' The wait.idle calls not answered yet: IaIdleWait.
+    ' The wait.* calls not answered yet: IaWait.
     Private mWaits As Collection
+    ' The views' versions (SPEC.md section 4, Version), by "v" & view: IaViewState.
+    Private mViews As Collection
 
     ' Event names and "<domain>.*", each item its own name.
     Private mSubs As Collection
@@ -164,10 +166,12 @@ Class IaServer
         Set mSubs = New Collection
         Set mServed = New Collection
         Set mWaits = New Collection
+        Set mViews = New Collection
     End Sub
 
-    ' The compiler link of the IDE, for wait.idle's compiler condition. The host sets it once,
-    ' with the link's Server set to this server.
+    ' The compiler link of the IDE: wait.idle's compiler condition, and the tap. The host sets
+    ' it once, before Start (hello lists the tap's names then), with the link's Server set to
+    ' this server.
     Public Property Set CompilerLink(ByVal link As IaCompilerLink)
         Set mLink = link
     End Property
@@ -182,10 +186,17 @@ Class IaServer
         Set mServed = New Collection
         Dim caps As IaValue = IaJson.NewArray()
         Dim own As Variant
-        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "wait.idle", "hello", "ready", "exiting")
+        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "wait.idle", "wait.event", "wait.frames", "wait.change", "hello", "ready", "exiting")
             caps.AddItem IaJson.NewString(own)
             mServed.Add CStr(own), CStr(own)
         Next
+        ' the compiler link's: the tap (SPEC.md section 5.9)
+        If Not mLink Is Nothing Then
+            For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response")
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
         Dim theirs As IaValue = mBackend.Capabilities()
         Dim i As Long
         Dim name As String
@@ -282,6 +293,7 @@ Class IaServer
         If mEnded Or mReady Then Exit Sub
         mReady = True
         mOut.WriteLine mEvents.NextLine("ready", params)
+        EventCame "ready", params
         Dim c As IaCall
         Do While mQueue.Count > 0
             Set c = mQueue.Item(1)
@@ -295,9 +307,77 @@ Class IaServer
     Public Sub Emit(ByVal name As String, Optional ByVal params As IaValue = Nothing)
         If Not IaCatalogue.IsEvent(name) Then Err.Raise 5, "IaServer.Emit", "not an event of the protocol: " & name
         If mEnded Or Not mStarted Then Exit Sub
-        If Not Subscribed(name) Then Exit Sub
-        mOut.WriteLine mEvents.NextLine(name, params)
+        If Subscribed(name) Then mOut.WriteLine mEvents.NextLine(name, params)
+        ' wait.event sees every event, subscribed or not
+        EventCame name, params
     End Sub
+
+    ' ---- views and their versions (SPEC.md section 4, Version) -------------------------------
+
+    ' The view's data has changed: its version grows by one. view is the name of the request
+    ' that reads it (SPEC.md section 5.15, wait.change), one of IaCatalogue.IsView's. The
+    ' backend calls it for its views, the compiler link for compiler.get.
+    Public Sub Changed(ByVal view As String)
+        If Not IaCatalogue.IsView(view) Then Err.Raise 5, "IaServer.Changed", "not a view of the protocol: " & view
+        Dim st As IaViewState = ViewState(view)
+        If st Is Nothing Then
+            Set st = New IaViewState
+            mViews.Add st, "v" & view
+        End If
+        st.Version = st.Version + 1
+        st.ChangedMs = mClock.NowMs()
+        If mEnded Then Exit Sub
+        Dim w As IaWait
+        For Each w In Snapshot()
+            If w.Kind = "change" And w.View = view Then CheckWait w, mClock.NowMs()
+        Next
+    End Sub
+
+    ' The view's version, for its answers' version member: 0 until its first change.
+    Public Function Version(ByVal view As String) As LongLong
+        Dim st As IaViewState = ViewState(view)
+        If st Is Nothing Then Return 0
+        Return st.Version
+    End Function
+
+    ' When the view last changed, or -1.
+    Private Function ChangedMs(ByVal view As String) As Double
+        Dim st As IaViewState = ViewState(view)
+        If st Is Nothing Then Return -1
+        Return st.ChangedMs
+    End Function
+
+    Private Function ViewState(ByVal view As String) As IaViewState
+        On Error Resume Next
+        Set ViewState = mViews("v" & view)
+        Err.Clear
+    End Function
+
+    Private Sub EventCame(ByVal name As String, ByVal params As IaValue)
+        If mWaits.Count = 0 Then Exit Sub
+        Dim w As IaWait
+        Dim r As IaValue
+        For Each w In Snapshot()
+            If w.Kind = "event" And w.EventName = name Then
+                Set r = IaJson.NewObject()
+                r.SetMember "event", IaJson.NewString(name)
+                If params Is Nothing Then r.SetMember "params", IaJson.NewObject() Else r.SetMember "params", params
+                AnswerWith w, r
+            ElseIf w.Kind = "frames" And name = "ui.frame" Then
+                CheckWait w, mClock.NowMs()
+            End If
+        Next
+    End Sub
+
+    ' The open waits, copied, so that answering one while going through them is safe.
+    Private Function Snapshot() As Collection
+        Dim c As New Collection
+        Dim w As IaWait
+        For Each w In mWaits
+            c.Add w
+        Next
+        Return c
+    End Function
 
     ' Whether an event would be written now.
     Public Function Subscribed(ByVal name As String) As Boolean
@@ -320,13 +400,9 @@ Class IaServer
     Public Sub Tick()
         If mEnded Or mCalls.Count = 0 Then Exit Sub
         Dim now As Double = mClock.NowMs()
-        ' a wait.idle answers {idle: false} at its timeout, not the timeout error
-        Dim w As IaIdleWait
-        Dim openWaits As New Collection
-        For Each w In mWaits
-            openWaits.Add w
-        Next
-        For Each w In openWaits
+        ' a wait answers its own result at its timeout (SPEC.md section 2, "Time limits")
+        Dim w As IaWait
+        For Each w In Snapshot()
             CheckWait w, now
             If mEnded Then Exit Sub
         Next
@@ -351,7 +427,7 @@ Class IaServer
 
     Private Sub Dispatch(ByVal req As IaRequest)
         Dim m As String = req.Method
-        Dim wait As IaIdleWait
+        Dim wait As IaWait
         If Not IaCatalogue.IsRequest(m) Then
             Reply req, IaWire.ErrUnknownMethod, "the protocol has no method " & m
             Exit Sub
@@ -403,10 +479,29 @@ Class IaServer
             Case "ide.get"
                 mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, IdeView())
                 Exit Sub
+            Case "compiler.tapDetail"
+                If mLink Is Nothing Then
+                    Dim nd As IaValue = IaJson.NewObject()
+                    nd.SetMember "capability", IaJson.NewString("compiler.tap")
+                    Reply req, IaWire.ErrUnsupported, "this IDE has no compiler tap", nd
+                    Exit Sub
+                End If
+                Dim onv As IaValue = req.Params.Member("on")
+                If onv Is Nothing Then
+                    Invalid req, "on", "on is required"
+                    Exit Sub
+                End If
+                If onv.Kind <> iaBool Then
+                    Invalid req, "on", "on must be a boolean"
+                    Exit Sub
+                End If
+                mLink.TapDetail = onv.BoolValue
+                mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, Nothing)
+                Exit Sub
             Case "configure"
                 If Not ReadConfigure(req) Then Exit Sub
-            Case "wait.idle"
-                Set wait = ReadWaitIdle(req)
+            Case "wait.idle", "wait.event", "wait.frames", "wait.change"
+                Set wait = ReadWait(req)
                 If wait Is Nothing Then Exit Sub
             Case Else
                 If Not Contains(mServed, m) Then
@@ -454,18 +549,106 @@ Class IaServer
         ElseIf Not wait Is Nothing Then
             c.Running = True
             Set wait.Call_ = c
+            wait.StartMs = mClock.NowMs()
+            If wait.Kind = "frames" Then wait.Target = mBackend.Frame() + wait.Target
             mWaits.Add wait
-            CheckWait wait, mClock.NowMs()
+            CheckWait wait, wait.StartMs
         Else
             Run c
         End If
     End Sub
 
-    ' ---- wait.idle (SPEC.md sections 5.15 and 6) ---------------------------------------------
+    ' ---- wait.* (SPEC.md sections 5.15 and 6) ------------------------------------------------
 
-    ' The wait a wait.idle request asks for, or Nothing once it has been answered invalidParams.
-    Private Function ReadWaitIdle(ByVal req As IaRequest) As IaIdleWait
-        Dim w As New IaIdleWait
+    ' The wait a wait.* request asks for, or Nothing once it has been answered invalidParams.
+    Private Function ReadWait(ByVal req As IaRequest) As IaWait
+        Select Case req.Method
+            Case "wait.idle"
+                Return ReadWaitIdle(req)
+            Case "wait.event"
+                Dim e As IaValue = req.Params.Member("event")
+                If e Is Nothing Then
+                    Invalid req, "event", "event is required"
+                    Return Nothing
+                End If
+                If e.Kind <> iaString Then
+                    Invalid req, "event", "event must be an event's name"
+                    Return Nothing
+                End If
+                If Not IaCatalogue.IsEvent(e.StrValue) Then
+                    Invalid req, "event", "no event " & e.StrValue
+                    Return Nothing
+                End If
+                Dim we As New IaWait
+                we.Kind = "event"
+                we.EventName = e.StrValue
+                Return we
+            Case "wait.frames"
+                Dim n As IaValue = req.Params.Member("count")
+                If n Is Nothing Then
+                    Invalid req, "count", "count is required"
+                    Return Nothing
+                End If
+                If n.Kind <> iaNumber Or Not n.IsInteger Then
+                    Invalid req, "count", "count must be an integer"
+                    Return Nothing
+                End If
+                If n.IntValue < 0 Or n.IntValue > 1000000 Then
+                    Invalid req, "count", "count must be 0 to 1000000"
+                    Return Nothing
+                End If
+                Dim wf As New IaWait
+                wf.Kind = "frames"
+                wf.Target = CLng(n.IntValue)
+                Return wf
+            Case "wait.change"
+                Dim v As IaValue = req.Params.Member("view")
+                If v Is Nothing Then
+                    Invalid req, "view", "view is required"
+                    Return Nothing
+                End If
+                If v.Kind <> iaString Then
+                    Invalid req, "view", "view must be the name of the request that reads it"
+                    Return Nothing
+                End If
+                If Not IaCatalogue.IsView(v.StrValue) Then
+                    Invalid req, "view", "no view " & v.StrValue
+                    Return Nothing
+                End If
+                Dim f As IaValue = req.Params.Member("from")
+                If f Is Nothing Then
+                    Invalid req, "from", "from is required"
+                    Return Nothing
+                End If
+                If f.Kind <> iaNumber Or Not f.IsInteger Then
+                    Invalid req, "from", "from must be a version"
+                    Return Nothing
+                End If
+                Dim wc As New IaWait
+                wc.Kind = "change"
+                wc.View = v.StrValue
+                wc.From = f.IntValue
+                wc.QuietMs = -1
+                Dim q As IaValue = req.Params.Member("quietMs")
+                If Not q Is Nothing Then
+                    If q.Kind <> iaNumber Or Not q.IsInteger Then
+                        Invalid req, "quietMs", "quietMs must be an integer"
+                        Return Nothing
+                    End If
+                    If q.IntValue < 0 Then
+                        Invalid req, "quietMs", "quietMs must not be negative"
+                        Return Nothing
+                    End If
+                    wc.QuietMs = CDbl(q.IntValue)
+                End If
+                Return wc
+        End Select
+        Return Nothing
+    End Function
+
+    Private Function ReadWaitIdle(ByVal req As IaRequest) As IaWait
+        Dim w As New IaWait
+        w.Kind = "idle"
         Set w.Conditions = New Collection
         w.QuietMs = 100
         Dim q As IaValue = req.Params.Member("quietMs")
@@ -524,9 +707,54 @@ Class IaServer
         Return b
     End Function
 
-    ' Answers the wait when its conditions have held for its quiet time, when one of them
+    ' Answers the wait when what it waits for has come, or at its timeout.
+    Private Sub CheckWait(ByVal w As IaWait, ByVal nowMs As Double)
+        Dim r As IaValue
+        Select Case w.Kind
+            Case "idle"
+                CheckIdle w, nowMs
+            Case "event"
+                If nowMs >= w.Call_.Deadline Then
+                    Set r = IaJson.NewObject()
+                    r.SetMember "timedOut", IaJson.NewBool(True)
+                    AnswerWith w, r
+                End If
+            Case "frames"
+                Dim f As Long = mBackend.Frame()
+                If f >= w.Target Then
+                    Set r = IaJson.NewObject()
+                    r.SetMember "frame", IaJson.NewInt(f)
+                    AnswerWith w, r
+                ElseIf nowMs >= w.Call_.Deadline Then
+                    ' not one of the waits that answer their own result: the timeout error
+                    RemoveWait w
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "state", IdeView()
+                    w.Call_.Fail IaWire.ErrTimeout, "wait.frames did not finish within its timeout", d
+                End If
+            Case "change"
+                Dim ver As LongLong = Version(w.View)
+                Dim done As Boolean
+                If w.QuietMs < 0 Then
+                    done = ver <> w.From
+                Else
+                    ' once the view has not changed for quietMs, counted from the request at the earliest
+                    Dim last As Double = ChangedMs(w.View)
+                    If last < w.StartMs Then last = w.StartMs
+                    done = nowMs - last >= w.QuietMs
+                End If
+                If done Or nowMs >= w.Call_.Deadline Then
+                    Set r = IaJson.NewObject()
+                    r.SetMember "version", IaJson.NewInt(ver)
+                    r.SetMember "changed", IaJson.NewBool(ver <> w.From)
+                    AnswerWith w, r
+                End If
+        End Select
+    End Sub
+
+    ' Answers the idle wait when its conditions have held for its quiet time, when one of them
     ' cannot hold, or at its timeout.
-    Private Sub CheckWait(ByVal w As IaIdleWait, ByVal nowMs As Double)
+    Private Sub CheckIdle(ByVal w As IaWait, ByVal nowMs As Double)
         Dim pending As IaValue = IaJson.NewArray()
         Dim never As IaValue = IaJson.NewArray()
         Dim c As Variant
@@ -548,21 +776,29 @@ Class IaServer
         End If
     End Sub
 
-    Private Sub AnswerWait(ByVal w As IaIdleWait, ByVal idle As Boolean, ByVal pending As IaValue)
-        Dim i As Long
-        For i = mWaits.Count To 1 Step -1
-            If mWaits(i) Is w Then mWaits.Remove i
-        Next
+    Private Sub AnswerWait(ByVal w As IaWait, ByVal idle As Boolean, ByVal pending As IaValue)
         Dim r As IaValue = IaJson.NewObject()
         r.SetMember "idle", IaJson.NewBool(idle)
         r.SetMember "frame", IaJson.NewInt(mBackend.Frame())
         r.SetMember "pending", pending
-        w.Call_.Respond r
+        AnswerWith w, r
     End Sub
 
-    ' Whether wait.idle calls are open: the host calls Tick every few milliseconds while they
-    ' are, as while any request is.
-    Public Property Get WaitingIdle() As Boolean
+    Private Sub AnswerWith(ByVal w As IaWait, ByVal result As IaValue)
+        RemoveWait w
+        w.Call_.Respond result
+    End Sub
+
+    Private Sub RemoveWait(ByVal w As IaWait)
+        Dim i As Long
+        For i = mWaits.Count To 1 Step -1
+            If mWaits(i) Is w Then mWaits.Remove i
+        Next
+    End Sub
+
+    ' Whether wait.* calls are open: the host calls Tick every few milliseconds while they are,
+    ' as while any request is.
+    Public Property Get Waiting() As Boolean
         Return mWaits.Count > 0
     End Property
 
@@ -760,10 +996,23 @@ Class IaServer
     End Function
 End Class
 
-' A wait.idle not answered yet.
+' A view's version, and when it last changed.
 [COMCreatable(False)]
-Class IaIdleWait
+Class IaViewState
+    Public Version As LongLong
+    Public ChangedMs As Double
+End Class
+
+' A wait.* call not answered yet.
+[COMCreatable(False)]
+Class IaWait
+    Public Kind As String              ' idle, event, frames or change
     Public Call_ As IaCall
-    Public Conditions As Collection
-    Public QuietMs As Double
+    Public StartMs As Double
+    Public Conditions As Collection    ' idle
+    Public QuietMs As Double           ' idle; change, -1 when not given
+    Public EventName As String         ' event
+    Public Target As Long              ' frames: the count, then the frame to reach
+    Public View As String              ' change
+    Public From As LongLong            ' change
 End Class

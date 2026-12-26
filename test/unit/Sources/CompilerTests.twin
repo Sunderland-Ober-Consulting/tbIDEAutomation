@@ -93,8 +93,8 @@ Module CompilerTests
         Assert.Strict.AreEqual 0&, l.FromCompiler(3, 7, Bytes("b"), 1)
         l.FromCompiler 3, 7, Bytes("c"), 1
         l.Skipped 4, 8, True, 100000
-        Assert.Strict.AreEqual "[{""conn"":7,""pid"":100,""channel"":""root"",""fromIde"":1,""fromCompiler"":2,""skipped"":0,""held"":0}," & _
-            "{""conn"":8,""pid"":100,""channel"":""language"",""fromIde"":0,""fromCompiler"":0,""skipped"":1,""held"":0}]", _
+        Assert.Strict.AreEqual "[{""conn"":7,""pid"":100,""channel"":""root"",""fromIde"":1,""fromCompiler"":2,""skipped"":0,""held"":0,""failures"":0}," & _
+            "{""conn"":8,""pid"":100,""channel"":""language"",""fromIde"":0,""fromCompiler"":0,""skipped"":1,""held"":0,""failures"":0}]", _
             IaJson.Serialize(l.Connections())
         l.Closed 5, 7
         Assert.Strict.AreEqual 1&, l.Connections().Count
@@ -338,6 +338,8 @@ Module CompilerTests
             "{""severity"":3,""code"":""7"",""message"":""late"",""file"":""/Sources/B.bas"",""line"":1,""column"":1}]," & _
             """ms"":16,""files"":[""/Sources/A.twin"",""/Sources/B.bas""]}", LastEvent("compile.ended")
         Assert.Strict.AreEqual "{""seq"":1,""counts"":{""errors"":1,""warnings"":0,""infos"":1,""hints"":0},""ms"":16}", IaJson.Serialize(l.LastCompile())
+        ' compiler.get changed when the compiler started, when the compile began and when it ended
+        Assert.Strict.AreEqual 3^, Kit.Server.Version("compiler.get")
         Assert.Strict.AreEqual 36#, l.LastEndedMs
         Assert.Strict.AreEqual CLng(iaSettleIdle), CLng(l.LastSettle)
     End Sub
@@ -556,6 +558,80 @@ Module CompilerTests
         Assert.Strict.IsTrue l.MayHold(1)
         l.ReleaseAll
         Assert.Strict.IsFalse l.MayHold(1)
+    End Sub
+
+    [TestCase]
+    Public Sub Tap_RequestsAndTheirAnswersOnEveryChannel()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        Set Kit.Server.CompilerLink = l
+        ' not subscribed: nothing
+        Ide l, 1, 3, Bytes("{""jsonrpc"":""2.0"",""id"":4,""method"":""textDocument/hover"",""params"":{}}")
+        Assert.Strict.AreEqual 0&, EventCount("compiler.request")
+        Kit.Send "{""id"":2,""method"":""subscribe"",""params"":{""events"":[""compiler.request"",""compiler.response""]}}"
+        Ide l, 10, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""method"":""textDocument/hover"",""params"":{""x"":1}}")
+        Assert.Strict.AreEqual "{""channel"":""language"",""id"":5,""method"":""textDocument/hover"",""ms"":10}", LastEvent("compiler.request")
+        Comp l, 14, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""result"":null}")
+        Assert.Strict.AreEqual "{""channel"":""language"",""id"":5,""ok"":true,""ms"":4}", LastEvent("compiler.response")
+        ' an answer whose request the link did not see
+        Comp l, 15, 3, Bytes("{""jsonrpc"":""2.0"",""id"":99,""error"":{""code"":1}}")
+        Assert.Strict.AreEqual "{""channel"":""language"",""id"":99,""ok"":false,""ms"":-1}", LastEvent("compiler.response")
+        ' fs, by opcode
+        Ide l, 20, 1, IaCodec.BuildRequest(0, 9, iaShNone, 0, 0, mNone, mNone)
+        Assert.Strict.AreEqual "{""channel"":""fs"",""id"":9,""method"":""DownloadFolderStructure"",""ms"":20}", LastEvent("compiler.request")
+        Comp l, 23, 1, Server(9, 0, "{""entries"":[]}", 0, 0)
+        Assert.Strict.AreEqual "{""channel"":""fs"",""id"":9,""ok"":true,""ms"":3}", LastEvent("compiler.response")
+        ' debugger, by seq and request_seq
+        Ide l, 30, 2, Bytes("{""seq"":7,""type"":""request"",""command"":""threads"",""arguments"":{}}")
+        Assert.Strict.AreEqual "{""channel"":""debugger"",""id"":7,""method"":""threads"",""ms"":30}", LastEvent("compiler.request")
+        Comp l, 31, 2, Bytes("{""seq"":8,""type"":""response"",""request_seq"":7,""command"":""threads"",""success"":true,""body"":{""threads"":[]}}")
+        Assert.Strict.AreEqual "{""channel"":""debugger"",""id"":7,""ok"":true,""ms"":1}", LastEvent("compiler.response")
+        ' pushes, events and notifications are no answers
+        Dim n As Long = EventCount("compiler.response")
+        Publish l, 32, "/Sources/A.twin"
+        Started l, 32, "00000000"
+        Assert.Strict.AreEqual n, EventCount("compiler.response")
+    End Sub
+
+    [TestCase]
+    Public Sub Tap_DetailGivesParamsAndBodies()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        Set Kit.Server.CompilerLink = l
+        Kit.Send "{""id"":2,""method"":""subscribe"",""params"":{""events"":[""compiler.*""]}}"
+        Kit.Send "{""id"":3,""method"":""compiler.tapDetail"",""params"":{""on"":true}}"
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsTrue l.TapDetail
+        Ide l, 1, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""method"":""textDocument/hover"",""params"":{""x"":1}}")
+        Assert.Strict.AreEqual "{""x"":1}", Kit.Field(LastEvent("compiler.request"), "params")
+        Comp l, 2, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""error"":{""code"":-32601,""message"":""no""}}")
+        Assert.Strict.AreEqual "{""code"":-32601,""message"":""no""}", Kit.Field(LastEvent("compiler.response"), "body")
+        Assert.Strict.AreEqual "false", Kit.Field(LastEvent("compiler.response"), "ok")
+        ' root and fs bodies as base64: the reply's payload after its requestId and code
+        Ide l, 3, 1, IaCodec.BuildRequest(1, 6, iaShRaw, 0, 0, mNone, Bytes("x"))
+        Comp l, 4, 1, Server(6, 0, "AB")
+        Assert.Strict.AreEqual """QUI=""", Kit.Field(LastEvent("compiler.response"), "body")
+        Kit.Send "{""id"":4,""method"":""compiler.tapDetail"",""params"":{""on"":""yes""}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":5,""method"":""compiler.tapDetail"",""params"":{""on"":false}}"
+        Assert.Strict.IsFalse l.TapDetail
+    End Sub
+
+    [TestCase]
+    Public Sub Tap_IsListedOnlyWithALink()
+        Dim b As New FakeBackend
+        Dim o As New FakeOutput
+        Dim s As IaServer = New IaServer(b, o, New FakeClock)
+        Dim feed As New FakeCompilerFeed
+        Set s.CompilerLink = New IaCompilerLink(feed)
+        s.Start
+        Dim caps As String = Kit.Field(o.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """compiler.tap""") > 0
+        Assert.Strict.IsTrue InStr(caps, """compiler.tapDetail""") > 0
+        Kit.Begin
+        Assert.Strict.AreEqual 0&, CLng(InStr(Kit.Field(Kit.Sink.Line(1), "params.capabilities"), "compiler.tap"))
+        Kit.Send "{""id"":1,""method"":""compiler.tapDetail"",""params"":{""on"":true}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode
     End Sub
 
     [TestCase]

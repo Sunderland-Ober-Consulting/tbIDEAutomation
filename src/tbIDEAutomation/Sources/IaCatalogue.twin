@@ -152,37 +152,57 @@ Module IaCatalogue
         Return item(1)
     End Function
 
+    [MustBeQualified]
     Public Function IsRequest(ByVal name As String) As Boolean
         Load
         Return Lookup("r:" & name, name) <> 0
     End Function
 
+    [MustBeQualified]
     Public Function IsAction(ByVal name As String) As Boolean
         Load
         Return (Lookup("r:" & name, name) And FlagAction) <> 0
     End Function
 
+    [MustBeQualified]
     Public Function IsAnswer(ByVal name As String) As Boolean
         Load
         Return (Lookup("r:" & name, name) And FlagAnswer) <> 0
     End Function
 
+    [MustBeQualified]
     Public Function IsChannelRead(ByVal name As String) As Boolean
         Load
         Return (Lookup("r:" & name, name) And FlagChannelRead) <> 0
     End Function
 
+    ' A view of wait.change, by the name of the request that reads it: the reads of SPEC.md
+    ' section 5 whose result carries a version.
+    [MustBeQualified]
+    Public Function IsView(ByVal name As String) As Boolean
+        Dim v As Variant
+        For Each v In Split("ide.get window.get settings.get element.items command.list dialog.list layout.get " & _
+                "project.get explorer.get editor.get editor.text problems.get compiler.get console.lines " & _
+                "debugger.get designer.get options.get", " ")
+            If v = name Then Return True
+        Next
+        Return False
+    End Function
+
+    [MustBeQualified]
     Public Function IsEvent(ByVal name As String) As Boolean
         Load
         Return Lookup("e:" & name, name) <> 0
     End Function
 
+    [MustBeQualified]
     Public Function IsDomain(ByVal domain As String) As Boolean
         Load
         Return Lookup("d:" & domain, domain) <> 0
     End Function
 
     ' The events every client gets, subscribed or not (SPEC.md section 2, "Subscriptions").
+    [MustBeQualified]
     Public Function IsUnsubscribed(ByVal name As String) As Boolean
         Return name = "hello" Or name = "ready" Or name = "exiting"
     End Function

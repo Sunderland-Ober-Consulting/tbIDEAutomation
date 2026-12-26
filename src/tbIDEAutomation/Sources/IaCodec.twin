@@ -465,6 +465,7 @@ Module IaCodec
     End Sub
 
     ' The name of a request opcode on a binary channel, "" if the spec has none.
+    [MustBeQualified]
     Public Function OpName(ByVal channel As Long, ByVal op As Long) As String
         InitTables
         If op < 0 Or op > 255 Then Return ""
@@ -473,6 +474,7 @@ Module IaCodec
         Return ""
     End Function
 
+    [MustBeQualified]
     Public Function OpShape(ByVal channel As Long, ByVal op As Long) As Long
         InitTables
         If op < 0 Or op > 255 Then Return iaShRaw
@@ -486,11 +488,13 @@ Module IaCodec
 
     ' The BETA whose page sends what is decoded, for the one request whose layout depends on it (QueueJob, 30). 0, the
     ' default, reads it as before 1045. tblaunch ide sets it from the install it hosts.
+    [MustBeQualified]
     Public Sub SetBeta(ByVal Beta As Long)
         mBeta = Beta
     End Sub
 
     ' The name of a push type on a binary channel, "" if the spec has none.
+    [MustBeQualified]
     Public Function PushName(ByVal channel As Long, ByVal code As Long) As String
         InitTables
         If code < 0 Or code > 255 Then Return ""
@@ -501,22 +505,26 @@ Module IaCodec
 
     ' --- bytes ---------------------------------------------------------------------------
 
+    [MustBeQualified]
     Public Sub Fail(ByVal msg As String)
         Err.Raise vbObjectError + 3100, "IaCodec", msg
     End Sub
 
+    [MustBeQualified]
     Public Function ByteCount(ByRef a() As Byte) As Long
         If Not IsArrayInitialized(a) Then Return 0
         Return UBound(a) - LBound(a) + 1
     End Function
 
     ' No bytes: an array never dimensioned, which ByteCount counts as 0.
+    [MustBeQualified]
     Public Function NoBytes() As Byte()
         Dim e() As Byte
         Return e
     End Function
 
     ' A copy of count bytes of src from the zero-based index start.
+    [MustBeQualified]
     Public Function Slice(ByRef src() As Byte, ByVal start As Long, ByVal count As Long) As Byte()
         If count <= 0 Then Return NoBytes()
         If start < 0 Or start + count > ByteCount(src) Then Fail "a slice runs past the frame"
@@ -527,6 +535,7 @@ Module IaCodec
     End Function
 
     ' A little-endian Long at pos, which moves on by 4; limit is the length of the data.
+    [MustBeQualified]
     Public Function RdI32(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As Long
         If pos < 0 Or pos + 4 > limit Then Fail "short frame: 4 bytes wanted at " & pos & " of " & limit
         Dim v As Long
@@ -536,6 +545,7 @@ Module IaCodec
     End Function
 
     ' A little-endian signed 64-bit number at pos, which moves on by 8.
+    [MustBeQualified]
     Public Function RdI64(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As LongLong
         Dim lo As Long = RdI32(b, pos, limit)
         Dim hi As Long = RdI32(b, pos, limit)
@@ -545,6 +555,7 @@ Module IaCodec
     End Function
 
     ' An i32 length, then that many bytes.
+    [MustBeQualified]
     Public Function RdLenBytes(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As Byte()
         Dim n As Long = RdI32(b, pos, limit)
         If n < 0 Or pos + n > limit Then Fail "a length-prefixed field runs past the frame"
@@ -553,11 +564,13 @@ Module IaCodec
         Return out
     End Function
 
+    [MustBeQualified]
     Public Function Utf8ToString(ByRef b() As Byte) As String
         If ByteCount(b) = 0 Then Return ""
         Return IaUtf8.DecodeAll(b)
     End Function
 
+    [MustBeQualified]
     Public Function StringToUtf8(ByVal s As String) As Byte()
         Return IaUtf8.Encode(s)
     End Function
@@ -573,6 +586,7 @@ Module IaCodec
 
     ' --- fields --------------------------------------------------------------------------
 
+    [MustBeQualified]
     Public Function IntField(ByVal fieldName As String, ByVal v As LongLong) As IaCodecField
         Dim f As New IaCodecField
         f.Name = fieldName
@@ -581,6 +595,7 @@ Module IaCodec
         Return f
     End Function
 
+    [MustBeQualified]
     Public Function TextField(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
         Dim f As New IaCodecField
         f.Name = fieldName
@@ -589,6 +604,7 @@ Module IaCodec
         Return f
     End Function
 
+    [MustBeQualified]
     Public Function JsonField(ByVal fieldName As String, ByRef bytes() As Byte, ByVal allowEmpty As Boolean) As IaCodecField
         Dim f As New IaCodecField
         f.Name = fieldName
@@ -604,6 +620,7 @@ Module IaCodec
         Return f
     End Function
 
+    [MustBeQualified]
     Public Function HexField(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
         Dim f As New IaCodecField
         f.Name = fieldName
@@ -612,6 +629,7 @@ Module IaCodec
         Return f
     End Function
 
+    [MustBeQualified]
     Public Function B64Field(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
         Dim f As New IaCodecField
         f.Name = fieldName
@@ -621,6 +639,7 @@ Module IaCodec
     End Function
 
     ' The fields of a request: its shape's parts, each with the kind the opcode gives it.
+    [MustBeQualified]
     Public Sub AddRequestFields(ByVal item As IaCodecItem, ByVal op As Long, ByVal known As Boolean)
         Dim ch As Long = item.Channel
         Dim a() As Byte = item.PartA
@@ -683,6 +702,7 @@ Module IaCodec
     End Sub
 
     ' The fields of a reply, from the opcode it answers and its code (applayer.mjs renderReply).
+    [MustBeQualified]
     Public Sub AddReplyFields(ByVal item As IaCodecItem)
         Dim pl() As Byte = item.Payload
         Dim n As Long = ByteCount(pl)
@@ -732,6 +752,7 @@ Module IaCodec
     End Sub
 
     ' The fields of a push (applayer.mjs renderPush).
+    [MustBeQualified]
     Public Sub AddPushFields(ByVal item As IaCodecItem)
         Dim pl() As Byte = item.Payload
         Dim n As Long = ByteCount(pl)
@@ -792,6 +813,7 @@ Module IaCodec
     ' --- JSON items ----------------------------------------------------------------------
 
     ' The kind, name and id of a JSON object on the language or debugger channel (applayer.mjs describeJson).
+    [MustBeQualified]
     Public Sub DescribeJson(ByVal item As IaCodecItem)
         Dim doc As IaValue = item.JsonDoc
         item.JsonKindName = "object"
@@ -859,6 +881,7 @@ Module IaCodec
     ' A request frame: u8 op, i32 requestId, then the body the shape lays out from the parts.
     ' i and j are used by iaShI32Raw and iaShIJAB; a by iaShAB and iaShIJAB; b by every shape but iaShNone.
     ' Each of a and b may be an uninitialised or zero-length array.
+    [MustBeQualified]
     Public Function BuildRequest(ByVal op As Long, ByVal requestId As Long, ByVal shape As Long, ByVal i As Long, ByVal j As Long, ByRef a() As Byte, ByRef b() As Byte) As Byte()
         Dim na As Long = ByteCount(a)
         Dim nb As Long = ByteCount(b)
@@ -899,6 +922,7 @@ Module IaCodec
     End Function
 
     ' The frame a decoded client request came from.
+    [MustBeQualified]
     Public Function EncodeRequest(ByVal item As IaCodecItem) As Byte()
         Dim a() As Byte = item.PartA
         Dim b() As Byte = item.PartB
@@ -906,12 +930,14 @@ Module IaCodec
     End Function
 
     ' A language or debugger client message: the JSON text as UTF-8, as the page sends it.
+    [MustBeQualified]
     Public Function BuildJson(ByVal doc As IaValue) As Byte()
         Return StringToUtf8(IaJson.Serialize(doc))
     End Function
 
     ' The page's textDocument/didChangeV2: ":<utf8 length of the JSON>,<JSON><raw text>", where the
     ' JSON holds "contentChanges":"" and the document text follows it unescaped.
+    [MustBeQualified]
     Public Function BuildDidChangeV2(ByVal doc As IaValue, ByVal text As String) As Byte()
         Dim j() As Byte = StringToUtf8(IaJson.Serialize(doc))
         Dim head() As Byte = StringToUtf8(":" & CStr(ByteCount(j)) & ",")
@@ -928,6 +954,7 @@ Module IaCodec
     End Function
 
     ' The frame a decoded client item came from (a binary request or a JSON message).
+    [MustBeQualified]
     Public Function EncodeItem(ByVal item As IaCodecItem) As Byte()
         If item.Kind = iaCkRequest Then Return EncodeRequest(item)
         If item.HasAppended Then Return BuildDidChangeV2(item.JsonDoc, item.Appended)

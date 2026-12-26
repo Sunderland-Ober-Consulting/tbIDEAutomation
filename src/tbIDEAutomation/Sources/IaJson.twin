@@ -406,14 +406,19 @@ Module IaJson
     End Enum
 
     ' The error a parse raises on text that is not JSON.
-    Public Const ParseError As Long = vbObjectError + 3100
+    [MustBeQualified]
+    Public Property Get ParseError() As Long
+        Return vbObjectError + 3100
+    End Property
 
+    [MustBeQualified]
     Public Function NewNull() As IaValue
         Dim v As New IaValue
         v.Kind = iaNull
         Return v
     End Function
 
+    [MustBeQualified]
     Public Function NewBool(ByVal b As Boolean) As IaValue
         Dim v As New IaValue
         v.Kind = iaBool
@@ -421,6 +426,7 @@ Module IaJson
         Return v
     End Function
 
+    [MustBeQualified]
     Public Function NewString(ByVal s As String) As IaValue
         Dim v As New IaValue
         v.Kind = iaString
@@ -428,6 +434,7 @@ Module IaJson
         Return v
     End Function
 
+    [MustBeQualified]
     Public Function NewInt(ByVal i As LongLong) As IaValue
         Dim v As New IaValue
         v.Kind = iaNumber
@@ -439,6 +446,7 @@ Module IaJson
     End Function
 
     ' A Double that is a whole number below 10^15 is written as an integer, as JSON.stringify writes it.
+    [MustBeQualified]
     Public Function NewDouble(ByVal d As Double) As IaValue
         If d = Int(d) And Abs(d) < 1E+15 Then Return NewInt(CLngLng(d))
         Dim v As New IaValue
@@ -449,6 +457,7 @@ Module IaJson
     End Function
 
     ' A number from its text as the grammar read it.
+    [MustBeQualified]
     Public Function NewNumberFromText(ByVal text As String, ByVal isInt As Boolean) As IaValue
         Dim v As New IaValue
         v.Kind = iaNumber
@@ -465,12 +474,14 @@ Module IaJson
         Return v
     End Function
 
+    [MustBeQualified]
     Public Function NewArray() As IaValue
         Dim v As New IaValue
         v.Kind = iaArray
         Return v
     End Function
 
+    [MustBeQualified]
     Public Function NewObject() As IaValue
         Dim v As New IaValue
         v.Kind = iaObject
@@ -478,12 +489,14 @@ Module IaJson
     End Function
 
     ' Raises ParseError on text that is not JSON.
+    [MustBeQualified]
     Public Function Parse(ByVal text As String) As IaValue
         Dim parser As New IaParser
         Return parser.ParseDocument(text)
     End Function
 
     ' False, with what is wrong in problem, on text that is not JSON.
+    [MustBeQualified]
     Public Function TryParse(ByVal text As String, ByRef v As IaValue, ByRef problem As String) As Boolean
         On Error GoTo Bad
         Set v = Parse(text)
@@ -496,12 +509,14 @@ Module IaJson
         TryParse = False
     End Function
 
+    [MustBeQualified]
     Public Function Serialize(ByVal v As IaValue) As String
         Dim b As New IaBuf
         WriteValue b, v
         Return b.Value()
     End Function
 
+    [MustBeQualified]
     Public Function Quote(ByVal s As String) As String
         Dim b As New IaBuf
         WriteString b, s

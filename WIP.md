@@ -34,9 +34,13 @@ to the page; none of that survives the move. This repository holds:
   `[A]` item has a call, or a stated reason why it needs none.
 - **`src/tbIDEAutomation/`**: the library, a twinBASIC package (`Package TWINPACK`), kept as the
   unpacked project tree (`Settings`, `Sources/*.twin`). Its `.twinproj` and `.twinpack` are built,
-  never committed. Every public name starts with `Ia`, so that a project that compiles the sources
-  in beside its own (tblaunch) meets none of its own names: a module's public names are global to
-  a project.
+  never committed. Every name the library makes global starts with `Ia`, so that a project that
+  compiles the sources in beside its own (tblaunch) meets none of its own names: a module's public
+  names are global to a project, and a parameter or local named like a global is error TB5134.
+  A module member without the prefix is `[MustBeQualified]`, so that callers write
+  `<module>.<member>`; a constant without it is a `[MustBeQualified]` `Property Get`, since the
+  attribute does not apply to a `Const`. `tools/check-names.mjs` and the `test/clash` project
+  check both in the unit job.
 - **`test/unit/`**: the library's unit tests, a project of its own whose `tBLaunch.json` includes
   the library's sources, so that the package holds no test. Its `[TestCase]` Subs run with
   `tblaunch run --tests`.

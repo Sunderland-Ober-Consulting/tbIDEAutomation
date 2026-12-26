@@ -81,8 +81,14 @@
 ' test.responseHeld; HoldNext holds the next messages of a channel, whatever they are. A held
 ' message is still decoded at once: the rounds count it when it comes, not when it is released.
 '
-' Not yet: the tap (compiler.request and compiler.response), the edit versions and
-' language.pending (SPEC.md section 5.8), compiler.licence and compiler.services.
+' The tap (SPEC.md section 5.9, capability compiler.tap): the followed compiler's requests and
+' their answers, as compiler.request and compiler.response, built only while the client is
+' subscribed to them. compiler.request's ms is the clock's time the IDE sent it;
+' compiler.response's is the time from its request. tapDetail adds the request's params and the
+' answer's body: the JSON member on language and debugger, base64 of the body on root and fs.
+'
+' Not yet: the edit versions and language.pending (SPEC.md section 5.8), compiler.licence and
+' compiler.services.
 
 Module IaCompiler
     ' The compiler's channels: root, then the order of the Initialize reply's ports.
@@ -190,6 +196,7 @@ Class IaCompilerLink
     Private mLastEndedMs As Double
     Private mLastPid As Long            ' the compiler of the latest compile.ended
     Private mLastHow As IaSettleState
+    Private mTapDetail As Boolean
 
     Public Sub New(ByVal feed As IaCompilerFeed)
         Set mFeed = feed
@@ -224,6 +231,7 @@ Class IaCompilerLink
         mCompilers.Add Array(pid, isMain, nowMs, -1#, False, ""), k
         mOrder.Add pid
         If isMain Then Follow pid
+        ViewChanged
     End Sub
 
     ' A compiler process ended. requested is true when the IDE ended it (a restart, a change of
@@ -244,6 +252,7 @@ Class IaCompilerLink
             mInRound = False
             mDueMs = -1
         End If
+        ViewChanged
     End Sub
 
     ' A connection of the IDE to a compiler's channel opened. conn is the transport's number for
@@ -293,7 +302,10 @@ Class IaCompilerLink
         On Error GoTo Failed
         For i = 0 To n - 1
             Set it = x.Decoder.ItemAt(i)
-            If it.Channel = iaChLanguage And it.Kind = iaCkJson And it.JsonKindName = "req" Then NoteRequest x, it
+            If IsRequest(it) Then
+                NoteRequest x, it, nowMs
+                If Followed(x.Pid) Then TapRequest nowMs, it
+            End If
         Next
         x.Decoder.Clear
         Exit Sub
@@ -316,10 +328,12 @@ Class IaCompilerLink
             Dim it As IaCodecItem
             Dim method As String
             Dim isAnswer As Boolean
+            Dim pend As IaLinkPending
             On Error GoTo Failed
             For i = 0 To n - 1
                 Set it = x.Decoder.ItemAt(i)
-                method = AnswerMethod(x, it, isAnswer)
+                method = AnswerMethod(x, it, isAnswer, pend)
+                If isAnswer And Followed(x.Pid) Then TapResponse nowMs, it, method, pend
                 If isAnswer And Not hold Then
                     If TakeMethodHold(x.Channel, method) Then
                         hold = True
@@ -564,7 +578,8 @@ Class IaCompilerLink
     End Function
 
     ' The connections open, in the order they opened, as an array of
-    ' {conn, pid, channel, fromIde, fromCompiler, skipped, held}.
+    ' {conn, pid, channel, fromIde, fromCompiler, skipped, held, failures}: failures counts the
+    ' messages whose handling failed in the link (after five a connection is not decoded).
     Public Function Connections() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Dim x As IaLinkConn
@@ -578,6 +593,7 @@ Class IaCompilerLink
             o.SetMember "fromCompiler", IaJson.NewInt(x.FromCompiler)
             o.SetMember "skipped", IaJson.NewInt(x.Skipped)
             o.SetMember "held", IaJson.NewInt(x.Held)
+            o.SetMember "failures", IaJson.NewInt(x.Failures)
             a.AddItem o
         Next
         Return a
@@ -607,30 +623,141 @@ Class IaCompilerLink
         If x.Failures >= MAX_FAILURES Then Set x.Decoder = Nothing
     End Sub
 
-    ' A language request from the IDE: its answer carries only its id.
-    Private Sub NoteRequest(ByVal x As IaLinkConn, ByVal it As IaCodecItem)
-        Dim k As String = "i" & it.IdText
+    ' A request of the IDE's: a root or fs request, a language or debugger "req".
+    Private Function IsRequest(ByVal it As IaCodecItem) As Boolean
+        If Not it.FromClient Then Return False
+        If it.Kind = iaCkRequest Then Return True
+        Return it.Kind = iaCkJson And it.JsonKindName = "req"
+    End Function
+
+    ' The key of a request or of its answer on a connection: the requestId on root and fs, the
+    ' id on language, seq and request_seq on debugger.
+    Private Function RequestKey(ByVal it As IaCodecItem) As String
+        If it.Kind = iaCkRequest Or it.Kind = iaCkReply Then Return "i" & it.RequestId
+        Return "i" & it.IdText
+    End Function
+
+    ' A request from the IDE, kept until its answer: its method (a language answer carries only
+    ' its id) and when it was sent.
+    Private Sub NoteRequest(ByVal x As IaLinkConn, ByVal it As IaCodecItem, ByVal nowMs As Double)
+        Dim k As String = RequestKey(it)
         If Has(x.Requests, k) Then x.Requests.Remove k
         If x.Requests.Count >= MAX_REQUESTS Then x.Requests.Remove 1
-        x.Requests.Add it.Name, k
+        Dim p As New IaLinkPending
+        p.Method = it.Name
+        p.SentMs = nowMs
+        x.Requests.Add p, k
     End Sub
 
-    ' The method an item from the compiler answers, with isAnswer true; "" and false for an item
-    ' that answers nothing (a push, an event, a notification, a request of the compiler's).
-    Private Function AnswerMethod(ByVal x As IaLinkConn, ByVal it As IaCodecItem, ByRef isAnswer As Boolean) As String
+    ' The method an item from the compiler answers, with isAnswer true and its request in pend
+    ' (Nothing when the link did not see it); "" and false for an item that answers nothing (a
+    ' push, an event, a notification, a request of the compiler's).
+    Private Function AnswerMethod(ByVal x As IaLinkConn, ByVal it As IaCodecItem, ByRef isAnswer As Boolean, _
+            ByRef pend As IaLinkPending) As String
         isAnswer = False
+        Set pend = Nothing
         If it.Kind = iaCkReply Then
             isAnswer = True
-            Return it.Name
+        ElseIf it.Kind = iaCkJson And it.JsonKindName = "resp" Then
+            isAnswer = True
+        Else
+            Return ""
         End If
-        If it.Kind <> iaCkJson Or it.JsonKindName <> "resp" Then Return ""
-        isAnswer = True
-        If it.Channel = iaChDebugger Then Return it.Name
-        Dim k As String = "i" & it.IdText
-        If Not Has(x.Requests, k) Then Return ""
-        Dim m As String = x.Requests(k)
-        x.Requests.Remove k
-        Return m
+        Dim k As String = RequestKey(it)
+        If Has(x.Requests, k) Then
+            Set pend = x.Requests(k)
+            x.Requests.Remove k
+        End If
+        ' root, fs and debugger answers name their method themselves
+        If it.Kind = iaCkReply Or it.Channel = iaChDebugger Then Return it.Name
+        If pend Is Nothing Then Return ""
+        Return pend.Method
+    End Function
+
+    ' ---- the tap (SPEC.md section 5.9, capability compiler.tap) ------------------------------
+
+    ' Whether compiler.request's params and compiler.response's body are given
+    ' (compiler.tapDetail).
+    Public Property Get TapDetail() As Boolean
+        Return mTapDetail
+    End Property
+
+    Public Property Let TapDetail(ByVal on_ As Boolean)
+        mTapDetail = on_
+    End Property
+
+    Private Function Tapping(ByVal name As String) As Boolean
+        If mServer Is Nothing Then Return False
+        Return mServer.Subscribed(name)
+    End Function
+
+    ' compiler.request: {channel, id, method, ms, params?}; ms is the clock's time it was sent.
+    Private Sub TapRequest(ByVal nowMs As Double, ByVal it As IaCodecItem)
+        If Not Tapping("compiler.request") Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "channel", IaJson.NewString(IaChannelName(it.Channel))
+        p.SetMember "id", RequestIdValue(it)
+        p.SetMember "method", IaJson.NewString(it.Name)
+        p.SetMember "ms", IaJson.NewInt(CLngLng(nowMs))
+        If mTapDetail Then p.SetMember "params", Detail(it, "params", "arguments")
+        Emit "compiler.request", p
+    End Sub
+
+    ' compiler.response: {channel, id, ok, ms, body?}; ms is the time from its request, -1 when
+    ' the link did not see the request. ok: a root or fs reply's code is 0, a language answer has
+    ' no error, a debugger answer's success is true.
+    Private Sub TapResponse(ByVal nowMs As Double, ByVal it As IaCodecItem, ByVal method As String, ByVal pend As IaLinkPending)
+        If Not Tapping("compiler.response") Then Exit Sub
+        Dim ok As Boolean
+        If it.Kind = iaCkReply Then
+            ok = it.Code = 0
+        ElseIf it.Channel = iaChLanguage Then
+            ok = Not it.JsonDoc.Has("error")
+        Else
+            Dim sv As IaValue = it.JsonDoc.Member("success")
+            If Not sv Is Nothing Then ok = sv.Kind = iaBool And sv.BoolValue
+        End If
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "channel", IaJson.NewString(IaChannelName(it.Channel))
+        p.SetMember "id", AnswerId(it)
+        p.SetMember "ok", IaJson.NewBool(ok)
+        If pend Is Nothing Then
+            p.SetMember "ms", IaJson.NewInt(-1)
+        Else
+            p.SetMember "ms", IaJson.NewInt(CLngLng(nowMs - pend.SentMs))
+        End If
+        If mTapDetail Then
+            ' a language answer with an error gives the error (And does not stop at False: nested)
+            Dim body As IaValue = Nothing
+            If it.Channel = iaChLanguage And it.Kind = iaCkJson Then
+                If it.JsonDoc.Has("error") Then Set body = it.JsonDoc.Member("error")
+            End If
+            If body Is Nothing Then Set body = Detail(it, "result", "body")
+            p.SetMember "body", body
+        End If
+        Emit "compiler.response", p
+    End Sub
+
+    Private Function RequestIdValue(ByVal it As IaCodecItem) As IaValue
+        If it.Kind = iaCkRequest Then Return IaJson.NewInt(it.RequestId)
+        Return AnswerId(it)
+    End Function
+
+    ' The detail of an item: its JSON member (languageKey on language, debuggerKey on debugger),
+    ' or null when it has none; on root and fs its body as base64.
+    Private Function Detail(ByVal it As IaCodecItem, ByVal languageKey As String, ByVal debuggerKey As String) As IaValue
+        If it.Kind = iaCkJson Then
+            Dim k As String = languageKey
+            If it.Channel = iaChDebugger Then k = debuggerKey
+            Dim v As IaValue = it.JsonDoc.Member(k)
+            If v Is Nothing Then Return IaJson.NewNull()
+            Return v
+        End If
+        ' a copy: a field of an object passed ByRef is not the array itself
+        Dim b() As Byte = it.Payload
+        Dim n As Long = IaCodec.ByteCount(b)
+        If n = 0 Then Return IaJson.NewString("")
+        Return IaJson.NewString(IaBase64.Encode(b, n))
     End Function
 
     Private Function AnswerId(ByVal it As IaCodecItem) As IaValue
@@ -750,6 +877,7 @@ Class IaCompilerLink
         p.SetMember "seq", IaJson.NewInt(mSeq)
         p.SetMember "pid", PidValue(mFollow)
         Emit "compile.started", p
+        ViewChanged
     End Sub
 
     Private Sub OnPublished(ByVal nowMs As Double, ByVal uri As String, ByVal params As IaValue)
@@ -807,6 +935,7 @@ Class IaCompilerLink
         mLastEndedMs = nowMs
         mLastPid = mFollow
         Emit "compile.ended", p
+        ViewChanged
     End Sub
 
     ' The problems of the files the IDE has a node for, in the order of their first publish, and
@@ -920,6 +1049,12 @@ Class IaCompilerLink
         mServer.Emit name, params
     End Sub
 
+    ' compiler.get's data has changed: a compiler started or ended, a compile began or ended.
+    Private Sub ViewChanged()
+        If mServer Is Nothing Then Exit Sub
+        mServer.Changed "compiler.get"
+    End Sub
+
     ' ---- helpers ------------------------------------------------------------------------------
 
     Private Function Conn_(ByVal conn As Long, ByVal where As String) As IaLinkConn
@@ -961,7 +1096,14 @@ Class IaLinkConn
     Public Held As Long
     Public Failures As Long
     Public Decoder As IaCodecDecoder   ' Nothing on formImage and liveBackup, and after MAX_FAILURES
-    Public Requests As Collection      ' language: the method of each request not yet answered, by "i" & its id
+    Public Requests As Collection      ' the IDE's requests not yet answered: IaLinkPending, by RequestKey
+End Class
+
+' A request of the IDE's not yet answered.
+[COMCreatable(False)]
+Class IaLinkPending
+    Public Method As String
+    Public SentMs As Double
 End Class
 
 ' A hold by method (test.holdResponse).

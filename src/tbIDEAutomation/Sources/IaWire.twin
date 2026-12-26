@@ -53,38 +53,120 @@ Module IaWire
     End Enum
 
     ' SPEC.md section 10: the protocol version this library speaks.
-    Public Const ProtocolMajor As Long = 1
-    Public Const ProtocolMinor As Long = 0
+    [MustBeQualified]
+    Public Property Get ProtocolMajor() As Long
+        Return 1
+    End Property
+    [MustBeQualified]
+    Public Property Get ProtocolMinor() As Long
+        Return 0
+    End Property
     ' SPEC.md, "Conventions": a request's timeout when it gives none.
-    Public Const DefaultTimeoutMs As Long = 30000
+    [MustBeQualified]
+    Public Property Get DefaultTimeoutMs() As Long
+        Return 30000
+    End Property
 
     ' SPEC.md section 2.1.
-    Public Const ErrInvalidParams As String = "invalidParams"
-    Public Const ErrUnknownMethod As String = "unknownMethod"
-    Public Const ErrUnsupported As String = "unsupported"
-    Public Const ErrBusy As String = "busy"
-    Public Const ErrTimeout As String = "timeout"
-    Public Const ErrNotReady As String = "notReady"
-    Public Const ErrNoSuchElement As String = "noSuchElement"
-    Public Const ErrAmbiguous As String = "ambiguous"
-    Public Const ErrStale As String = "stale"
-    Public Const ErrNotVisible As String = "notVisible"
-    Public Const ErrZeroSize As String = "zeroSize"
-    Public Const ErrCovered As String = "covered"
-    Public Const ErrLandedElsewhere As String = "landedElsewhere"
-    Public Const ErrNoProject As String = "noProject"
-    Public Const ErrDialogOpen As String = "dialogOpen"
-    Public Const ErrCompilerDown As String = "compilerDown"
-    Public Const ErrNotIdle As String = "notIdle"
-    Public Const ErrUnknownCommand As String = "unknownCommand"
-    Public Const ErrDisabled As String = "disabled"
-    Public Const ErrLicencePending As String = "licencePending"
-    Public Const ErrUiLocked As String = "uiLocked"
-    Public Const ErrForbidden As String = "forbidden"
-    Public Const ErrRefused As String = "refused"
-    Public Const ErrWebRefused As String = "webRefused"
+    [MustBeQualified]
+    Public Property Get ErrInvalidParams() As String
+        Return "invalidParams"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrUnknownMethod() As String
+        Return "unknownMethod"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrUnsupported() As String
+        Return "unsupported"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrBusy() As String
+        Return "busy"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrTimeout() As String
+        Return "timeout"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrNotReady() As String
+        Return "notReady"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrNoSuchElement() As String
+        Return "noSuchElement"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrAmbiguous() As String
+        Return "ambiguous"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrStale() As String
+        Return "stale"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrNotVisible() As String
+        Return "notVisible"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrZeroSize() As String
+        Return "zeroSize"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrCovered() As String
+        Return "covered"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrLandedElsewhere() As String
+        Return "landedElsewhere"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrNoProject() As String
+        Return "noProject"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrDialogOpen() As String
+        Return "dialogOpen"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrCompilerDown() As String
+        Return "compilerDown"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrNotIdle() As String
+        Return "notIdle"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrUnknownCommand() As String
+        Return "unknownCommand"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrDisabled() As String
+        Return "disabled"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrLicencePending() As String
+        Return "licencePending"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrUiLocked() As String
+        Return "uiLocked"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrForbidden() As String
+        Return "forbidden"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrRefused() As String
+        Return "refused"
+    End Property
+    [MustBeQualified]
+    Public Property Get ErrWebRefused() As String
+        Return "webRefused"
+    End Property
 
     ' Reads one line. Unknown members are ignored (SPEC.md section 2).
+    [MustBeQualified]
     Public Function ReadRequest(ByVal line As String, ByRef req As IaRequest) As IaLineKind
         Set req = New IaRequest
         Set req.Id = IaJson.NewNull()
@@ -127,6 +209,7 @@ Module IaWire
     End Function
 
     ' The answer to a bad request, as ReadRequest described it.
+    [MustBeQualified]
     Public Function BadRequestLine(ByVal req As IaRequest) As String
         Dim data As IaValue = IaJson.NewObject()
         data.SetMember "member", IaJson.NewString(req.ProblemMember)
@@ -134,6 +217,7 @@ Module IaWire
     End Function
 
     ' {id, result}. id Nothing is a JSON null; result Nothing is an empty object.
+    [MustBeQualified]
     Public Function ResultLine(ByVal id As IaValue, ByVal result As IaValue) As String
         Dim a As IaValue = IaJson.NewObject()
         If id Is Nothing Then Set id = IaJson.NewNull()
@@ -144,6 +228,7 @@ Module IaWire
     End Function
 
     ' {id, error: {code, message, data?}}. data Nothing leaves data out.
+    [MustBeQualified]
     Public Function ErrorLine(ByVal id As IaValue, ByVal code As String, ByVal message As String, _
             Optional ByVal data As IaValue = Nothing) As String
         Dim e As IaValue = IaJson.NewObject()

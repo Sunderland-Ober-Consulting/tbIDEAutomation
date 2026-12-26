@@ -1,5 +1,6 @@
 ' wait.idle: the conditions, the quiet time, the timeout, and its params (SPEC.md sections 5.15
-' and 6). The compiler condition with a compiler link is in CompilerTests.
+' and 6); wait.event, wait.frames and wait.change, and the views' versions. The compiler
+' condition with a compiler link is in CompilerTests.
 
 [TestFixture]
 Module IdleTests
@@ -20,7 +21,7 @@ Module IdleTests
         Kit.Clock.Now = 1089
         Kit.Server.Tick
         Assert.Strict.AreEqual lines, Kit.Sink.Count
-        Assert.Strict.IsTrue Kit.Server.WaitingIdle
+        Assert.Strict.IsTrue Kit.Server.Waiting
         ' a break: the condition held again only from 1050
         Kit.Backend.SetIdle "ui", 1050
         Kit.Clock.Now = 1100
@@ -29,7 +30,7 @@ Module IdleTests
         Kit.Clock.Now = 1150
         Kit.Server.Tick
         Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
-        Assert.Strict.IsFalse Kit.Server.WaitingIdle
+        Assert.Strict.IsFalse Kit.Server.Waiting
     End Sub
 
     [TestCase]
@@ -39,7 +40,7 @@ Module IdleTests
         Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""for"":[""ui"",""io""],""timeout"":500}}"
         Kit.Clock.Now = 1499
         Kit.Server.Tick
-        Assert.Strict.IsTrue Kit.Server.WaitingIdle
+        Assert.Strict.IsTrue Kit.Server.Waiting
         Kit.Clock.Now = 1500
         Kit.Server.Tick
         Assert.Strict.AreEqual "{""id"":1,""result"":{""idle"":false,""frame"":0,""pending"":[""io""]}}", Kit.Sink.LastLine
@@ -81,7 +82,7 @@ Module IdleTests
         Assert.Strict.AreEqual "invalidParams", Kit.LastCode
         Kit.Send "{""id"":4,""method"":""wait.idle"",""params"":{""quietMs"":1.5}}"
         Assert.Strict.AreEqual "invalidParams", Kit.LastCode
-        Assert.Strict.IsFalse Kit.Server.WaitingIdle
+        Assert.Strict.IsFalse Kit.Server.Waiting
     End Sub
 
     [TestCase]
@@ -90,5 +91,129 @@ Module IdleTests
         Assert.Strict.IsFalse Kit.Server.Ready
         Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""quietMs"":0}}"
         Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+    End Sub
+    [TestCase]
+    Public Sub WaitEvent_AnswersWithTheNextEventSubscribedOrNot()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.event"",""params"":{""event"":""compile.ended""}}"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Dim p As IaValue = IaJson.Parse("{""seq"":3}")
+        Kit.Server.Emit "compile.started", p
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Server.Emit "compile.ended", p
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""event"":""compile.ended"",""params"":{""seq"":3}}}", Kit.Sink.LastLine
+        Assert.Strict.IsFalse Kit.Server.Waiting
+        ' ready is an event too
+        Kit.Send "{""id"":2,""method"":""wait.event"",""params"":{""event"":""ready""}}"
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual """ready""", Kit.Field(Kit.Sink.LastLine, "result.event")
+    End Sub
+
+    [TestCase]
+    Public Sub WaitEvent_TheTimeoutAnswersTimedOut()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.event"",""params"":{""event"":""ui.frame"",""timeout"":50}}"
+        Kit.Clock.Now = 1050
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""timedOut"":true}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""wait.event"",""params"":{""event"":""nothing.atAll""}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":3,""method"":""wait.event""}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+    End Sub
+
+    [TestCase]
+    Public Sub WaitFrames_CountsFromTheRequest()
+        Kit.Begin
+        Kit.Backend.FrameCount = 10
+        Kit.Send "{""id"":1,""method"":""wait.frames"",""params"":{""count"":2}}"
+        Kit.Backend.FrameCount = 11
+        Kit.Server.Emit "ui.frame", IaJson.Parse("{""n"":11}")
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Backend.FrameCount = 12
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""frame"":12}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""wait.frames"",""params"":{""count"":0}}"
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""frame"":12}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitFrames_TheTimeoutIsTheTimeoutError()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.frames"",""params"":{""count"":1,""timeout"":20}}"
+        Kit.Clock.Now = 1020
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode
+        Assert.Strict.IsFalse Kit.Server.Waiting
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Send "{""id"":2,""method"":""wait.frames"",""params"":{""count"":-1}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+    End Sub
+
+    [TestCase]
+    Public Sub Views_VersionsGrowByOneEach()
+        Kit.Begin
+        Assert.Strict.AreEqual 0^, Kit.Server.Version("dialog.list")
+        Kit.Server.Changed "dialog.list"
+        Kit.Server.Changed "dialog.list"
+        Kit.Server.Changed "problems.get"
+        Assert.Strict.AreEqual 2^, Kit.Server.Version("dialog.list")
+        Assert.Strict.AreEqual 1^, Kit.Server.Version("problems.get")
+        Dim raised As Boolean
+        On Error Resume Next
+        Kit.Server.Changed "editor.replace"
+        raised = Err.Number <> 0
+        On Error GoTo 0
+        Assert.Strict.IsTrue raised
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_AnswersOnTheFirstChange()
+        Kit.Begin
+        Kit.Server.Changed "dialog.list"
+        ' from an older version: at once
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""dialog.list"",""from"":0}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":1,""changed"":true}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""wait.change"",""params"":{""view"":""dialog.list"",""from"":1}}"
+        Kit.Server.Changed "layout.get"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Server.Changed "dialog.list"
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""version"":2,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_WithQuietMsWaitsUntilTheViewRests()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""dialog.list"",""from"":0,""quietMs"":100}}"
+        Kit.Clock.Now = 1050
+        Kit.Server.Changed "dialog.list"
+        Kit.Clock.Now = 1100
+        Kit.Server.Changed "dialog.list"
+        Kit.Clock.Now = 1199
+        Kit.Server.Tick
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Clock.Now = 1200
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":2,""changed"":true}}", Kit.Sink.LastLine
+        ' a view that rests from the start: unchanged
+        Kit.Send "{""id"":2,""method"":""wait.change"",""params"":{""view"":""dialog.list"",""from"":2,""quietMs"":50}}"
+        Kit.Clock.Now = 1250
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""version"":2,""changed"":false}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_TheTimeoutAnswersUnchanged()
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""timeout"":30}}"
+        Kit.Clock.Now = 1030
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":0,""changed"":false}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""wait.change"",""params"":{""view"":""editor.replace"",""from"":0}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Kit.Send "{""id"":3,""method"":""wait.change"",""params"":{""view"":""dialog.list""}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
     End Sub
 End Module

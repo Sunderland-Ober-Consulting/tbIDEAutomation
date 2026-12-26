@@ -1,0 +1,95 @@
+' The library beside names of its own, as tblaunch has them (its Codec, Json, Base64 and
+' CompilerIdle modules): `tblaunch compile test\clash` succeeds only while every member of the
+' library's modules that is not Ia-prefixed is MustBeQualified. A name that two modules make
+' global compiles, and so do a module's parameters and locals named like it; a class method's
+' parameter named like it does not: TB5134, duplicate definition in the current scope, as
+' tblaunch's build met it. So this module makes each of these names global, as the library's
+' would be, and ClashUser has such parameters. Taking MustBeQualified off IaCodec.Slice and
+' ByteCount makes this project fail at ClashUser.Count.
+
+Module Clash
+    Public Function ByteCount() As Long
+        Return 0
+    End Function
+
+    Public Function Slice() As Long
+        Return 0
+    End Function
+
+    Public Function Encode() As Long
+        Return 0
+    End Function
+
+    Public Function IdleState() As Long
+        Return 0
+    End Function
+
+    Public Function NewObject() As Long
+        Return 0
+    End Function
+
+    Public Function Serialize() As Long
+        Return 0
+    End Function
+
+    Public Function ErrTimeout() As Long
+        Return 0
+    End Function
+
+    Public Function IsEvent() As Long
+        Return 0
+    End Function
+
+    Public Function Frame() As Long
+        Return 0
+    End Function
+
+    Public Function TryDecode() As Long
+        Return 0
+    End Function
+
+    Public Function SameName() As Long
+        Return 0
+    End Function
+
+    Public Function ProtocolMajor() As Long
+        Return 0
+    End Function
+
+    Public Sub Main()
+        Dim ByteCount As Long = 0
+        Dim Slice As Long = 1
+        Dim Encode As Long = 2
+        Dim IdleState As Long = 3
+        Dim NewObject As Long = 4
+        Dim Serialize As Long = 5
+        Uses ByteCount, Slice, Encode, IdleState, NewObject, Serialize, 6, 7, 8, 9, 10, 11
+        Debug.Print IaJson.Serialize(IaJson.NewObject()) & IaWire.ErrTimeout & CStr(IaLibraryMajor)
+    End Sub
+
+    Private Sub Uses(ByVal ByteCount As Long, ByVal Slice As Long, ByVal Encode As Long, ByVal IdleState As Long, ByVal NewObject As Long, ByVal Serialize As Long, ByVal ErrTimeout As Long, ByVal IsEvent As Long, ByVal Frame As Long, ByVal TryDecode As Long, ByVal SameName As Long, ByVal ProtocolMajor As Long)
+        Debug.Print ByteCount
+        Debug.Print Slice
+        Debug.Print Encode
+        Debug.Print IdleState
+        Debug.Print NewObject
+        Debug.Print Serialize
+        Debug.Print ErrTimeout
+        Debug.Print IsEvent
+        Debug.Print Frame
+        Debug.Print TryDecode
+        Debug.Print SameName
+        Debug.Print ProtocolMajor
+    End Sub
+
+    Public Function Measure(ByRef data() As Byte) As Long
+        Dim ByteCount As Long = UBound(data) + 1
+        Return ByteCount + Slice()
+    End Function
+End Module
+
+Class ClashUser
+    Public Function Count(ByVal ByteCount As Long, ByVal Slice As Long) As Long
+        Return ByteCount + Slice
+    End Function
+End Class
