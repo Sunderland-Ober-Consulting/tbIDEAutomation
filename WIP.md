@@ -169,7 +169,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 3, protocol 1.0, every owner decision taken.
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.0, every owner decision taken.
 4. The library here, and the `WebViewBackend` in tblaunch.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP.

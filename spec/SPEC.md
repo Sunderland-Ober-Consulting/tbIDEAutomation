@@ -1,4 +1,4 @@
-# twinBASIC IDE automation protocol --- specification, draft 3
+# twinBASIC IDE automation protocol --- specification, draft 4
 
 The protocol an IDE offers so that a program can operate it, read it and take pictures of it
 without a person at the keyboard. It is written for the implementer of an IDE; the reasons for
@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 3, 2026-12-25, protocol version 1.0; every owner decision taken.** A member
+**Status: draft 4, 2026-12-26, protocol version 1.0; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
