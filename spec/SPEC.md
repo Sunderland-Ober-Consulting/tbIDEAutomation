@@ -283,7 +283,7 @@ Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuIte
        "comboBox" | "dialog" | "statusBar" | "statusField" | "splitter" | "scrollBar" | "tooltip" |
        "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "custom"
 Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
-             within?: Handle, visibleOnly?: boolean, nth?: int, last?: boolean }
+             within?: Handle, visibleFirst?: boolean, nth?: int, last?: boolean }
 Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
 CompilerEndpoint = { url: string, key?: string }  // the compiler's root channel, as the IDE connects to its own
 Item = { index: int, text: string, columns?: string[], visible: boolean, selected: boolean,
@@ -301,8 +301,14 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`.
 - **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's
   `file`, a list's `itemCount`, a tool window's `addin`.
-- A `Selector` with `text` matches the trimmed text exactly; `visibleOnly` (default true) takes
-  the matches on screen first; `nth` takes the n-th match (from 0), `last` the last.
+- A `Selector` matches an element when every member given holds: `id`, `role` and `name`
+  are equal, case included; `text` equals the element's text with the white space at both ends
+  removed, and `textStartsWith` begins it. `within` searches the descendants of that element,
+  not the element itself; without it the search covers the whole window. The matches are taken
+  in tree order (each element before its children, the children in the IDE's order), and with
+  `visibleFirst` (default true) the visible matches come first and the hidden ones after them,
+  each group in tree order. `nth` then picks the n-th of them (from 0) and `last` the last; the
+  two cannot both be given. A `within` whose element is gone is `stale`.
 
 ## 5. Domains
 
@@ -340,8 +346,8 @@ A request marked **A** is an action (section 2).
 | `element.describe {handle}` | `{ node: Node }` |
 | `element.tree {root?: Handle, depth?: int}` | `{ nodes: Node[], children: {[handle]: Handle[]} }` from the window or `root` |
 | `element.items {handle, from?: int, count?: int}` | `{ items: Item[], total: int, version }`: a list's or tree's items as data, drawn or not |
-| `element.bounds {handle}` | `{ bounds: Rect, visible: boolean, clipped: boolean }` |
-| `element.hitTest {x, y}` | `{ node: Node, path: Handle[] }`: the element at the point and its ancestors |
+| `element.bounds {handle}` | `{ bounds: Rect, visible: boolean, clipped: boolean }`: `clipped` is true when part of `bounds` lies outside the bounds of an ancestor, the window included |
+| `element.hitTest {x, y}` | `{ node: Node, path: Handle[] }`: the element at the point, then each ancestor out to the window; `invalidParams` for a point outside the window |
 | `element.scrollIntoView {handle}` **A** | `{ bounds }` |
 | `element.click {selector | handle, button?: "left" | "right" | "middle", clickCount?: int, modifiers?: Modifiers, waitMs?: int}` **A** | `{ node: Node, at: Point, landedOn: Node }` |
 | `element.hover {selector | handle}` **A** | `{ at: Point }` |

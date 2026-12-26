@@ -166,3 +166,175 @@ Class FakeClock
         Return Now
     End Function
 End Class
+
+' A backend with an element tree: FakeBackend's answers, and a tree the test builds.
+Class FakeTree
+    Implements IaIdeBackend
+    Implements IaElementTree
+
+    Public Inner As New FakeBackend
+    ' Raise an error from Children, as a backend that fails while the library searches.
+    Public FailChildren As Boolean
+    Private mRoot As Long
+    Private mLast As Long
+    ' By "h" & handle: the IaNode, its parent, its children (Longs), its items (IaItem).
+    Private mNodes As New Collection
+    Private mParents As New Collection
+    Private mKids As New Collection
+    Private mItems As New Collection
+
+    ' A new element under parentHandle (0 for the root), at the end of its children.
+    Public Function AddNode(ByVal parentHandle As Long, ByVal nodeId As String, ByVal nodeRole As String, _
+            Optional ByVal nodeText As String = "", Optional ByVal shown As Boolean = True, _
+            Optional ByVal atX As Double = 0, Optional ByVal atY As Double = 0, _
+            Optional ByVal width As Double = 0, Optional ByVal height As Double = 0) As IaNode
+        mLast = mLast + 1
+        Dim n As New IaNode
+        n.Handle = mLast
+        n.Id = nodeId
+        n.Role = nodeRole
+        n.Text = nodeText
+        n.Visible = shown
+        n.Bounds.SetTo atX, atY, width, height
+        mNodes.Add n, "h" & mLast
+        mParents.Add parentHandle, "h" & mLast
+        mKids.Add New Collection, "h" & mLast
+        If parentHandle = 0 Then
+            mRoot = mLast
+        Else
+            Dim k As Collection = mKids("h" & parentHandle)
+            k.Add mLast
+        End If
+        Return n
+    End Function
+
+    ' Destroys the element and everything under it.
+    Public Sub RemoveNode(ByVal h As Long)
+        Dim k As Collection = mKids("h" & h)
+        Do While k.Count > 0
+            RemoveNode k(1)
+        Loop
+        Dim p As Long = mParents("h" & h)
+        If p <> 0 Then
+            Dim pk As Collection = mKids("h" & p)
+            Dim i As Long
+            For i = pk.Count To 1 Step -1
+                If pk(i) = h Then pk.Remove i
+            Next
+        End If
+        mNodes.Remove "h" & h
+        mParents.Remove "h" & h
+        mKids.Remove "h" & h
+        If h = mRoot Then mRoot = 0
+    End Sub
+
+    ' Gives the element items, as element.items reads them.
+    Public Sub SetItems(ByVal h As Long, ByVal list As Collection)
+        mItems.Add list, "h" & h
+    End Sub
+
+    ' Whether the collection holds an item under the key, an object or not.
+    Private Function Has(ByVal col As Collection, ByVal key As String) As Boolean
+        On Error Resume Next
+        Dim isObj As Boolean = IsObject(col(key))
+        Has = Err.Number = 0
+        Err.Clear
+    End Function
+
+    Private Function IaElementTree_Root() As Long
+        Return mRoot
+    End Function
+
+    Private Function IaElementTree_Node(ByVal h As Long) As IaNode
+        If Not Has(mNodes, "h" & h) Then Return Nothing
+        Return mNodes("h" & h)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal h As Long) As Collection
+        If FailChildren Then Err.Raise 5, "FakeTree", "the fake fails Children"
+        Dim r As New Collection
+        If Not Has(mKids, "h" & h) Then Return r
+        Dim k As Variant
+        For Each k In mKids("h" & h)
+            r.Add k
+        Next
+        Return r
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal h As Long) As Long
+        If Not Has(mParents, "h" & h) Then Return 0
+        Return mParents("h" & h)
+    End Function
+
+    ' The innermost visible element at the point, the last child drawn on top.
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        If mRoot = 0 Then Return 0
+        Dim n As IaNode = mNodes("h" & mRoot)
+        If Not n.Bounds.HoldsPoint(atX, atY) Then Return 0
+        Dim at As Long = mRoot
+        Dim found As Boolean
+        Dim k As Collection
+        Dim i As Long
+        Do
+            found = False
+            Set k = mKids("h" & at)
+            For i = k.Count To 1 Step -1
+                Set n = mNodes("h" & k(i))
+                If n.Visible And n.Bounds.HoldsPoint(atX, atY) Then
+                    at = n.Handle
+                    found = True
+                    Exit For
+                End If
+            Next
+        Loop While found
+        Return at
+    End Function
+
+    Private Function IaElementTree_Items(ByVal h As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        If Not Has(mItems, "h" & h) Then Return Nothing
+        Dim all_ As Collection = mItems("h" & h)
+        total = all_.Count
+        Dim r As New Collection
+        Dim i As Long
+        For i = first + 1 To all_.Count
+            If limit >= 0 And r.Count >= limit Then Exit For
+            r.Add all_(i)
+        Next
+        Return r
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

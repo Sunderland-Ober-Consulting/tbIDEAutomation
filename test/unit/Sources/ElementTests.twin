@@ -1,0 +1,339 @@
+' The element domain over a backend's tree (SPEC.md sections 4 and 5.2): selectors, find,
+' describe, tree, items, bounds, hitTest and element.wait.
+
+[TestFixture]
+Module ElementTests
+    ' The tree every test starts from:
+    '   1 window main                   0,0 800x600
+    '     2 toolbar toolbar             0,0 800x30
+    '       3 button toolbar.build      "Build" 10,5 50x20
+    '       4 button toolbar.run        " Run " 70,5 50x20
+    '     5 panel panel.problems        0,400 800x200
+    '       6 list                      0,400 800x200
+    '         7 listItem "Row A"        hidden, 0,380 800x20 (scrolled out)
+    '         8 listItem "Row A"        0,420 800x20
+    '         9 listItem "Row B"        0,440 800x20
+    Private Hidden As IaNode
+
+    Private Sub Build(Optional ByVal served As String = "", Optional ByVal ready As Boolean = True)
+        Kit.BeginTree served, ready
+        Dim t As FakeTree = Kit.TreeFake
+        t.AddNode 0, "main", "window", "", True, 0, 0, 800, 600
+        t.AddNode 1, "toolbar", "toolbar", "", True, 0, 0, 800, 30
+        t.AddNode 2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20
+        t.AddNode 2, "toolbar.run", "button", " Run ", True, 70, 5, 50, 20
+        t.AddNode 1, "panel.problems", "panel", "", True, 0, 400, 800, 200
+        t.AddNode 5, "panel.problems/list[0]", "list", "", True, 0, 400, 800, 200
+        Set Hidden = t.AddNode(6, "panel.problems/list[0]/listItem[0]", "listItem", "Row A", False, 0, 380, 800, 20)
+        t.AddNode 6, "panel.problems/list[0]/listItem[1]", "listItem", "Row A", True, 0, 420, 800, 20
+        t.AddNode 6, "panel.problems/list[0]/listItem[2]", "listItem", "Row B", True, 0, 440, 800, 20
+    End Sub
+
+    ' The handles of the last answer's result.nodes, joined by commas.
+    Private Function Handles() As String
+        Dim v As IaValue = IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("nodes")
+        Dim s As String
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If i > 0 Then s = s & ","
+            s = s & v.ItemAt(i).Member("handle").StrValue
+        Next
+        Return s
+    End Function
+
+    Private Sub Find(ByVal selector As String, Optional ByVal more As String = "")
+        Kit.Send "{""id"":1,""method"":""element.find"",""params"":{""selector"":" & selector & more & "}}"
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_ATreeAddsTheElementMethods()
+        Build "element.destroyed"
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""hello"",""ready"",""exiting""," & _
+            """element.find"",""element.describe"",""element.tree"",""element.items"",""element.bounds"",""element.hitTest"",""element.wait"",""element.destroyed""]", _
+            Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+    End Sub
+
+    [TestCase]
+    Public Sub Find_ById()
+        Build
+        Find "{""id"":""toolbar.build""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""nodes"":[{""handle"":3,""id"":""toolbar.build"",""role"":""button""," & _
+            """name"":"""",""text"":""Build"",""bounds"":{""x"":10,""y"":5,""w"":50,""h"":20},""visible"":true,""enabled"":true," & _
+            """focused"":false,""states"":[],""properties"":{},""childCount"":0}]}}", Kit.Sink.LastLine
+        ' the library answered it: the backend saw configure alone
+        Assert.Strict.AreEqual 1&, Kit.Backend.Calls.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Find_TextIsTrimmedAndExact()
+        Build
+        Find "{""text"":""Run""}"
+        Assert.Strict.AreEqual "4", Handles()
+        Find "{""text"":""Ru""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Find "{""role"":""listItem"",""textStartsWith"":""Ro""}", ",""all"":true"
+        Assert.Strict.AreEqual "8,9,7", Handles()
+        Find "{""role"":""button"",""text"":""Build""}"
+        Assert.Strict.AreEqual "3", Handles()
+    End Sub
+
+    [TestCase]
+    Public Sub Find_TheVisibleMatchesComeFirst()
+        Build
+        Find "{""text"":""Row A""}"
+        Assert.Strict.AreEqual "8", Handles()
+        Find "{""text"":""Row A"",""visibleFirst"":false}"
+        Assert.Strict.AreEqual "7", Handles()
+        Find "{""text"":""Row A""}", ",""all"":true"
+        Assert.Strict.AreEqual "8,7", Handles()
+        Find "{""text"":""Row A"",""nth"":1}"
+        Assert.Strict.AreEqual "7", Handles()
+        Find "{""role"":""listItem"",""last"":true}"
+        Assert.Strict.AreEqual "7", Handles()
+        Find "{""text"":""Row A"",""nth"":5}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Find "{""text"":""Row A"",""nth"":5}", ",""all"":true"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""nodes"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Find_NoMatchIsNoSuchElementWithTheSelector()
+        Build
+        Find "{""id"":""nope""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""id"":""nope""}", Kit.Field(Kit.Sink.LastLine, "error.data.selector")
+        Find "{""id"":""nope""}", ",""all"":true"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""nodes"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Find_WithinSearchesTheDescendantsOnly()
+        Build
+        Find "{""within"":2,""role"":""button""}", ",""all"":true"
+        Assert.Strict.AreEqual "3,4", Handles()
+        Find "{""within"":2,""role"":""toolbar""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Find "{""within"":99}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Assert.Strict.AreEqual "99", Kit.Field(Kit.Sink.LastLine, "error.data.handle")
+        Find "{}", ",""all"":true"
+        Assert.Strict.AreEqual "1,2,3,4,5,6,8,9,7", Handles()
+    End Sub
+
+    [TestCase]
+    Public Sub Find_ABadSelectorIsInvalidParams()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.find""}"
+        Assert.Strict.AreEqual """selector""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "[]"
+        Assert.Strict.AreEqual """selector""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{""role"":""widget""}"
+        Assert.Strict.AreEqual """selector.role""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{""name"":1}"
+        Assert.Strict.AreEqual """selector.name""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{""nth"":0,""last"":true}"
+        Assert.Strict.AreEqual """selector.last""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{""nth"":-1}"
+        Assert.Strict.AreEqual """selector.nth""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{""within"":0}"
+        Assert.Strict.AreEqual """selector.within""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Find "{}", ",""all"":""yes"""
+        Assert.Strict.AreEqual """all""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Describe_ANodeAndAStaleHandle()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.describe"",""params"":{""handle"":6}}"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.childCount")
+        Assert.Strict.AreEqual """list""", Kit.Field(Kit.Sink.LastLine, "result.node.role")
+        Kit.TreeFake.RemoveNode 6
+        Kit.Send "{""id"":2,""method"":""element.describe"",""params"":{""handle"":6}}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Kit.Send "{""id"":3,""method"":""element.describe"",""params"":{""handle"":7}}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Kit.Send "{""id"":4,""method"":""element.describe"",""params"":{""handle"":""6""}}"
+        Assert.Strict.AreEqual """handle""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Tree_InTreeOrderToItsDepth()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.tree"",""params"":{""depth"":1}}"
+        Assert.Strict.AreEqual "1,2,5", Handles()
+        Assert.Strict.AreEqual "{""1"":[2,5]}", Kit.Field(Kit.Sink.LastLine, "result.children")
+        Kit.Send "{""id"":2,""method"":""element.tree""}"
+        Assert.Strict.AreEqual "1,2,3,4,5,6,7,8,9", Handles()
+        Assert.Strict.AreEqual "[]", Kit.Field(Kit.Sink.LastLine, "result.children.4")
+        Assert.Strict.AreEqual "[7,8,9]", Kit.Field(Kit.Sink.LastLine, "result.children.6")
+        Kit.Send "{""id"":3,""method"":""element.tree"",""params"":{""root"":6,""depth"":0}}"
+        Assert.Strict.AreEqual "6", Handles()
+        Assert.Strict.AreEqual "{}", Kit.Field(Kit.Sink.LastLine, "result.children")
+        Kit.Send "{""id"":4,""method"":""element.tree"",""params"":{""depth"":-1}}"
+        Assert.Strict.AreEqual """depth""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":5,""method"":""element.tree"",""params"":{""root"":42}}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Bounds_ClippedByAnAncestor()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.bounds"",""params"":{""handle"":7}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":{""x"":0,""y"":380,""w"":800,""h"":20},""visible"":false,""clipped"":true}}", _
+            Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""element.bounds"",""params"":{""handle"":3}}"
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.clipped")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.visible")
+    End Sub
+
+    [TestCase]
+    Public Sub HitTest_TheElementAndItsAncestors()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.hitTest"",""params"":{""x"":20.5,""y"":10}}"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Assert.Strict.AreEqual "[3,2,1]", Kit.Field(Kit.Sink.LastLine, "result.path")
+        Kit.Send "{""id"":2,""method"":""element.hitTest"",""params"":{""x"":900,""y"":10}}"
+        Assert.Strict.AreEqual """x""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":3,""method"":""element.hitTest"",""params"":{""x"":1}}"
+        Assert.Strict.AreEqual """y""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Items_APageWithTheTotalAndTheViewsVersion()
+        Build
+        Dim list As New Collection
+        Dim it As IaItem
+        Dim i As Long
+        For i = 0 To 2
+            Set it = New IaItem
+            it.Index = i
+            it.Text = "Row " & Chr$(65 + i)
+            it.Visible = i > 0
+            If i > 0 Then
+                Set it.Bounds = New IaRect
+                it.Bounds.SetTo 0, 400 + 20 * i, 800, 20
+            End If
+            list.Add it
+        Next
+        Set list(1).Columns = New Collection
+        list(1).Columns.Add "Error"
+        list(1).Columns.Add "TB5134"
+        Kit.TreeFake.SetItems 6, list
+        Kit.Send "{""id"":1,""method"":""element.items"",""params"":{""handle"":6,""from"":1,""count"":1}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""items"":[{""index"":1,""text"":""Row B"",""visible"":true,""selected"":false," & _
+            """bounds"":{""x"":0,""y"":420,""w"":800,""h"":20}}],""total"":3,""version"":0}}", Kit.Sink.LastLine
+        Kit.Server.Changed "element.items"
+        Kit.Send "{""id"":2,""method"":""element.items"",""params"":{""handle"":6}}"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Assert.Strict.AreEqual "{""index"":0,""text"":""Row A"",""columns"":[""Error"",""TB5134""],""visible"":false,""selected"":false,""bounds"":null}", _
+            IaJson.Serialize(IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("items").ItemAt(0))
+        Kit.Send "{""id"":3,""method"":""element.items"",""params"":{""handle"":3}}"
+        Assert.Strict.AreEqual """handle""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_PresentAnswersOnceTheElementComes()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""dialog.about""}}}"
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.TreeFake.AddNode 1, "dialog.about", "dialog", "About", True, 100, 100, 300, 200
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "10", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Assert.Strict.IsFalse Kit.Server.Waiting
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_AnElementThereAlreadyAnswersAtOnce()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""toolbar.run""}}}"
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_GoneAnswersNull()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""toolbar.run""},""state"":""gone""}}"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.TreeFake.RemoveNode 4
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""node"":null}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_VisibleWaitsForTheElementToShow()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""panel.problems/list[0]/listItem[0]""},""state"":""visible""}}"
+        Kit.Server.Tick
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Hidden.Visible = True
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "7", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_TheTimeoutAnswersTheResult()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""nope""},""timeout"":500}}"
+        Kit.Clock.Now = 1499
+        Kit.Server.Tick
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Clock.Now = 1500
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""node"":null}}", Kit.Sink.LastLine
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Clock.Now = 2000
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        ' gone, at its timeout, gives the element still there
+        Kit.Send "{""id"":2,""method"":""element.wait"",""params"":{""selector"":{""id"":""toolbar.build""},""state"":""gone"",""timeout"":100}}"
+        Kit.Clock.Now = 2100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_WaitsForReady()
+        Build "", False
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""toolbar.run""}}}"
+        Assert.Strict.AreEqual "", Kit.Field(Kit.Sink.LastLine, "result.node")
+        Kit.Send "{""id"":2,""method"":""element.find"",""params"":{""selector"":{""id"":""toolbar.build""}}}"
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.Line(Kit.Sink.Count - 1), "result.node.handle")
+        Assert.Strict.AreEqual "3", Handles()
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_ABadStateOrSelectorIsInvalidParams()
+        Build
+        Kit.Send "{""id"":1,""method"":""element.wait"",""params"":{""selector"":{""id"":""x""},""state"":""here""}}"
+        Assert.Strict.AreEqual """state""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":2,""method"":""element.wait""}"
+        Assert.Strict.AreEqual """selector""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.IsFalse Kit.Server.Waiting
+    End Sub
+
+    [TestCase]
+    Public Sub Errors_AFailingTreeIsRefused()
+        Build
+        Kit.TreeFake.FailChildren = True
+        Find "{""id"":""toolbar.build""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Kit.Send "{""id"":2,""method"":""element.wait"",""params"":{""selector"":{""id"":""nope""}}}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.IsFalse Kit.Server.Waiting
+    End Sub
+
+    [TestCase]
+    Public Sub NoTree_TheBackendServesElementRequests()
+        Kit.Begin "element.find"
+        Kit.Server.SignalReady
+        Kit.Send "{""id"":1,""method"":""element.find"",""params"":{""selector"":{}}}"
+        Assert.Strict.AreEqual "element.find", Kit.Backend.LastCall("element.find").Method
+        Kit.Send "{""id"":2,""method"":""element.wait"",""params"":{""selector"":{}}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+    End Sub
+End Module

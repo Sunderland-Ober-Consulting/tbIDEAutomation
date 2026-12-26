@@ -1,0 +1,788 @@
+' IaElement.twin: the element tree of SPEC.md section 4, and the element domain over it (section
+' 5.2; spec/DESIGN.md section 12, "Model").
+'
+'   IaRect          a rectangle in client pixels at 1x
+'   IaNode          an element, as the backend describes it
+'   IaItem          an item of a list or a tree, for element.items
+'   IaElementTree   what a backend gives of its tree: a backend implements it beside IaIdeBackend
+'   IaSelector      a Selector read from a request, and matched against nodes
+'   IaModel         the roles, handles and element requests the library knows
+'   IaElements      element.find, describe, tree, items, bounds and hitTest over a tree, and the
+'                   search that element.wait repeats
+'
+' The library does the searching and the JSON; the backend only answers what is where. A
+' backend that implements IaElementTree has the server serve element.find, element.describe,
+' element.tree, element.items, element.bounds, element.hitTest and element.wait. The backend
+' lists element.destroyed in its Capabilities, and emits it ({handle}) for each element that
+' goes. element.click, element.hover and element.scrollIntoView go with the input domain, and
+' a backend that serves them handles them itself until then.
+
+' A rectangle in client pixels at 1x (SPEC.md section 4, Rect).
+[COMCreatable(False)]
+Class IaRect
+    Public X As Double
+    Public Y As Double
+    Public W As Double
+    Public H As Double
+
+    Public Sub SetTo(ByVal atX As Double, ByVal atY As Double, ByVal width As Double, ByVal height As Double)
+        X = atX
+        Y = atY
+        W = width
+        H = height
+    End Sub
+
+    ' Whether the rectangle has no area.
+    Public Function IsEmpty() As Boolean
+        Return W <= 0 Or H <= 0
+    End Function
+
+    ' Whether the other rectangle lies wholly inside this one.
+    Public Function Holds(ByVal other As IaRect) As Boolean
+        Return other.X >= X And other.Y >= Y And other.X + other.W <= X + W And other.Y + other.H <= Y + H
+    End Function
+
+    ' Whether the point lies inside: the left and top edges in, the right and bottom out.
+    Public Function HoldsPoint(ByVal atX As Double, ByVal atY As Double) As Boolean
+        Return atX >= X And atY >= Y And atX < X + W And atY < Y + H
+    End Function
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "x", IaJson.NewDouble(X)
+        v.SetMember "y", IaJson.NewDouble(Y)
+        v.SetMember "w", IaJson.NewDouble(W)
+        v.SetMember "h", IaJson.NewDouble(H)
+        Return v
+    End Function
+End Class
+
+' An element (SPEC.md section 4, Node), as the backend fills it in. The library reads it and
+' never changes it; childCount comes from IaElementTree.Children.
+[COMCreatable(False)]
+Class IaNode
+    Public Handle As Long
+    ' The automation id: given by the IDE, or <parent-id>/<role>[<n>].
+    Public Id As String
+    ' One of SPEC.md section 4's roles.
+    Public Role As String
+    Public Name As String
+    Public Text As String
+    Public Bounds As IaRect
+    Public Visible As Boolean
+    Public Enabled As Boolean
+    Public Focused As Boolean
+    ' The states that apply, as strings: selected, checked, expanded and the rest of section 4.
+    Public States As Collection
+    ' The widget's own properties, an object; Nothing is {}.
+    Public Properties As IaValue
+    ' For a webContent node, its frame's id (SPEC.md section 5.16); "" for any other.
+    Public Frame As String
+
+    Private Sub Class_Initialize()
+        Set Bounds = New IaRect
+        Set States = New Collection
+        Visible = True
+        Enabled = True
+    End Sub
+
+    ' The Node's JSON, with childCount given.
+    Public Function ToJson(ByVal childCount As Long) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "handle", IaJson.NewInt(Handle)
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "role", IaJson.NewString(Role)
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "text", IaJson.NewString(Text)
+        v.SetMember "bounds", Bounds.ToJson()
+        v.SetMember "visible", IaJson.NewBool(Visible)
+        v.SetMember "enabled", IaJson.NewBool(Enabled)
+        v.SetMember "focused", IaJson.NewBool(Focused)
+        Dim st As IaValue = IaJson.NewArray()
+        Dim s As Variant
+        For Each s In States
+            st.AddItem IaJson.NewString(CStr(s))
+        Next
+        v.SetMember "states", st
+        If Properties Is Nothing Then
+            v.SetMember "properties", IaJson.NewObject()
+        Else
+            v.SetMember "properties", Properties
+        End If
+        v.SetMember "childCount", IaJson.NewInt(childCount)
+        If Len(Frame) > 0 Then v.SetMember "frame", IaJson.NewString(Frame)
+        Return v
+    End Function
+End Class
+
+' An item of a list or a tree (SPEC.md section 4, Item), drawn or not.
+[COMCreatable(False)]
+Class IaItem
+    Public Index As Long
+    Public Text As String
+    ' The column texts, as strings; Nothing writes no columns member.
+    Public Columns As Collection
+    Public Visible As Boolean
+    Public Selected As Boolean
+    ' Where it is drawn; Nothing, null, when it is not.
+    Public Bounds As IaRect
+    ' The item's own data, any JSON; Nothing writes no data member.
+    Public Data As IaValue
+    ' A tree item's children, as IaItem; Nothing writes no children member.
+    Public Children As Collection
+    ' Whether expanded is written: true for a tree item that can open.
+    Public Expandable As Boolean
+    Public Expanded As Boolean
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "index", IaJson.NewInt(Index)
+        v.SetMember "text", IaJson.NewString(Text)
+        Dim s As Variant
+        If Not Columns Is Nothing Then
+            Dim cols As IaValue = IaJson.NewArray()
+            For Each s In Columns
+                cols.AddItem IaJson.NewString(CStr(s))
+            Next
+            v.SetMember "columns", cols
+        End If
+        v.SetMember "visible", IaJson.NewBool(Visible)
+        v.SetMember "selected", IaJson.NewBool(Selected)
+        If Bounds Is Nothing Then
+            v.SetMember "bounds", IaJson.NewNull()
+        Else
+            v.SetMember "bounds", Bounds.ToJson()
+        End If
+        If Not Data Is Nothing Then v.SetMember "data", Data
+        If Not Children Is Nothing Then
+            Dim kids As IaValue = IaJson.NewArray()
+            Dim it As IaItem
+            For Each it In Children
+                kids.AddItem it.ToJson()
+            Next
+            v.SetMember "children", kids
+        End If
+        If Expandable Then v.SetMember "expanded", IaJson.NewBool(Expanded)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its element tree. The library calls it on the host's UI thread, the
+' one that calls the server, so each answer is the tree as it stands.
+Class IaElementTree
+    ' The window's element: where element.tree starts and every search starts.
+    Public Function Root() As Long
+    End Function
+
+    ' The element of a handle, or Nothing once it has been destroyed. A handle is never 0 and
+    ' is not used again for another element.
+    Public Function Node(ByVal handle As Long) As IaNode
+    End Function
+
+    ' The handles of the element's children, as Longs, in the order the IDE lays them out,
+    ' which is the order a search takes them in. An empty Collection for a leaf or a handle
+    ' that is gone.
+    Public Function Children(ByVal handle As Long) As Collection
+    End Function
+
+    ' The parent's handle; 0 for the root and for a handle that is gone.
+    Public Function Parent(ByVal handle As Long) As Long
+    End Function
+
+    ' The element a press at the point would reach: the innermost one there that takes input.
+    ' 0 when the point is outside the window's client area.
+    Public Function HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+    End Function
+
+    ' A list's or a tree's items as IaItem, from index first, at most limit of them (-1 for all
+    ' the rest), drawn or not, with total set to the number of top-level items. Nothing when
+    ' the element has no items.
+    Public Function Items(ByVal handle As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+    End Function
+End Class
+
+' A Selector (SPEC.md section 4): each member given must hold; of the matches, the visible ones
+' come first unless visibleFirst is false; nth or last picks one.
+[COMCreatable(False)]
+Class IaSelector
+    Private mHasId As Boolean
+    Private mId As String
+    Private mHasRole As Boolean
+    Private mRole As String
+    Private mHasName As Boolean
+    Private mName As String
+    Private mHasText As Boolean
+    Private mText As String
+    Private mHasStarts As Boolean
+    Private mStarts As String
+    Private mGiven As IaValue
+
+    ' The handle to search under, its descendants only; 0 for the whole window.
+    Public Within As Long
+    ' Whether the visible matches come first (visibleFirst, default true).
+    Public VisibleFirst As Boolean
+    ' The match to pick, from 0; -1 when not given.
+    Public Nth As Long
+    ' Whether to pick the last match.
+    Public Last As Boolean
+
+    Private Sub Class_Initialize()
+        VisibleFirst = True
+        Nth = -1
+    End Sub
+
+    ' The selector as the request gave it, for noSuchElement's data.
+    Public Property Get Given() As IaValue
+        Return mGiven
+    End Property
+
+    ' Reads the selector object. On a bad member, returns false with the member's path (under
+    ' prefix, as "selector.role") and what is wrong.
+    Public Function Read(ByVal v As IaValue, ByVal prefix As String, ByRef badMember As String, ByRef problem As String) As Boolean
+        If v Is Nothing Then
+            badMember = prefix
+            problem = prefix & " is required"
+            Return False
+        End If
+        If v.Kind <> iaObject Then
+            badMember = prefix
+            problem = prefix & " must be an object"
+            Return False
+        End If
+        Set mGiven = v
+        If Not ReadText(v, "id", prefix, mHasId, mId, badMember, problem) Then Return False
+        If Not ReadText(v, "role", prefix, mHasRole, mRole, badMember, problem) Then Return False
+        If mHasRole And Not IaModel.IsRole(mRole) Then
+            badMember = prefix & ".role"
+            problem = "no role " & mRole
+            Return False
+        End If
+        If Not ReadText(v, "name", prefix, mHasName, mName, badMember, problem) Then Return False
+        If Not ReadText(v, "text", prefix, mHasText, mText, badMember, problem) Then Return False
+        If Not ReadText(v, "textStartsWith", prefix, mHasStarts, mStarts, badMember, problem) Then Return False
+        Dim m As IaValue = v.Member("within")
+        If Not m Is Nothing Then
+            If Not IaModel.IsHandle(m) Then
+                badMember = prefix & ".within"
+                problem = "within must be a handle"
+                Return False
+            End If
+            Within = CLng(m.IntValue)
+        End If
+        Set m = v.Member("visibleFirst")
+        If Not m Is Nothing Then
+            If m.Kind <> iaBool Then
+                badMember = prefix & ".visibleFirst"
+                problem = "visibleFirst must be a boolean"
+                Return False
+            End If
+            VisibleFirst = m.BoolValue
+        End If
+        Set m = v.Member("nth")
+        If Not m Is Nothing Then
+            If m.Kind <> iaNumber Or Not m.IsInteger Then
+                badMember = prefix & ".nth"
+                problem = "nth must be an integer"
+                Return False
+            End If
+            If m.IntValue < 0 Or m.IntValue > 2147483647^ Then
+                badMember = prefix & ".nth"
+                problem = "nth must be 0 or more"
+                Return False
+            End If
+            Nth = CLng(m.IntValue)
+        End If
+        Set m = v.Member("last")
+        If Not m Is Nothing Then
+            If m.Kind <> iaBool Then
+                badMember = prefix & ".last"
+                problem = "last must be a boolean"
+                Return False
+            End If
+            Last = m.BoolValue
+        End If
+        If Last And Nth >= 0 Then
+            badMember = prefix & ".last"
+            problem = "nth and last cannot both be given"
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Function ReadText(ByVal v As IaValue, ByVal key As String, ByVal prefix As String, ByRef has As Boolean, _
+            ByRef value As String, ByRef badMember As String, ByRef problem As String) As Boolean
+        Dim m As IaValue = v.Member(key)
+        If m Is Nothing Then Return True
+        If m.Kind <> iaString Then
+            badMember = prefix & "." & key
+            problem = key & " must be a string"
+            Return False
+        End If
+        has = True
+        value = m.StrValue
+        Return True
+    End Function
+
+    ' Whether the node meets every member given. Within, the order and the pick are the search's.
+    Public Function Matches(ByVal n As IaNode) As Boolean
+        If mHasId Then
+            If StrComp(n.Id, mId, vbBinaryCompare) <> 0 Then Return False
+        End If
+        If mHasRole Then
+            If StrComp(n.Role, mRole, vbBinaryCompare) <> 0 Then Return False
+        End If
+        If mHasName Then
+            If StrComp(n.Name, mName, vbBinaryCompare) <> 0 Then Return False
+        End If
+        If mHasText Or mHasStarts Then
+            Dim t As String = TrimSpace(n.Text)
+            If mHasText Then
+                If StrComp(t, mText, vbBinaryCompare) <> 0 Then Return False
+            End If
+            If mHasStarts Then
+                If StrComp(Left$(t, Len(mStarts)), mStarts, vbBinaryCompare) <> 0 Then Return False
+            End If
+        End If
+        Return True
+    End Function
+
+    ' The matches put in the order the selector takes them: the visible first, when it says so,
+    ' each group in tree order.
+    Public Function Order(ByVal matches As Collection) As Collection
+        If Not VisibleFirst Then Return matches
+        Dim r As New Collection
+        Dim n As IaNode
+        For Each n In matches
+            If n.Visible Then r.Add n
+        Next
+        For Each n In matches
+            If Not n.Visible Then r.Add n
+        Next
+        Return r
+    End Function
+
+    ' The one match the selector picks from ordered matches: the nth, the last or the first;
+    ' Nothing when there is none.
+    Public Function Pick(ByVal ordered As Collection) As IaNode
+        If ordered.Count = 0 Then Return Nothing
+        If Last Then Return ordered(ordered.Count)
+        If Nth >= 0 Then
+            If Nth >= ordered.Count Then Return Nothing
+            Return ordered(Nth + 1)
+        End If
+        Return ordered(1)
+    End Function
+
+    ' The text without the white space at either end: spaces, tabs, line ends and no-break spaces.
+    Private Function TrimSpace(ByVal s As String) As String
+        Dim a As Long = 1
+        Dim b As Long = Len(s)
+        Do While a <= b
+            If Not IsSpace(AscW(Right$(Left$(s, a), 1))) Then Exit Do
+            a = a + 1
+        Loop
+        Do While b >= a
+            If Not IsSpace(AscW(Right$(Left$(s, b), 1))) Then Exit Do
+            b = b - 1
+        Loop
+        Return Right$(Left$(s, b), b - a + 1)
+    End Function
+
+    Private Function IsSpace(ByVal code As Long) As Boolean
+        Return code = 32 Or code = 9 Or code = 10 Or code = 13 Or code = 160
+    End Function
+End Class
+
+' The element domain over a tree: the requests the server hands it, and the search.
+[COMCreatable(False)]
+Class IaElements
+    Private mTree As IaElementTree
+    Private mServer As IaServer
+
+    Friend Sub Init(ByVal tree As IaElementTree, ByVal server As IaServer)
+        Set mTree = tree
+        Set mServer = server
+    End Sub
+
+    ' Whether the request is one Handle answers.
+    Friend Function Serves(ByVal method As String) As Boolean
+        Select Case method
+            Case "element.find", "element.describe", "element.tree", "element.items", "element.bounds", "element.hitTest"
+                Return True
+        End Select
+        Return False
+    End Function
+
+    ' Answers the request, at once.
+    Friend Sub Handle(ByVal c As IaCall)
+        Select Case c.Method
+            Case "element.find"
+                Find c
+            Case "element.describe"
+                Describe c
+            Case "element.tree"
+                Tree c
+            Case "element.items"
+                Items c
+            Case "element.bounds"
+                Bounds c
+            Case "element.hitTest"
+                HitTest c
+        End Select
+    End Sub
+
+    ' The matches of the selector in tree order, before Order and Pick. gone is set when
+    ' within names an element that has been destroyed; there are no matches then.
+    Friend Function Search(ByVal sel As IaSelector, ByRef gone As Boolean) As Collection
+        Dim found As New Collection
+        gone = False
+        Dim start As Long = sel.Within
+        If start = 0 Then
+            start = mTree.Root()
+            Dim r As IaNode = mTree.Node(start)
+            If Not r Is Nothing Then
+                If sel.Matches(r) Then found.Add r
+            End If
+        ElseIf mTree.Node(start) Is Nothing Then
+            gone = True
+            Return found
+        End If
+        Walk start, sel, found
+        Return found
+    End Function
+
+    ' The descendants of handle that match, in tree order, without recursion, so that a deep
+    ' tree does not run out of stack.
+    Private Sub Walk(ByVal start As Long, ByVal sel As IaSelector, ByVal found As Collection)
+        ' a stack of child lists, each with the next position to take
+        Dim lists As New Collection
+        Dim places As New Collection
+        lists.Add mTree.Children(start)
+        places.Add 1&
+        Dim kids As Collection
+        Dim at As Long
+        Dim h As Long
+        Dim n As IaNode
+        Do While lists.Count > 0
+            Set kids = lists(lists.Count)
+            at = places(places.Count)
+            If at > kids.Count Then
+                lists.Remove lists.Count
+                places.Remove places.Count
+            Else
+                places.Remove places.Count
+                places.Add at + 1
+                h = kids(at)
+                Set n = mTree.Node(h)
+                If Not n Is Nothing Then
+                    If sel.Matches(n) Then found.Add n
+                    lists.Add mTree.Children(h)
+                    places.Add 1&
+                End If
+            End If
+        Loop
+    End Sub
+
+    ' The node's JSON, with its childCount.
+    Friend Function NodeJson(ByVal n As IaNode) As IaValue
+        Return n.ToJson(mTree.Children(n.Handle).Count)
+    End Function
+
+    ' ---- the requests ---------------------------------------------------------------------
+
+    Private Sub Find(ByVal c As IaCall)
+        Dim sel As New IaSelector
+        Dim badMember As String
+        Dim problem As String
+        If Not sel.Read(c.Params.Member("selector"), "selector", badMember, problem) Then
+            Invalid c, badMember, problem
+            Exit Sub
+        End If
+        Dim all As Boolean
+        Dim a As IaValue = c.Params.Member("all")
+        If Not a Is Nothing Then
+            If a.Kind <> iaBool Then
+                Invalid c, "all", "all must be a boolean"
+                Exit Sub
+            End If
+            all = a.BoolValue
+        End If
+        Dim gone As Boolean
+        Dim ordered As Collection = sel.Order(Search(sel, gone))
+        If gone Then
+            Stale c, sel.Within
+            Exit Sub
+        End If
+        Dim nodes As IaValue = IaJson.NewArray()
+        Dim n As IaNode
+        If all And sel.Nth < 0 And Not sel.Last Then
+            For Each n In ordered
+                nodes.AddItem NodeJson(n)
+            Next
+        Else
+            Set n = sel.Pick(ordered)
+            If n Is Nothing Then
+                If Not all Then
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "selector", sel.Given
+                    c.Fail IaWire.ErrNoSuchElement, "no element matches the selector", d
+                    Exit Sub
+                End If
+            Else
+                nodes.AddItem NodeJson(n)
+            End If
+        End If
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "nodes", nodes
+        c.Respond r
+    End Sub
+
+    Private Sub Describe(ByVal c As IaCall)
+        Dim n As IaNode
+        If Not ReadNode(c, "handle", n) Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "node", NodeJson(n)
+        c.Respond r
+    End Sub
+
+    Private Sub Tree(ByVal c As IaCall)
+        Dim n As IaNode
+        Dim v As IaValue = c.Params.Member("root")
+        If v Is Nothing Then
+            Set n = mTree.Node(mTree.Root())
+            If n Is Nothing Then
+                c.Fail IaWire.ErrRefused, "the IDE has no window"
+                Exit Sub
+            End If
+        ElseIf Not ReadNode(c, "root", n) Then
+            Exit Sub
+        End If
+        Dim depth As Long = -1
+        Set v = c.Params.Member("depth")
+        If Not v Is Nothing Then
+            If v.Kind <> iaNumber Or Not v.IsInteger Then
+                Invalid c, "depth", "depth must be an integer"
+                Exit Sub
+            End If
+            If v.IntValue < 0 Or v.IntValue > 2147483647^ Then
+                Invalid c, "depth", "depth must be 0 or more"
+                Exit Sub
+            End If
+            depth = CLng(v.IntValue)
+        End If
+        Dim nodes As IaValue = IaJson.NewArray()
+        Dim children As IaValue = IaJson.NewObject()
+        ' depth first, in tree order, without recursion: each entry is a node and its level
+        Dim pending As New Collection
+        pending.Add Array(n, 0&)
+        Dim e As Variant
+        Dim kids As Collection
+        Dim ids As IaValue
+        Dim k As Variant
+        Dim kid As IaNode
+        Dim level As Long
+        Dim i As Long
+        Dim later As Collection
+        Do While pending.Count > 0
+            e = pending(1)
+            pending.Remove 1
+            Set n = e(0)
+            level = e(1)
+            Set kids = mTree.Children(n.Handle)
+            nodes.AddItem n.ToJson(kids.Count)
+            If depth < 0 Or level < depth Then
+                Set ids = IaJson.NewArray()
+                Set later = New Collection
+                For Each k In kids
+                    Set kid = mTree.Node(CLng(k))
+                    If Not kid Is Nothing Then
+                        ids.AddItem IaJson.NewInt(kid.Handle)
+                        later.Add Array(kid, level + 1)
+                    End If
+                Next
+                children.SetMember CStr(n.Handle), ids
+                ' the children go before the rest, in their order
+                For i = later.Count To 1 Step -1
+                    If pending.Count = 0 Then
+                        pending.Add later(i)
+                    Else
+                        pending.Add later(i), , 1
+                    End If
+                Next
+            End If
+        Loop
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "nodes", nodes
+        r.SetMember "children", children
+        c.Respond r
+    End Sub
+
+    Private Sub Items(ByVal c As IaCall)
+        Dim n As IaNode
+        If Not ReadNode(c, "handle", n) Then Exit Sub
+        Dim first As Long
+        Dim limit As Long = -1
+        Dim v As IaValue = c.Params.Member("from")
+        If Not v Is Nothing Then
+            If v.Kind <> iaNumber Or Not v.IsInteger Then
+                Invalid c, "from", "from must be an integer"
+                Exit Sub
+            End If
+            If v.IntValue < 0 Or v.IntValue > 2147483647^ Then
+                Invalid c, "from", "from must be 0 or more"
+                Exit Sub
+            End If
+            first = CLng(v.IntValue)
+        End If
+        Set v = c.Params.Member("count")
+        If Not v Is Nothing Then
+            If v.Kind <> iaNumber Or Not v.IsInteger Then
+                Invalid c, "count", "count must be an integer"
+                Exit Sub
+            End If
+            If v.IntValue < 0 Or v.IntValue > 2147483647^ Then
+                Invalid c, "count", "count must be 0 or more"
+                Exit Sub
+            End If
+            limit = CLng(v.IntValue)
+        End If
+        Dim total As Long
+        Dim got As Collection = mTree.Items(n.Handle, first, limit, total)
+        If got Is Nothing Then
+            Invalid c, "handle", "the element " & n.Handle & " has no items: it is not a list or a tree"
+            Exit Sub
+        End If
+        Dim a As IaValue = IaJson.NewArray()
+        Dim it As IaItem
+        For Each it In got
+            a.AddItem it.ToJson()
+        Next
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "items", a
+        r.SetMember "total", IaJson.NewInt(total)
+        r.SetMember "version", IaJson.NewInt(mServer.Version("element.items"))
+        c.Respond r
+    End Sub
+
+    Private Sub Bounds(ByVal c As IaCall)
+        Dim n As IaNode
+        If Not ReadNode(c, "handle", n) Then Exit Sub
+        ' clipped: some part of it lies outside an ancestor, the window included
+        Dim clipped As Boolean
+        Dim p As Long = mTree.Parent(n.Handle)
+        Dim a As IaNode
+        Do While p <> 0 And Not clipped
+            Set a = mTree.Node(p)
+            If a Is Nothing Then Exit Do
+            If Not a.Bounds.Holds(n.Bounds) Then clipped = True
+            p = mTree.Parent(p)
+        Loop
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "bounds", n.Bounds.ToJson()
+        r.SetMember "visible", IaJson.NewBool(n.Visible)
+        r.SetMember "clipped", IaJson.NewBool(clipped)
+        c.Respond r
+    End Sub
+
+    Private Sub HitTest(ByVal c As IaCall)
+        Dim px As Double
+        Dim py As Double
+        If Not ReadNumber(c, "x", px) Then Exit Sub
+        If Not ReadNumber(c, "y", py) Then Exit Sub
+        Dim h As Long = mTree.HitTest(px, py)
+        Dim n As IaNode
+        If h <> 0 Then Set n = mTree.Node(h)
+        If n Is Nothing Then
+            Invalid c, "x", "the point is outside the window"
+            Exit Sub
+        End If
+        ' the element, then each ancestor out to the window
+        Dim path As IaValue = IaJson.NewArray()
+        Dim p As Long = h
+        Do While p <> 0
+            path.AddItem IaJson.NewInt(p)
+            p = mTree.Parent(p)
+        Loop
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "node", NodeJson(n)
+        r.SetMember "path", path
+        c.Respond r
+    End Sub
+
+    ' ---- reading params -------------------------------------------------------------------
+
+    ' The live node of a handle member; false once the call has been answered.
+    Private Function ReadNode(ByVal c As IaCall, ByVal key As String, ByRef n As IaNode) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            Invalid c, key, key & " is required"
+            Return False
+        End If
+        If Not IaModel.IsHandle(v) Then
+            Invalid c, key, key & " must be a handle"
+            Return False
+        End If
+        Set n = mTree.Node(CLng(v.IntValue))
+        If n Is Nothing Then
+            Stale c, CLng(v.IntValue)
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Function ReadNumber(ByVal c As IaCall, ByVal key As String, ByRef d As Double) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            Invalid c, key, key & " is required"
+            Return False
+        End If
+        If v.Kind <> iaNumber Then
+            Invalid c, key, key & " must be a number"
+            Return False
+        End If
+        d = v.DblValue
+        Return True
+    End Function
+
+    Private Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    Private Sub Stale(ByVal c As IaCall, ByVal h As Long)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "handle", IaJson.NewInt(h)
+        c.Fail IaWire.ErrStale, "the element " & h & " has been destroyed", d
+    End Sub
+End Class
+
+' The model's checks, and the element requests the library serves.
+Module IaModel
+    ' The requests and capabilities the library serves over a tree; element.wait is the
+    ' server's, which repeats Search.
+    [MustBeQualified]
+    Public Function ElementMethods() As Variant
+        Return Array("element.find", "element.describe", "element.tree", "element.items", "element.bounds", _
+            "element.hitTest", "element.wait")
+    End Function
+
+    ' A Long handle from a JSON value, as a request gives one.
+    [MustBeQualified]
+    Public Function IsHandle(ByVal v As IaValue) As Boolean
+        If v.Kind <> iaNumber Or Not v.IsInteger Then Return False
+        Return v.IntValue > 0 And v.IntValue <= 2147483647^
+    End Function
+
+    ' Whether the name is one of SPEC.md section 4's roles.
+    [MustBeQualified]
+    Public Function IsRole(ByVal name As String) As Boolean
+        Dim r As Variant
+        For Each r In Split("window panel toolbar button menuBar menu menuItem tab tabStrip list listItem tree " & _
+                "treeItem editor textBox checkBox comboBox dialog statusBar statusField splitter scrollBar " & _
+                "tooltip toolWindow designer designerControl webContent image label custom", " ")
+            If StrComp(r, name, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+End Module

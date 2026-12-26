@@ -51,6 +51,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaSettle.twin",
       "Sources/Library/IaSettle.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaElement.twin",
+      "Sources/Library/IaElement.twin"
     ]
   ]
 }

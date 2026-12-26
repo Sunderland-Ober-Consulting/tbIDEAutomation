@@ -17,6 +17,7 @@ Class IaCall
     Private mParams As IaValue
     Private mDeadline As Double
     Private mAction As Boolean
+    Private mWait As IaWait
     Private mRunning As Boolean
     Private mFinished As Boolean
     Private mTimedOut As Boolean
@@ -107,6 +108,15 @@ Class IaCall
         mTimedOut = value
     End Property
 
+    ' The wait a wait.* or element.wait request starts once it runs; Nothing for any other.
+    Friend Property Get PendingWait() As IaWait
+        Return mWait
+    End Property
+
+    Friend Property Set PendingWait(ByVal w As IaWait)
+        Set mWait = w
+    End Property
+
     ' The server let go of the call: the connection ended before it was answered.
     Friend Sub Detach()
         Set mServer = Nothing
@@ -140,6 +150,9 @@ Class IaServer
     Private mAction As IaCall
     ' The answer running or waiting (SPEC.md section 2, "Answers"), beside mAction.
     Private mAnswer As IaCall
+
+    ' The element domain, when the backend implements IaElementTree; Nothing otherwise.
+    Private mElements As IaElements
 
     ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
     ' host has none.
@@ -193,6 +206,17 @@ Class IaServer
         ' the compiler link's: the tap (SPEC.md section 5.9)
         If Not mLink Is Nothing Then
             For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response")
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
+        ' the element domain over the backend's tree (IaElement.twin)
+        Set mElements = Nothing
+        If TypeOf mBackend Is IaElementTree Then
+            Dim tree As IaElementTree = mBackend
+            Set mElements = New IaElements
+            mElements.Init tree, Me
+            For Each own In IaModel.ElementMethods()
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
             Next
@@ -503,13 +527,16 @@ Class IaServer
             Case "wait.idle", "wait.event", "wait.frames", "wait.change"
                 Set wait = ReadWait(req)
                 If wait Is Nothing Then Exit Sub
-            Case Else
-                If Not Contains(mServed, m) Then
-                    Dim d As IaValue = IaJson.NewObject()
-                    d.SetMember "capability", IaJson.NewString(m)
-                    Reply req, IaWire.ErrUnsupported, "this IDE does not serve " & m, d
-                    Exit Sub
+            Case "element.wait"
+                ' the library's over a tree; else the backend's, when it serves it
+                If mElements Is Nothing Then
+                    If NotServed(req) Then Exit Sub
+                Else
+                    Set wait = ReadElementWait(req)
+                    If wait Is Nothing Then Exit Sub
                 End If
+            Case Else
+                If NotServed(req) Then Exit Sub
         End Select
 
         Dim isAction As Boolean = IaCatalogue.IsAction(m)
@@ -544,21 +571,65 @@ Class IaServer
             Set mAction = c
         End If
         If m = "configure" Then Set mConfiguring = c
+        Set c.PendingWait = wait
         If waits Then
             mQueue.Add c
-        ElseIf Not wait Is Nothing Then
-            c.Running = True
-            Set wait.Call_ = c
-            wait.StartMs = mClock.NowMs()
-            If wait.Kind = "frames" Then wait.Target = mBackend.Frame() + wait.Target
-            mWaits.Add wait
-            CheckWait wait, wait.StartMs
         Else
             Run c
         End If
     End Sub
 
+    ' Answers unsupported, and returns true, when neither the server nor the backend serves the
+    ' request's method.
+    Private Function NotServed(ByVal req As IaRequest) As Boolean
+        If Contains(mServed, req.Method) Then Return False
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "capability", IaJson.NewString(req.Method)
+        Reply req, IaWire.ErrUnsupported, "this IDE does not serve " & req.Method, d
+        Return True
+    End Function
+
+    Private Sub StartWait(ByVal c As IaCall)
+        Dim wait As IaWait = c.PendingWait
+        c.Running = True
+        Set wait.Call_ = c
+        wait.StartMs = mClock.NowMs()
+        If wait.Kind = "frames" Then wait.Target = mBackend.Frame() + wait.Target
+        mWaits.Add wait
+        CheckWait wait, wait.StartMs
+    End Sub
+
     ' ---- wait.* (SPEC.md sections 5.15 and 6) ------------------------------------------------
+
+    ' element.wait's wait (SPEC.md section 5.2), or Nothing once it has been answered invalidParams.
+    Private Function ReadElementWait(ByVal req As IaRequest) As IaWait
+        Dim sel As New IaSelector
+        Dim badMember As String
+        Dim problem As String
+        If Not sel.Read(req.Params.Member("selector"), "selector", badMember, problem) Then
+            Invalid req, badMember, problem
+            Return Nothing
+        End If
+        Dim w As New IaWait
+        w.Kind = "element"
+        Set w.Selector = sel
+        w.State = "present"
+        Dim st As IaValue = req.Params.Member("state")
+        If Not st Is Nothing Then
+            If st.Kind <> iaString Then
+                Invalid req, "state", "state must be ""present"", ""visible"" or ""gone"""
+                Return Nothing
+            End If
+            Select Case st.StrValue
+                Case "present", "visible", "gone"
+                    w.State = st.StrValue
+                Case Else
+                    Invalid req, "state", "state must be ""present"", ""visible"" or ""gone"""
+                    Return Nothing
+            End Select
+        End If
+        Return w
+    End Function
 
     ' The wait a wait.* request asks for, or Nothing once it has been answered invalidParams.
     Private Function ReadWait(ByVal req As IaRequest) As IaWait
@@ -749,7 +820,47 @@ Class IaServer
                     r.SetMember "changed", IaJson.NewBool(ver <> w.From)
                     AnswerWith w, r
                 End If
+            Case "element"
+                CheckElement w, nowMs
         End Select
+    End Sub
+
+    ' Answers element.wait once its state holds, or at its timeout, with the match the selector
+    ' picks: null for present and visible at the timeout, and for gone once it holds.
+    Private Sub CheckElement(ByVal w As IaWait, ByVal nowMs As Double)
+        On Error GoTo Failed
+        Dim gone As Boolean
+        Dim found As Collection = mElements.Search(w.Selector, gone)
+        If w.State = "visible" Then
+            Dim shown As New Collection
+            Dim n As IaNode
+            For Each n In found
+                If n.Visible Then shown.Add n
+            Next
+            Set found = shown
+        End If
+        Dim hit As IaNode = w.Selector.Pick(w.Selector.Order(found))
+        Dim met As Boolean
+        If w.State = "gone" Then
+            met = hit Is Nothing
+        Else
+            met = Not hit Is Nothing
+        End If
+        If Not met And nowMs < w.Call_.Deadline Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        If hit Is Nothing Then
+            r.SetMember "node", IaJson.NewNull()
+        Else
+            r.SetMember "node", mElements.NodeJson(hit)
+        End If
+        On Error GoTo 0
+        AnswerWith w, r
+        Exit Sub
+    Failed:
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        RemoveWait w
+        w.Call_.Fail IaWire.ErrRefused, "the IDE failed: " & message
     End Sub
 
     ' Answers the idle wait when its conditions have held for its quiet time, when one of them
@@ -803,8 +914,18 @@ Class IaServer
     End Property
 
     Private Sub Run(ByVal c As IaCall)
+        If Not c.PendingWait Is Nothing Then
+            StartWait c
+            Exit Sub
+        End If
         c.Running = True
         On Error GoTo Failed
+        If Not mElements Is Nothing Then
+            If mElements.Serves(c.Method) Then
+                mElements.Handle c
+                Exit Sub
+            End If
+        End If
         mBackend.Handle c
         Exit Sub
     Failed:
@@ -1006,7 +1127,7 @@ End Class
 ' A wait.* call not answered yet.
 [COMCreatable(False)]
 Class IaWait
-    Public Kind As String              ' idle, event, frames or change
+    Public Kind As String              ' idle, event, frames, change or element
     Public Call_ As IaCall
     Public StartMs As Double
     Public Conditions As Collection    ' idle
@@ -1015,4 +1136,7 @@ Class IaWait
     Public Target As Long              ' frames: the count, then the frame to reach
     Public View As String              ' change
     Public From As LongLong            ' change
+    Public Selector As IaSelector      ' element
+    Public State As String             ' element: present, visible or gone
 End Class
+
