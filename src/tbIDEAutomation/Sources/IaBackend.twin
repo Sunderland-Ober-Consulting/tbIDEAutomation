@@ -24,8 +24,9 @@ Class IaIdeBackend
     Public Sub Handle(ByVal c As IaCall)
     End Sub
 
-    ' The ide view (ide.get's result), for the data of a timeout. Called on the server's
-    ' thread, so it must not wait for the UI.
+    ' The ide view: ide.get's result (SPEC.md section 5.1), which the server answers, and the
+    ' data of a timeout. The server adds responsive. Called on the server's thread, so it must
+    ' not wait for the UI.
     Public Function State() As IaValue
     End Function
 
@@ -47,9 +48,19 @@ Class IaIdeBackendFactory
 End Class
 
 Class IaOutput
-    ' One line, without its \n. IaLines.Frame makes its bytes.
+    ' An event, without its \n. IaLines.Frame makes its bytes.
     Public Sub WriteLine(ByVal line As String)
     End Sub
+
+    ' The answer to the request on line lineNo of the connection (from 1). A transport that
+    ' has answered that request itself drops it.
+    Public Sub WriteAnswer(ByVal lineNo As Long, ByVal line As String)
+    End Sub
+
+    ' Whether the transport has answered the request on line lineNo itself, so that the server
+    ' does not take it.
+    Public Function Taken(ByVal lineNo As Long) As Boolean
+    End Function
 
     ' No line follows: the server has written its last.
     Public Sub Close()

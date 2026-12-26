@@ -106,6 +106,25 @@ Class FakeOutput
         Lines.Add text
     End Sub
 
+    ' The line numbers of the answers, beside Lines; 0 for an event.
+    Public LineNos As New Collection
+    ' Line numbers the transport has answered itself.
+    Public TakenLines As New Collection
+
+    Private Sub IaOutput_WriteAnswer(ByVal lineNo As Long, ByVal text As String)
+        If Closed Then Err.Raise 5, "FakeOutput", "an answer after Close: " & text
+        Lines.Add text
+        LineNos.Add lineNo
+    End Sub
+
+    Private Function IaOutput_Taken(ByVal lineNo As Long) As Boolean
+        Dim n As Variant
+        For Each n In TakenLines
+            If n = lineNo Then Return True
+        Next
+        Return False
+    End Function
+
     Private Sub IaOutput_Close()
         Closed = True
     End Sub

@@ -1,0 +1,338 @@
+' IaPipeHost over a real pipe, with a client in the same process (SPEC.md sections 1, 2 and 7).
+
+Class PipeClient
+    Private Declare PtrSafe Function CreateFileW Lib "kernel32" (ByVal lpFileName As LongPtr, ByVal dwDesiredAccess As Long, ByVal dwShareMode As Long, ByVal lpSecurityAttributes As LongPtr, ByVal dwCreationDisposition As Long, ByVal dwFlagsAndAttributes As Long, ByVal hTemplateFile As LongPtr) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function ReadFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByRef lpNumberOfBytesRead As Long, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function PeekNamedPipe Lib "kernel32" (ByVal hNamedPipe As LongPtr, ByVal lpBuffer As LongPtr, ByVal nBufferSize As Long, ByVal lpBytesRead As LongPtr, ByRef lpTotalBytesAvail As Long, ByVal lpBytesLeftThisMessage As LongPtr) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+
+    Private Const GENERIC_READ As Long = &H80000000
+    Private Const GENERIC_WRITE As Long = &H40000000
+    Private Const OPEN_EXISTING As Long = 3
+
+    Private mHandle As LongPtr
+    Private mReader As New IaLineReader
+    ' True once the pipe has said it has ended.
+    Public EndOfPipe As Boolean
+
+    ' 0, or the error that kept the client out.
+    Public Function Connect(ByVal name As String) As Long
+        Dim full As String = "\\.\pipe\" & name
+        Dim h As LongPtr = CreateFileW(StrPtr(full), GENERIC_READ Or GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0)
+        If h = -1 Then Return Err.LastDllError
+        mHandle = h
+        Return 0
+    End Function
+
+    Public Sub Send(ByVal line As String)
+        SendRaw IaUtf8.Encode(line & vbLf)
+    End Sub
+
+    Public Sub SendRaw(ByRef b() As Byte)
+        Dim n As Long
+        If WriteFile(mHandle, VarPtr(b(0)), UBound(b) + 1, n, 0) = 0 Then Err.Raise 5, "PipeClient", "write failed: " & Err.LastDllError
+    End Sub
+
+    ' The next line from the server, pumping the host while it waits, or with host Nothing
+    ' leaving it alone, as a UI thread that is held would. False once timeoutMs has passed, or
+    ' the pipe has ended with no line left.
+    Public Function ReadLine(ByVal host As IaPipeHost, ByVal timeoutMs As Long, ByRef line As String) As Boolean
+        Dim deadline As LongLong = GetTickCount64() + timeoutMs
+        Dim avail As Long
+        Dim n As Long
+        Dim b() As Byte
+        Do
+            If mReader.NextLine(line) Then Return True
+            If EndOfPipe Then Return False
+            If host Is Nothing Then Sleep 5 Else host.Pump 5
+            If PeekNamedPipe(mHandle, 0, 0, 0, avail, 0) = 0 Then
+                EndOfPipe = True
+            ElseIf avail > 0 Then
+                ReDim b(0 To avail - 1)
+                If ReadFile(mHandle, VarPtr(b(0)), avail, n, 0) <> 0 And n > 0 Then mReader.Feed b, n
+            End If
+        Loop While GetTickCount64() < deadline
+        Return mReader.NextLine(line)
+    End Function
+
+    Public Sub Disconnect()
+        If mHandle <> 0 Then CloseHandle mHandle
+        mHandle = 0
+    End Sub
+
+    Private Sub Class_Terminate()
+        Disconnect
+    End Sub
+End Class
+
+Module PipeKit
+    Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
+    Private mCount As Long
+
+    ' A pipe name no other run uses: this process's id, a count and a random part.
+    Public Function NewName() As String
+        If mCount = 0 Then Randomize
+        mCount = mCount + 1
+        Return "IaTest-" & GetCurrentProcessId() & "-" & mCount & "-" & CLng(Rnd() * 1000000)
+    End Function
+
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+
+    ' Pumps until the host is in that state, or ms have passed; the state it is in.
+    Public Function PumpUntil(ByVal host As IaPipeHost, ByVal wanted As IaPipeState, ByVal ms As Long) As IaPipeState
+        Dim deadline As LongLong = GetTickCount64() + ms
+        Do
+            If host.Pump(5) = wanted Then Return wanted
+        Loop While GetTickCount64() < deadline
+        Return host.State
+    End Function
+
+    Public Sub Hold(ByVal ms As Long)
+        Sleep ms
+    End Sub
+
+    ' A connected and configured host, with the hello and the answer to configure read.
+    Public Function Ready(ByVal backend As FakeBackend, ByRef client As PipeClient) As IaPipeHost
+        Dim name As String = NewName()
+        Dim host As IaPipeHost = OpenHost(name, backend)
+        Set client = New PipeClient
+        If client.Connect(name) <> 0 Then Err.Raise 5, "PipeKit", "no connection"
+        Dim line As String
+        If Not client.ReadLine(host, 5000, line) Then Err.Raise 5, "PipeKit", "no hello"
+        client.Send "{""id"":0,""method"":""configure""}"
+        If Not client.ReadLine(host, 5000, line) Then Err.Raise 5, "PipeKit", "no answer to configure"
+        host.Pump
+        Return host
+    End Function
+
+    Private mHosts As New Collection
+
+    Public Sub Track(ByVal host As IaPipeHost)
+        mHosts.Add host
+    End Sub
+
+    ' Shuts every host a case opened, so that one that failed leaves no pipe or thread behind.
+    Public Sub ShutdownAll()
+        Dim h As IaPipeHost
+        For Each h In mHosts
+            h.Shutdown
+        Next
+        Set mHosts = New Collection
+    End Sub
+
+    Public Function OpenHost(ByVal name As String, ByVal backend As FakeBackend, Optional ByVal clientWaitMs As Long = 20000) As IaPipeHost
+        Dim host As IaPipeHost = New IaPipeHost
+        mHosts.Add host
+        host.ClientWaitMs = clientWaitMs
+        Dim server As IaServer = New IaServer(backend, host)
+        Dim why As String
+        Dim inUse As Boolean
+        If Not host.Open(server, name, why, inUse) Then Err.Raise 5, "PipeKit", why
+        Return host
+    End Function
+End Module
+
+Module PipeTests
+
+    Public Sub Pipe_HelloReachesTheClient()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        Check.AreEqual CLng(iaPipeWaiting), CLng(host.Pump())
+        Dim client As New PipeClient
+        Check.AreEqual 0&, client.Connect(name)
+        Dim line As String
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual """hello""", Kit.Field(line, "event")
+        Check.AreEqual CLng(iaPipeConnected), CLng(host.State)
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_ARequestIsAnswered()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        Dim client As New PipeClient
+        client.Connect name
+        Dim line As String
+        client.ReadLine host, 5000, line
+        client.Send "{""id"":""c"",""method"":""configure""}"
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual "{""id"":""c"",""result"":{""applied"":[]}}", line
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_TheNameIsTakenOnce()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        Dim other As New IaPipeHost
+        PipeKit.Track other
+        Dim why As String
+        Dim inUse As Boolean
+        Check.IsFalse other.Open(New IaServer(New FakeBackend, other), name, why, inUse)
+        Check.IsTrue inUse
+        Check.AreEqual CLng(iaPipeWaiting), CLng(host.Pump())
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_ASecondClientIsRefused()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        Dim client As New PipeClient
+        Check.AreEqual 0&, client.Connect(name)
+        host.Pump
+        Dim second As New PipeClient
+        ' ERROR_PIPE_BUSY: the pipe has one instance, and the first client holds it.
+        Check.AreEqual 231&, second.Connect(name)
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_TheDaclGrantsTheUserAlone()
+        Dim host As IaPipeHost = PipeKit.OpenHost(PipeKit.NewName(), New FakeBackend)
+        Dim d As String = host.Dacl()
+        Check.AreEqual "D:P(A;;", Left$(d, 7)
+        Check.AreEqual 1&, CLng(UBound(Split(d, "(")))
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_QuitWritesExitingAndCloses()
+        Dim name As String = PipeKit.NewName()
+        Dim backend As New FakeBackend
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, backend)
+        Dim client As New PipeClient
+        client.Connect name
+        Dim line As String
+        client.ReadLine host, 5000, line
+        client.Send "{""id"":1,""method"":""configure""}"
+        client.ReadLine host, 5000, line
+        client.Send "{""id"":2,""method"":""quit"",""params"":{""code"":4}}"
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual "{""id"":2,""result"":{}}", line
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual """exiting""", Kit.Field(line, "event")
+        Check.IsFalse client.ReadLine(host, 5000, line)
+        Check.IsTrue client.EndOfPipe
+        Check.AreEqual CLng(iaPipeEnded), CLng(PipeKit.PumpUntil(host, iaPipeEnded, 3000))
+        Check.AreEqual 4&, backend.EndedCode
+        Check.IsTrue backend.EndedExit
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_TheClientLeaving()
+        Dim name As String = PipeKit.NewName()
+        Dim backend As New FakeBackend
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, backend)
+        Dim client As New PipeClient
+        client.Connect name
+        Dim line As String
+        client.ReadLine host, 5000, line
+        ' A client that leaves before it has sent a byte is a visitor: this one sends one first.
+        client.Send "{""id"":1,""method"":""configure""}"
+        client.ReadLine host, 5000, line
+        client.Disconnect
+        Check.AreEqual CLng(iaPipeEnded), CLng(PipeKit.PumpUntil(host, iaPipeEnded, 3000))
+        Check.AreEqual 1&, backend.EndedCount
+        Check.AreEqual 1&, backend.EndedCode
+        host.Shutdown
+    End Sub
+
+    Public Sub Pipe_NoClientWithinTheWait()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend, 200)
+        Check.AreEqual CLng(iaPipeWaiting), CLng(host.Pump())
+        Check.AreEqual CLng(iaPipeNoClient), CLng(PipeKit.PumpUntil(host, iaPipeNoClient, 3000))
+        Dim client As New PipeClient
+        ' ERROR_FILE_NOT_FOUND: the pipe is gone.
+        Check.AreEqual 2&, client.Connect(name)
+        host.Shutdown
+    End Sub
+
+    Public Sub Held_IdeGetIsAnsweredWhileTheHostIsAway()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":7,""method"":""ide.get""}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "{""id"":7,""result"":{""responsive"":true,""ready"":false}}", line
+        PipeKit.Hold 1200
+        client.Send "{""id"":8,""method"":""ide.get""}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "{""id"":8,""result"":{""responsive"":false,""ready"":false}}", line
+        ' The server never sees either: the worker answered them.
+        host.Pump
+        Check.IsFalse client.ReadLine(host, 300, line)
+        host.Shutdown
+    End Sub
+
+    Public Sub Held_ATimeoutIsAnsweredWhileTheHostIsAway()
+        Dim backend As New FakeBackend
+        backend.Serve "registry.read"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":{""n"":[1,""a,b""]},""method"":""registry.read"",""params"":{""key"":""x"",""timeout"":100}}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "{""n"":[1,""a,b""]}", Kit.Field(line, "id")
+        Check.AreEqual "timeout", Kit.ErrorCode(line)
+        Check.AreEqual """registry.read did not finish within its timeout""", Kit.Field(line, "error.message")
+        Check.AreEqual "{""responsive"":true,""ready"":false}", Kit.Field(line, "error.data.state")
+        ' Taken already: the server does not hand it to the backend.
+        host.Pump
+        Check.IsTrue backend.LastCall("registry.read") Is Nothing
+        host.Shutdown
+    End Sub
+
+    Public Sub Held_TheBackendsLateAnswerIsDropped()
+        Dim backend As New FakeBackend
+        backend.Serve "registry.read"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":3,""method"":""registry.read"",""params"":{""timeout"":300}}"
+        Do While backend.LastCall("registry.read") Is Nothing
+            host.Pump 5
+        Loop
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "timeout", Kit.ErrorCode(line)
+        backend.LastCall("registry.read").Respond Nothing
+        Check.IsFalse client.ReadLine(host, 300, line)
+        host.Shutdown
+    End Sub
+
+    Public Sub Held_TwoLinesInOneWriteAreTwoRequests()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.SendRaw IaUtf8.Encode("{""id"":1,""method"":""ide.get""}" & vbCrLf & "  {""method"":""ide.get"",""id"":""two""}" & vbLf)
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "1", Kit.Field(line, "id")
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual """two""", Kit.Field(line, "id")
+        host.Shutdown
+    End Sub
+
+    Public Sub Visitor_IsNotTheClient()
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        Dim visitor As New PipeClient
+        Check.AreEqual 0&, visitor.Connect(name)
+        visitor.Disconnect
+        Dim client As New PipeClient
+        Dim deadline As Long = 200
+        Do While client.Connect(name) <> 0 And deadline > 0
+            host.Pump 10
+            deadline = deadline - 1
+        Loop
+        Check.IsTrue deadline > 0
+        Dim line As String
+        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.AreEqual """hello""", Kit.Field(line, "event")
+        Check.AreEqual "1", Kit.Field(line, "seq")
+        Check.AreEqual 1&, host.Visitors
+        host.Shutdown
+    End Sub
+End Module

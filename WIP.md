@@ -40,6 +40,10 @@ to the page; none of that survives the move. This repository holds:
 - **`test/unit/`**: the library's unit tests, a project of its own whose `tBLaunch.json` includes
   the library's sources, so that the package holds no test. Its `[TestCase]` Subs run with
   `tblaunch run --tests`.
+- **`test/pipe/`**: the pipe's tests, in an exe that tblaunch builds and runs
+  (`tblaunch run test\pipe --exe`), with the unit tests' fakes included. **A test of a thread of
+  the library's runs in a built exe, never under `--tests`**: `--tests` runs each case inside the
+  compiler, where code on a thread of its own does not run as built code does.
 - **To come**: the conformance suite (`test/`), which runs against any IDE by its pipe's name.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
@@ -136,7 +140,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   `LOCAL.md` lists: `--param docs=<checkout>`.
 - **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
   (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
-  (`tblaunch run test\unit --tests`).
+  (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`).
+  Under load, a `--tests` case can fail with the compiler's "main thread is busy"; tbLauncher's
+  notes count it a load failure, and a run again passes.
 
 ## Versions and tags
 

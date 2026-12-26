@@ -1,56 +1,6 @@
 ' IaServer over the fakes: the lifecycle, dispatch, the one-action rule, ready, timeouts,
 ' subscriptions and the end of the connection (SPEC.md sections 2, 3 and 7).
 
-Module Kit
-    Public Backend As FakeBackend
-    Public Sink As FakeOutput
-    Public Clock As FakeClock
-    Public Server As IaServer
-
-    ' A started server whose backend serves the names in served, configured unless told not.
-    Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
-        Set Backend = New FakeBackend
-        Dim n As Variant
-        If Len(served) > 0 Then
-            For Each n In Split(served, " ")
-                Backend.Serve n
-            Next
-        End If
-        Set Sink = New FakeOutput
-        Set Clock = New FakeClock
-        Set Server = New IaServer(Backend, Sink, Clock)
-        Server.Start
-        If configure Then Send "{""id"":0,""method"":""configure""}"
-    End Sub
-
-    Public Function Send(ByVal line As String) As Boolean
-        Return Server.ReceiveLine(line)
-    End Function
-
-    ' The member at a dotted path of a line's JSON, serialized; "" when it is absent.
-    Public Function Field(ByVal line As String, ByVal path As String) As String
-        Dim v As IaValue = IaJson.Parse(line)
-        Dim p As Variant
-        For Each p In Split(path, ".")
-            If v.Kind <> iaObject Then Return ""
-            Set v = v.Member(p)
-            If v Is Nothing Then Return ""
-        Next
-        Return IaJson.Serialize(v)
-    End Function
-
-    ' The error code of an answer, or "" for a result.
-    Public Function ErrorCode(ByVal line As String) As String
-        Dim s As String = Field(line, "error.code")
-        If Len(s) = 0 Then Return ""
-        Return Mid$(s, 2, Len(s) - 2)
-    End Function
-
-    Public Function LastCode() As String
-        Return ErrorCode(Sink.LastLine)
-    End Function
-End Module
-
 [TestFixture]
 Module ServerTests
 
@@ -65,21 +15,42 @@ Module ServerTests
         Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
         Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
         Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""hello"",""ready"",""exiting"",""element.find""]", _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""hello"",""ready"",""exiting"",""element.find""]", _
             Kit.Field(h, "params.capabilities")
     End Sub
 
     [TestCase]
     Public Sub Configure_MustBeTheFirstRequest()
-        Kit.Begin "ide.get", False
-        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Kit.Begin "registry.read", False
+        Kit.Send "{""id"":1,""method"":""registry.read""}"
         Assert.Strict.AreEqual "refused", Kit.LastCode()
         Assert.Strict.AreEqual 0&, Kit.Backend.Calls.Count
         Kit.Send "{""id"":2,""method"":""configure""}"
         Assert.Strict.AreEqual "{""id"":2,""result"":{""applied"":[]}}", Kit.Sink.LastLine
         Assert.Strict.IsTrue Kit.Server.Configured
-        Kit.Send "{""id"":3,""method"":""ide.get""}"
-        Assert.Strict.AreEqual "ide.get", Kit.Backend.LastCall("ide.get").Method
+        Kit.Send "{""id"":3,""method"":""registry.read""}"
+        Assert.Strict.AreEqual "registry.read", Kit.Backend.LastCall("registry.read").Method
+    End Sub
+
+    [TestCase]
+    Public Sub IdeGet_IsTheBackendsStateAndResponsive()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""responsive"":true,""ready"":false}}", Kit.Sink.LastLine
+        Assert.Strict.IsTrue Kit.Backend.LastCall("ide.get") Is Nothing
+        Assert.Strict.AreEqual 1&, CLng(UBound(Split(Kit.Sink.Line(1), """ide.get""")))
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_AnswersCarryTheirLineAndATakenLineIsSkipped()
+        Kit.Begin "registry.read"
+        Assert.Strict.AreEqual 1&, CLng(Kit.Sink.LineNos(1))
+        Kit.Sink.TakenLines.Add 2&
+        Kit.Send "{""id"":1,""method"":""registry.read""}"
+        Assert.Strict.IsTrue Kit.Backend.LastCall("registry.read") Is Nothing
+        Kit.Send "{""id"":2,""method"":""registry.read""}"
+        Kit.Backend.LastCall("registry.read").Respond Nothing
+        Assert.Strict.AreEqual 3&, CLng(Kit.Sink.LineNos(Kit.Sink.LineNos.Count))
     End Sub
 
     [TestCase]
@@ -127,7 +98,7 @@ Module ServerTests
 
     [TestCase]
     Public Sub Dispatch_AMethodNotServedIsUnsupported()
-        Kit.Begin "ide.get"
+        Kit.Begin "registry.read"
         Kit.Send "{""id"":1,""method"":""capture.vector""}"
         Assert.Strict.AreEqual "unsupported", Kit.LastCode()
         Assert.Strict.AreEqual """capture.vector""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
@@ -135,47 +106,47 @@ Module ServerTests
 
     [TestCase]
     Public Sub Dispatch_ABadTimeoutIsInvalidParams()
-        Kit.Begin "ide.get"
-        Kit.Send "{""id"":1,""method"":""ide.get"",""params"":{""timeout"":1.5}}"
+        Kit.Begin "registry.read"
+        Kit.Send "{""id"":1,""method"":""registry.read"",""params"":{""timeout"":1.5}}"
         Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
         Assert.Strict.AreEqual """timeout""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
-        Kit.Send "{""id"":2,""method"":""ide.get"",""params"":{""timeout"":-1}}"
+        Kit.Send "{""id"":2,""method"":""registry.read"",""params"":{""timeout"":-1}}"
         Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
-        Kit.Send "{""id"":3,""method"":""ide.get"",""params"":{""waitReady"":1}}"
+        Kit.Send "{""id"":3,""method"":""registry.read"",""params"":{""waitReady"":1}}"
         Assert.Strict.AreEqual """waitReady""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
     End Sub
 
     [TestCase]
     Public Sub Dispatch_AnErrorInTheBackendIsRefused()
-        Kit.Begin "ide.get"
-        Kit.Backend.FailingMethod = "ide.get"
-        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Kit.Begin "registry.read"
+        Kit.Backend.FailingMethod = "registry.read"
+        Kit.Send "{""id"":1,""method"":""registry.read""}"
         Assert.Strict.AreEqual "refused", Kit.LastCode()
         Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
     End Sub
 
     [TestCase]
     Public Sub Dispatch_AnswersComeInTheOrderTheyAreGiven()
-        Kit.Begin "ide.get window.get"
+        Kit.Begin "registry.read window.get"
         Kit.Server.SignalReady
-        Kit.Send "{""id"":""a"",""method"":""ide.get""}"
+        Kit.Send "{""id"":""a"",""method"":""registry.read""}"
         Kit.Send "{""id"":""b"",""method"":""window.get""}"
         Kit.Backend.LastCall("window.get").Respond Nothing
-        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Kit.Backend.LastCall("registry.read").Respond Nothing
         Assert.Strict.AreEqual "{""id"":""b"",""result"":{}}", Kit.Sink.Line(Kit.Sink.Count - 1)
         Assert.Strict.AreEqual "{""id"":""a"",""result"":{}}", Kit.Sink.LastLine
     End Sub
 
     [TestCase]
     Public Sub Action_ASecondIsBusyAndAReadIsNot()
-        Kit.Begin "element.click input.key ide.get"
+        Kit.Begin "element.click input.key registry.read"
         Kit.Server.SignalReady
         Kit.Send "{""id"":1,""method"":""element.click""}"
         Kit.Send "{""id"":2,""method"":""input.key""}"
         Assert.Strict.AreEqual "busy", Kit.LastCode()
         Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
-        Kit.Send "{""id"":3,""method"":""ide.get""}"
-        Assert.Strict.IsFalse Kit.Backend.LastCall("ide.get") Is Nothing
+        Kit.Send "{""id"":3,""method"":""registry.read""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("registry.read") Is Nothing
         Kit.Backend.LastCall("element.click").Respond Nothing
         Kit.Send "{""id"":4,""method"":""input.key""}"
         Assert.Strict.IsFalse Kit.Backend.LastCall("input.key") Is Nothing
@@ -183,13 +154,13 @@ Module ServerTests
 
     [TestCase]
     Public Sub Ready_AUiRequestWaitsForIt()
-        Kit.Begin "element.find ide.get"
+        Kit.Begin "element.find registry.read"
         Kit.Send "{""id"":1,""method"":""element.find""}"
         Assert.Strict.IsTrue Kit.Backend.LastCall("element.find") Is Nothing
         Kit.Send "{""id"":2,""method"":""element.find"",""params"":{""waitReady"":false}}"
         Assert.Strict.AreEqual "notReady", Kit.LastCode()
-        Kit.Send "{""id"":3,""method"":""ide.get""}"
-        Assert.Strict.IsFalse Kit.Backend.LastCall("ide.get") Is Nothing
+        Kit.Send "{""id"":3,""method"":""registry.read""}"
+        Assert.Strict.IsFalse Kit.Backend.LastCall("registry.read") Is Nothing
         Kit.Server.SignalReady
         Assert.Strict.AreEqual """ready""", Kit.Field(Kit.Sink.LastLine, "event")
         Assert.Strict.AreEqual "1", IaJson.Serialize(Kit.Backend.LastCall("element.find").Id)
@@ -197,8 +168,8 @@ Module ServerTests
 
     [TestCase]
     Public Sub Timeout_IsAnsweredWithTheState()
-        Kit.Begin "ide.get"
-        Kit.Send "{""id"":5,""method"":""ide.get"",""params"":{""timeout"":100}}"
+        Kit.Begin "registry.read"
+        Kit.Send "{""id"":5,""method"":""registry.read"",""params"":{""timeout"":100}}"
         Dim lines As Long = Kit.Sink.Count
         Kit.Clock.Now = Kit.Clock.Now + 99
         Kit.Server.Tick
@@ -206,8 +177,8 @@ Module ServerTests
         Kit.Clock.Now = Kit.Clock.Now + 1
         Kit.Server.Tick
         Assert.Strict.AreEqual "timeout", Kit.LastCode()
-        Assert.Strict.AreEqual "{""ready"":false}", Kit.Field(Kit.Sink.LastLine, "error.data.state")
-        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Assert.Strict.AreEqual "{""responsive"":true,""ready"":false}", Kit.Field(Kit.Sink.LastLine, "error.data.state")
+        Kit.Backend.LastCall("registry.read").Respond Nothing
         Assert.Strict.AreEqual lines + 1, Kit.Sink.Count
         Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
     End Sub
@@ -299,7 +270,7 @@ Module ServerTests
         Assert.Strict.AreEqual 1&, Kit.Backend.EndedCount
         Assert.Strict.AreEqual 3&, Kit.Backend.EndedCode
         Assert.Strict.IsTrue Kit.Backend.EndedExit
-        Assert.Strict.IsFalse Kit.Send("{""id"":10,""method"":""ide.get""}")
+        Assert.Strict.IsFalse Kit.Send("{""id"":10,""method"":""registry.read""}")
         Kit.Server.Emit "ide.log"
         Assert.Strict.IsTrue Kit.Server.Ended
     End Sub
@@ -328,18 +299,18 @@ Module ServerTests
 
     [TestCase]
     Public Sub End_APendingAnswerAfterTheEndIsDropped()
-        Kit.Begin "ide.get"
-        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Kit.Begin "registry.read"
+        Kit.Send "{""id"":1,""method"":""registry.read""}"
         Kit.Server.ClientLeft
-        Kit.Backend.LastCall("ide.get").Respond Nothing
+        Kit.Backend.LastCall("registry.read").Respond Nothing
         Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
     End Sub
 
     [TestCase]
     Public Sub Feed_SplitsTheBytesIntoRequests()
-        Kit.Begin "ide.get window.get"
+        Kit.Begin "registry.read window.get"
         Kit.Server.SignalReady
-        Dim b() As Byte = IaUtf8.Encode("{""id"":1,""method"":""ide.get""}" & vbCrLf & "{""id"":2,""method"":""window.get""}" & vbLf)
+        Dim b() As Byte = IaUtf8.Encode("{""id"":1,""method"":""registry.read""}" & vbCrLf & "{""id"":2,""method"":""window.get""}" & vbLf)
         Assert.Strict.IsTrue Kit.Server.Feed(b, UBound(b) + 1)
         Assert.Strict.AreEqual 3&, Kit.Backend.Calls.Count
         Dim bad() As Byte = IaUtf8.Encode("nonsense" & vbLf)

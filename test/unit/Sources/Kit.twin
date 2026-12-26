@@ -1,0 +1,51 @@
+' A server over the fakes, and reading the lines it writes: for the server's tests and the pipe's.
+
+Module Kit
+    Public Backend As FakeBackend
+    Public Sink As FakeOutput
+    Public Clock As FakeClock
+    Public Server As IaServer
+
+    ' A started server whose backend serves the names in served, configured unless told not.
+    Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
+        Set Backend = New FakeBackend
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                Backend.Serve n
+            Next
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(Backend, Sink, Clock)
+        Server.Start
+        If configure Then Send "{""id"":0,""method"":""configure""}"
+    End Sub
+
+    Public Function Send(ByVal line As String) As Boolean
+        Return Server.ReceiveLine(line)
+    End Function
+
+    ' The member at a dotted path of a line's JSON, serialized; "" when it is absent.
+    Public Function Field(ByVal line As String, ByVal path As String) As String
+        Dim v As IaValue = IaJson.Parse(line)
+        Dim p As Variant
+        For Each p In Split(path, ".")
+            If v.Kind <> iaObject Then Return ""
+            Set v = v.Member(p)
+            If v Is Nothing Then Return ""
+        Next
+        Return IaJson.Serialize(v)
+    End Function
+
+    ' The error code of an answer, or "" for a result.
+    Public Function ErrorCode(ByVal line As String) As String
+        Dim s As String = Field(line, "error.code")
+        If Len(s) = 0 Then Return ""
+        Return Mid$(s, 2, Len(s) - 2)
+    End Function
+
+    Public Function LastCode() As String
+        Return ErrorCode(Sink.LastLine)
+    End Function
+End Module

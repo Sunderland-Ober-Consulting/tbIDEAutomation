@@ -11,6 +11,7 @@
 Class IaCall
     Private mServer As IaServer
     Private mSerial As Long
+    Private mLineNo As Long
     Private mId As IaValue
     Private mMethod As String
     Private mParams As IaValue
@@ -20,10 +21,11 @@ Class IaCall
     Private mFinished As Boolean
     Private mTimedOut As Boolean
 
-    Friend Sub Init(ByVal server As IaServer, ByVal serial As Long, ByVal req As IaRequest, _
+    Friend Sub Init(ByVal server As IaServer, ByVal serial As Long, ByVal lineNo As Long, ByVal req As IaRequest, _
             ByVal deadline As Double, ByVal isAction As Boolean)
         Set mServer = server
         mSerial = serial
+        mLineNo = lineNo
         Set mId = req.Id
         mMethod = req.Method
         Set mParams = req.Params
@@ -88,6 +90,11 @@ Class IaCall
         Return mSerial
     End Property
 
+    ' The number of the request's line on the connection, from 1.
+    Friend Property Get LineNo() As Long
+        Return mLineNo
+    End Property
+
     Friend Property Get Running() As Boolean
         Return mRunning
     End Property
@@ -123,6 +130,8 @@ Class IaServer
     Private mEnded As Boolean
 
     Private mSerial As Long
+    ' The lines read on the connection.
+    Private mLineNo As Long
     ' Every call not finished, by "k<serial>".
     Private mCalls As Collection
     ' The calls waiting for ready, in order of arrival.
@@ -148,14 +157,19 @@ Class IaServer
         Set mServed = New Collection
     End Sub
 
-    ' Writes hello, the first line (SPEC.md section 3.1).
+    ' Writes hello, the first line (SPEC.md section 3.1). A transport calls it again when a
+    ' client left before it sent a line and another has come: that one is given hello afresh.
     Public Sub Start()
-        If mStarted Then Err.Raise 5, "IaServer.Start", "the server has started already"
+        If mEnded Then Err.Raise 5, "IaServer.Start", "the connection has ended"
+        If mLineNo > 0 Then Err.Raise 5, "IaServer.Start", "the server has started already"
         mStarted = True
+        Set mEvents = New IaEventStream
+        Set mServed = New Collection
         Dim caps As IaValue = IaJson.NewArray()
         Dim own As Variant
-        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "hello", "ready", "exiting")
+        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "hello", "ready", "exiting")
             caps.AddItem IaJson.NewString(own)
+            mServed.Add CStr(own), CStr(own)
         Next
         Dim theirs As IaValue = mBackend.Capabilities()
         Dim i As Long
@@ -226,13 +240,16 @@ Class IaServer
     Public Function ReceiveLine(ByVal line As String) As Boolean
         If mEnded Then Return False
         If Not mStarted Then Err.Raise 5, "IaServer.ReceiveLine", "Start writes hello before any line is read"
+        mLineNo = mLineNo + 1
+        ' The transport answered it already: ide.get from its own thread, or a timeout.
+        If mOut.Taken(mLineNo) Then Return True
         Dim req As IaRequest
         Select Case IaWire.ReadRequest(line, req)
             Case iaLineFatal
                 LeaveConnection
                 Return False
             Case iaLineBadRequest
-                mOut.WriteLine IaWire.BadRequestLine(req)
+                mOut.WriteAnswer mLineNo, IaWire.BadRequestLine(req)
             Case Else
                 Dispatch req
         End Select
@@ -298,10 +315,8 @@ Class IaServer
         For Each c In due
             c.TimedOut = True
             Set data = IaJson.NewObject()
-            Set state = mBackend.State()
-            If state Is Nothing Then Set state = IaJson.NewObject()
-            data.SetMember "state", state
-            mOut.WriteLine IaWire.ErrorLine(c.Id, IaWire.ErrTimeout, _
+            data.SetMember "state", IdeView()
+            mOut.WriteAnswer c.LineNo, IaWire.ErrorLine(c.Id, IaWire.ErrTimeout, _
                 c.Method & " did not finish within its timeout", data)
             ' A call the backend never saw is done with; one it holds stays until it answers.
             If Not c.Running Then Forget c
@@ -359,6 +374,9 @@ Class IaServer
             Case "quit"
                 Quit req
                 Exit Sub
+            Case "ide.get"
+                mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, IdeView())
+                Exit Sub
             Case "configure"
                 If Not ReadConfigure(req) Then Exit Sub
             Case Else
@@ -385,7 +403,7 @@ Class IaServer
 
         mSerial = mSerial + 1
         Dim c As New IaCall
-        c.Init Me, mSerial, req, mClock.NowMs() + timeoutMs, isAction
+        c.Init Me, mSerial, mLineNo, req, mClock.NowMs() + timeoutMs, isAction
         mCalls.Add c, "k" & mSerial
         If isAction Then Set mAction = c
         If m = "configure" Then Set mConfiguring = c
@@ -410,7 +428,7 @@ Class IaServer
     ' From IaCall, once the backend has answered.
     Friend Sub CallFinished(ByVal c As IaCall, ByVal line As String, ByVal ok As Boolean)
         If mEnded Then Exit Sub
-        If Not c.TimedOut Then mOut.WriteLine line
+        If Not c.TimedOut Then mOut.WriteAnswer c.LineNo, line
         If c Is mConfiguring Then
             Set mConfiguring = Nothing
             If ok Then
@@ -481,7 +499,7 @@ Class IaServer
                 mSubs.Remove name
             End If
         Next
-        mOut.WriteLine IaWire.ResultLine(req.Id, Nothing)
+        mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, Nothing)
     End Sub
 
     Private Function KnownEventName(ByVal name As String) As Boolean
@@ -503,7 +521,7 @@ Class IaServer
             End If
             code = CLng(v.IntValue)
         End If
-        mOut.WriteLine IaWire.ResultLine(req.Id, Nothing)
+        mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, Nothing)
         WriteExiting code, "quit", ""
         EndConnection
         mBackend.Ended code, True
@@ -538,8 +556,34 @@ Class IaServer
 
     Private Sub Reply(ByVal req As IaRequest, ByVal code As String, ByVal message As String, _
             Optional ByVal data As IaValue = Nothing)
-        mOut.WriteLine IaWire.ErrorLine(req.Id, code, message, data)
+        mOut.WriteAnswer mLineNo, IaWire.ErrorLine(req.Id, code, message, data)
     End Sub
+
+    ' The backend's ide view without responsive, which the transport adds: what a transport
+    ' that answers ide.get from its own thread publishes.
+    Public Function StateView() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        Dim given As IaValue = mBackend.State()
+        Dim i As Long
+        If Not given Is Nothing Then
+            For i = 0 To given.Count - 1
+                If given.KeyAt(i) <> "responsive" Then v.SetMember given.KeyAt(i), given.ItemAt(i)
+            Next
+        End If
+        Return v
+    End Function
+
+    ' ide.get's result on this thread, which is responsive, since it answers.
+    Private Function IdeView() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "responsive", IaJson.NewBool(True)
+        Dim rest As IaValue = StateView()
+        Dim i As Long
+        For i = 0 To rest.Count - 1
+            v.SetMember rest.KeyAt(i), rest.ItemAt(i)
+        Next
+        Return v
+    End Function
 
     Private Sub Invalid(ByVal req As IaRequest, ByVal member As String, ByVal message As String)
         Dim d As IaValue = IaJson.NewObject()

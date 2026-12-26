@@ -1,16 +1,25 @@
-' IaPipe.twin: the named pipe of SPEC.md section 1, serving one IaServer.
+' IaPipe.twin: the named pipe of SPEC.md section 1, serving one IaServer, with the channel
+' served off the UI thread (section 7).
 '
-'   IaPipeHost   makes \\.\pipe\<name> for the starting user alone, local clients only, one at
-'                a time; waits for the client; feeds IaServer what it reads and writes what it
-'                says; ends when the server ends or the client leaves
+'   IaPipeHost     the UI thread's side: makes \\.\pipe\<name> for the starting user alone,
+'                  local clients only, one at a time; hands IaServer what the client sent, from
+'                  Pump; queues what the server writes; publishes the ide view
+'   IaPipeWorker   the pipe's own thread: waits for the client, reads, writes, and answers
+'                  what must be answered while the UI thread is away (rules 1 and 3)
 '
-' One thread, overlapped I/O, no thread of its own: the host calls Pump from its loop, with a
-' wait when it has nothing else to do, or with none from a timer. Nothing in Pump blocks
-' longer than the wait it is given. A host that waits in MsgWaitForMultipleObjects waits on
-' ReadEvent and WriteEvent.
+' The worker runs no twinBASIC runtime code, as tblaunch's control pipe does not: every API it
+' calls is a Delegate resolved on the UI thread, its memory is static or the process heap, and
+' what it shares with the UI thread is under one critical section per pipe. It scans each line's
+' bytes for the request's id, method and params.timeout, without making a string. With them:
 '
-' Not yet met: SPEC.md section 7, rule 3. Requests are read and answered on the host's thread,
-' so a UI thread that does not come back to its loop holds them, ide.get included, until it does.
+'   - a request whose timeout passes before the server has answered it is answered timeout by
+'     the worker, with the published ide view; the server's answer, when it comes, is dropped;
+'   - ide.get is answered by the worker from the published ide view, once configure has been
+'     taken, with responsive false while the UI thread has not called Pump for a second.
+'
+' A client that connects and leaves without sending a byte (a program that only looked at the
+' pipe) is not the client: the pipe waits for the next, for what is left of the 20 s, and the
+' server starts again with hello for it.
 
 Module IaPipe
     Public Enum IaPipeState
@@ -25,29 +34,1104 @@ Module IaPipe
     End Enum
 End Module
 
+[IntegerOverflowChecks(False)]
+[ArrayBoundsChecks(False)]
+Module IaPipeWorker
+    ' ---- the UI thread's Declares ------------------------------------------------------------
+    Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal hModule As LongPtr, ByVal lpProcName As String) As LongPtr
+    Private Declare PtrSafe Function GetProcessHeap Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function HeapAlloc Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function HeapFree Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal lpMem As LongPtr) As Long
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+    Private Declare PtrSafe Sub InitializeCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub DeleteCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub EnterCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Sub LeaveCriticalSection Lib "kernel32" (ByVal lpCriticalSection As LongPtr)
+    Private Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal lpEventAttributes As LongPtr, ByVal bManualReset As Long, ByVal bInitialState As Long, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function WaitForSingleObject Lib "kernel32" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function CreateThread Lib "kernel32" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
+    Private Declare PtrSafe Function GetTickCount Lib "kernel32" () As Long
+
+    ' ---- what the worker calls, resolved on the UI thread -------------------------------------
+    Private Delegate Function PwIoProc (ByVal h As LongPtr, ByVal buf As LongPtr, ByVal n As Long, ByVal done As LongPtr, ByVal ov As LongPtr) As Long
+    Private Delegate Function PwHandleOvProc (ByVal h As LongPtr, ByVal ov As LongPtr) As Long
+    Private Delegate Function PwResultProc (ByVal h As LongPtr, ByVal ov As LongPtr, ByVal done As LongPtr, ByVal wait As Long) As Long
+    Private Delegate Function PwWaitManyProc (ByVal n As Long, ByVal handles As LongPtr, ByVal all As Long, ByVal ms As Long) As Long
+    Private Delegate Function PwWaitProc (ByVal h As LongPtr, ByVal ms As Long) As Long
+    Private Delegate Function PwVoidProc () As Long
+    Private Delegate Function PwHandleProc (ByVal h As LongPtr) As Long
+    Private Delegate Function PwAllocProc (ByVal heap As LongPtr, ByVal flags As Long, ByVal n As LongPtr) As LongPtr
+    Private Delegate Function PwFreeProc (ByVal heap As LongPtr, ByVal flags As Long, ByVal p As LongPtr) As Long
+    Private Delegate Sub PwPtrSub (ByVal p As LongPtr)
+    Private Delegate Sub PwMoveProc (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+    Private R_Read As PwIoProc
+    Private R_Write As PwIoProc
+    Private R_Connect As PwHandleOvProc
+    Private R_Cancel As PwHandleOvProc
+    Private R_Result As PwResultProc
+    Private R_WaitMany As PwWaitManyProc
+    Private R_Wait As PwWaitProc
+    Private R_Error As PwVoidProc
+    Private R_Tick As PwVoidProc
+    Private R_Disconnect As PwHandleProc
+    Private R_Close As PwHandleProc
+    Private R_SetEvent As PwHandleProc
+    Private R_ResetEvent As PwHandleProc
+    Private R_Alloc As PwAllocProc
+    Private R_Free As PwFreeProc
+    Private R_Enter As PwPtrSub
+    Private R_Leave As PwPtrSub
+    Private R_Move As PwMoveProc
+    Private mResolved As Boolean
+
+    ' ---- sizes and codes ---------------------------------------------------------------------
+    Private Const SLOTS As Long = 8                ' pipes open at once in a process
+    Private Const READ_BYTES As Long = 65536
+    Private Const RECS As Long = 1024              ' requests tracked at once per pipe; a power of 2
+    Private Const ID_BYTES As Long = 1024          ' an id longer than this is not tracked
+    Private Const METHOD_BYTES As Long = 64
+    Private Const TIMEOUT_BYTES As Long = 24
+    Private Const KEY_BYTES As Long = 16
+    Private Const NODE_HEAD As Long = 24           ' a queued block: next at 0, length at 8, kind at 12, generation at 16, bytes at 24
+    Private Const IN_CAP As Long = 134217728       ' bytes read and not yet taken before the worker stops reading: 128 MB
+    Private Const RESPONSIVE_MS As Long = 1000
+    Private Const TICK_MS As Long = 10
+    Private Const DEFAULT_TIMEOUT As Long = 30000
+
+    Private Const ERROR_BROKEN_PIPE As Long = 109
+    Private Const ERROR_NO_DATA As Long = 232
+    Private Const ERROR_PIPE_NOT_CONNECTED As Long = 233
+    Private Const ERROR_PIPE_CONNECTED As Long = 535
+    Private Const ERROR_IO_INCOMPLETE As Long = 996
+    Private Const ERROR_IO_PENDING As Long = 997
+
+    ' Kinds of a block to the UI thread.
+    Public Const IaPwInData As Long = 0
+    Public Const IaPwInOpen As Long = 1
+    Public Const IaPwInLeft As Long = 2
+    Public Const IaPwInNoClient As Long = 3
+    Public Const IaPwInClosed As Long = 4
+    Public Const IaPwInVisitor As Long = 5
+    ' Kinds of a block to the pipe.
+    Private Const OUT_DATA As Long = 0
+    Private Const OUT_CLOSE As Long = 1
+
+    ' Record states.
+    Private Const REC_FREE As Long = 0
+    Private Const REC_PENDING As Long = 1
+    Private Const REC_ANSWERED As Long = 2         ' by the worker: ide.get, or a timeout
+
+    ' ---- per pipe, set before its worker starts ----------------------------------------------
+    Private mHeap As LongPtr
+    Private mPtr As Long
+    Private wUsed(0 To SLOTS - 1) As Long
+    Private wPipe(0 To SLOTS - 1) As LongPtr
+    Private wCs(0 To SLOTS - 1) As LongPtr
+    Private wOvRead(0 To SLOTS - 1) As LongPtr
+    Private wOvWrite(0 To SLOTS - 1) As LongPtr
+    ' Waited on by the worker: the read's and connect's event, the write's, the queue to the
+    ' pipe's, and the stop event.
+    Private wHandles(0 To SLOTS * 4 - 1) As LongPtr
+    Private wEvIn(0 To SLOTS - 1) As LongPtr       ' set while blocks wait for the UI thread
+    Private wThread(0 To SLOTS - 1) As LongPtr
+    Private wClientWaitMs(0 To SLOTS - 1) As Long
+
+    ' ---- shared, under wCs -------------------------------------------------------------------
+    Private wOutHead(0 To SLOTS - 1) As LongPtr
+    Private wOutTail(0 To SLOTS - 1) As LongPtr
+    Private wInHead(0 To SLOTS - 1) As LongPtr
+    Private wInTail(0 To SLOTS - 1) As LongPtr
+    Private wInBytes(0 To SLOTS - 1) As LongPtr
+    Private wState(0 To SLOTS - 1) As LongPtr      ' the ide view's members without braces, UTF-8
+    Private wStateLen(0 To SLOTS - 1) As Long
+    Private wPending(0 To SLOTS - 1) As Long
+    Private rLine(0 To SLOTS * RECS - 1) As Long
+    Private rState(0 To SLOTS * RECS - 1) As Long
+    Private rDeadline(0 To SLOTS * RECS - 1) As Long
+    Private rId(0 To SLOTS * RECS - 1) As LongPtr
+    Private rIdLen(0 To SLOTS * RECS - 1) As Long
+    Private rMethod(0 To SLOTS * RECS - 1) As LongPtr
+    Private rMethodLen(0 To SLOTS * RECS - 1) As Long
+
+    ' ---- written by the UI thread, read by the worker ----------------------------------------
+    Private wLastPump(0 To SLOTS - 1) As Long
+    Private wConfigured(0 To SLOTS - 1) As Long
+
+    ' ---- the worker's own --------------------------------------------------------------------
+    Private wBuf(0 To SLOTS * READ_BYTES - 1) As Byte
+    Private wGen(0 To SLOTS - 1) As Long
+    Private wLineNo(0 To SLOTS - 1) As Long
+    ' The line scanner.
+    Private scBad(0 To SLOTS - 1) As Long
+    Private scDone(0 To SLOTS - 1) As Long
+    Private scDepth(0 To SLOTS - 1) As Long
+    Private scInStr(0 To SLOTS - 1) As Long
+    Private scEsc(0 To SLOTS - 1) As Long
+    Private scExpectKey(0 To SLOTS - 1) As Long
+    Private scInKey(0 To SLOTS - 1) As Long
+    Private scKeyDone(0 To SLOTS - 1) As Long
+    Private scKeyBad(0 To SLOTS - 1) As Long
+    Private scKeyLen(0 To SLOTS - 1) As Long
+    Private scKey(0 To SLOTS * KEY_BYTES - 1) As Byte
+    Private scInParams(0 To SLOTS - 1) As Long
+    Private scCur(0 To SLOTS - 1) As Long          ' 1 the id, 2 the method, 3 params, 4 params.timeout
+    Private scAwait(0 To SLOTS - 1) As Long        ' the value of scCur has not begun
+    Private scInMethod(0 To SLOTS - 1) As Long
+    Private scIdLen(0 To SLOTS - 1) As Long
+    Private scIdHave(0 To SLOTS - 1) As Long
+    Private scId(0 To SLOTS * ID_BYTES - 1) As Byte
+    Private scMethodLen(0 To SLOTS - 1) As Long
+    Private scMethodHave(0 To SLOTS - 1) As Long
+    Private scMethod(0 To SLOTS * METHOD_BYTES - 1) As Byte
+    Private scTimeoutLen(0 To SLOTS - 1) As Long
+    Private scTimeoutHave(0 To SLOTS - 1) As Long
+    Private scTimeout(0 To SLOTS * TIMEOUT_BYTES - 1) As Byte
+
+    ' The fixed parts of the answers the worker writes, UTF-8, one after another.
+    Private fBytes(0 To 511) As Byte
+    Private fOff(0 To 9) As Long
+    Private fLen(0 To 9) As Long
+    Private mZero(0 To 63) As Byte
+    Private Const F_ID As Long = 0          ' {"id":
+    Private Const F_RESULT As Long = 1      ' ,"result":{"responsive":
+    Private Const F_TRUE As Long = 2
+    Private Const F_FALSE As Long = 3
+    Private Const F_ERROR As Long = 4       ' ,"error":{"code":"timeout","message":"
+    Private Const F_LATE As Long = 5        '  did not finish within its timeout","data":{"state":{"responsive":
+    Private Const F_REQUEST As Long = 6     ' the request
+    Private Const F_COMMA As Long = 7
+    Private Const F_END2 As Long = 8        ' }}\n
+    Private Const F_END4 As Long = 9        ' }}}}\n
+
+    ' ==== the UI thread ========================================================================
+
+    Private Sub Resolve()
+        If mResolved Then Exit Sub
+        Dim k As LongPtr = GetModuleHandleW(StrPtr("kernel32.dll"))
+        R_Read = CType(Of PwIoProc)(GetProcAddress(k, "ReadFile"))
+        R_Write = CType(Of PwIoProc)(GetProcAddress(k, "WriteFile"))
+        R_Connect = CType(Of PwHandleOvProc)(GetProcAddress(k, "ConnectNamedPipe"))
+        R_Cancel = CType(Of PwHandleOvProc)(GetProcAddress(k, "CancelIoEx"))
+        R_Result = CType(Of PwResultProc)(GetProcAddress(k, "GetOverlappedResult"))
+        R_WaitMany = CType(Of PwWaitManyProc)(GetProcAddress(k, "WaitForMultipleObjects"))
+        R_Wait = CType(Of PwWaitProc)(GetProcAddress(k, "WaitForSingleObject"))
+        R_Error = CType(Of PwVoidProc)(GetProcAddress(k, "GetLastError"))
+        R_Tick = CType(Of PwVoidProc)(GetProcAddress(k, "GetTickCount"))
+        R_Disconnect = CType(Of PwHandleProc)(GetProcAddress(k, "DisconnectNamedPipe"))
+        R_Close = CType(Of PwHandleProc)(GetProcAddress(k, "CloseHandle"))
+        R_SetEvent = CType(Of PwHandleProc)(GetProcAddress(k, "SetEvent"))
+        R_ResetEvent = CType(Of PwHandleProc)(GetProcAddress(k, "ResetEvent"))
+        R_Alloc = CType(Of PwAllocProc)(GetProcAddress(k, "HeapAlloc"))
+        R_Free = CType(Of PwFreeProc)(GetProcAddress(k, "HeapFree"))
+        R_Enter = CType(Of PwPtrSub)(GetProcAddress(k, "EnterCriticalSection"))
+        R_Leave = CType(Of PwPtrSub)(GetProcAddress(k, "LeaveCriticalSection"))
+        R_Move = CType(Of PwMoveProc)(GetProcAddress(k, "RtlMoveMemory"))
+        mHeap = GetProcessHeap()
+        mPtr = LenB(Of LongPtr)
+        Dim parts As Variant = Array("{""id"":", ",""result"":{""responsive"":", "true", "false", _
+            ",""error"":{""code"":""timeout"",""message"":""", _
+            " did not finish within its timeout"",""data"":{""state"":{""responsive"":", _
+            "the request", ",", "}}" & vbLf, "}}}}" & vbLf)
+        Dim all As String
+        Dim i As Long
+        For i = 0 To 9
+            fOff(i) = Len(all)
+            fLen(i) = Len(parts(i))
+            all = all & parts(i)
+        Next
+        ' Every part is ASCII, so its UTF-8 bytes are its characters.
+        For i = 1 To Len(all)
+            fBytes(i - 1) = AscW(Mid$(all, i, 1))
+        Next
+        mResolved = True
+    End Sub
+
+    ' Claims a slot for a pipe handle and starts its worker. -1 with why when it cannot.
+    Public Function IaPwStart(ByVal pipe As LongPtr, ByVal clientWaitMs As Long, ByRef why As String) As Long
+        Resolve
+        Dim s As Long
+        For s = 0 To SLOTS - 1
+            If wUsed(s) = 0 Then Exit For
+        Next
+        If s = SLOTS Then
+            why = "no more than " & SLOTS & " pipes can be open in one process"
+            Return -1
+        End If
+        wUsed(s) = 1
+        wPipe(s) = pipe
+        wClientWaitMs(s) = clientWaitMs
+        wCs(s) = HeapAlloc(mHeap, 8, 64)
+        InitializeCriticalSection wCs(s)
+        wOvRead(s) = HeapAlloc(mHeap, 8, 64)
+        wOvWrite(s) = HeapAlloc(mHeap, 8, 64)
+        Dim k As Long
+        For k = 0 To 3
+            wHandles(s * 4 + k) = CreateEventW(0, 1, 0, 0)
+        Next
+        ' hEvent follows two pointers and the 8 bytes of the offset.
+        RtlMoveMemory wOvRead(s) + 2 * mPtr + 8, VarPtr(wHandles(s * 4)), mPtr
+        RtlMoveMemory wOvWrite(s) + 2 * mPtr + 8, VarPtr(wHandles(s * 4 + 1)), mPtr
+        wEvIn(s) = CreateEventW(0, 1, 0, 0)
+        wOutHead(s) = 0
+        wOutTail(s) = 0
+        wInHead(s) = 0
+        wInTail(s) = 0
+        wInBytes(s) = 0
+        wState(s) = 0
+        wStateLen(s) = 0
+        wPending(s) = 0
+        wConfigured(s) = 0
+        wLastPump(s) = GetTickCount()
+        wGen(s) = 0
+        wLineNo(s) = 0
+        For k = s * RECS To s * RECS + RECS - 1
+            rState(k) = REC_FREE
+            rId(k) = 0
+            rMethod(k) = 0
+        Next
+        ScanReset s
+        Dim tid As Long
+        wThread(s) = CreateThread(0, 0, AddressOf WorkerLoop, s, 0, tid)
+        If wThread(s) = 0 Then
+            why = "the pipe's thread could not be started"
+            IaPwFree s
+            Return -1
+        End If
+        Return s
+    End Function
+
+    ' Stops the worker, if it runs, and frees the slot. The pipe handle is the worker's to close.
+    Public Sub IaPwStop(ByVal s As Long)
+        If s < 0 Then Exit Sub
+        If wUsed(s) = 0 Then Exit Sub
+        If wThread(s) <> 0 Then
+            SetEvent wHandles(s * 4 + 3)
+            WaitForSingleObject wThread(s), 10000
+            CloseHandle wThread(s)
+            wThread(s) = 0
+        End If
+        IaPwFree s
+    End Sub
+
+    Private Sub IaPwFree(ByVal s As Long)
+        Dim p As LongPtr
+        Dim nextNode As LongPtr
+        p = wOutHead(s)
+        Do While p <> 0
+            RtlMoveMemory VarPtr(nextNode), p, mPtr
+            HeapFree mHeap, 0, p
+            p = nextNode
+        Loop
+        p = wInHead(s)
+        Do While p <> 0
+            RtlMoveMemory VarPtr(nextNode), p, mPtr
+            HeapFree mHeap, 0, p
+            p = nextNode
+        Loop
+        wOutHead(s) = 0
+        wInHead(s) = 0
+        If wState(s) <> 0 Then HeapFree mHeap, 0, wState(s)
+        wState(s) = 0
+        Dim k As Long
+        For k = s * RECS To s * RECS + RECS - 1
+            FreeRecord k
+        Next
+        For k = 0 To 3
+            If wHandles(s * 4 + k) <> 0 Then CloseHandle wHandles(s * 4 + k)
+            wHandles(s * 4 + k) = 0
+        Next
+        If wEvIn(s) <> 0 Then CloseHandle wEvIn(s)
+        wEvIn(s) = 0
+        If wCs(s) <> 0 Then
+            DeleteCriticalSection wCs(s)
+            HeapFree mHeap, 0, wCs(s)
+        End If
+        wCs(s) = 0
+        If wOvRead(s) <> 0 Then HeapFree mHeap, 0, wOvRead(s)
+        If wOvWrite(s) <> 0 Then HeapFree mHeap, 0, wOvWrite(s)
+        wOvRead(s) = 0
+        wOvWrite(s) = 0
+        wPipe(s) = 0
+        wUsed(s) = 0
+    End Sub
+
+    ' Called with wCs held, or once the worker has stopped.
+    Private Sub FreeRecord(ByVal k As Long)
+        If rId(k) <> 0 Then HeapFree mHeap, 0, rId(k)
+        If rMethod(k) <> 0 Then HeapFree mHeap, 0, rMethod(k)
+        rId(k) = 0
+        rMethod(k) = 0
+        rState(k) = REC_FREE
+    End Sub
+
+    ' The event the UI thread waits on: set while blocks from the pipe wait for it.
+    Public Function IaPwInEvent(ByVal s As Long) As LongPtr
+        Return wEvIn(s)
+    End Function
+
+    ' The UI thread is in its loop: ide.get is answered responsive for a second.
+    Public Sub IaPwAlive(ByVal s As Long, ByVal configured As Boolean)
+        wLastPump(s) = GetTickCount()
+        If configured Then wConfigured(s) = 1
+    End Sub
+
+    ' The ide view's members, without braces, for the worker's answers.
+    Public Sub IaPwPublish(ByVal s As Long, ByVal members As String)
+        Dim b() As Byte
+        Dim n As Long
+        Dim p As LongPtr
+        If Len(members) > 0 Then
+            b = IaUtf8.Encode(members)
+            n = UBound(b) + 1
+            p = HeapAlloc(mHeap, 0, n)
+            RtlMoveMemory p, VarPtr(b(0)), n
+        End If
+        EnterCriticalSection wCs(s)
+        Dim old As LongPtr = wState(s)
+        wState(s) = p
+        wStateLen(s) = n
+        LeaveCriticalSection wCs(s)
+        If old <> 0 Then HeapFree mHeap, 0, old
+    End Sub
+
+    ' The next block from the pipe, or False. kind is an IaPwIn code; data holds a data
+    ' block's bytes, count of them; gen is an open block's connection number.
+    Public Function IaPwTake(ByVal s As Long, ByRef kind As Long, ByRef data() As Byte, ByRef count As Long, ByRef gen As Long) As Boolean
+        Dim node As LongPtr
+        Dim nextNode As LongPtr
+        EnterCriticalSection wCs(s)
+        node = wInHead(s)
+        If node <> 0 Then
+            RtlMoveMemory VarPtr(nextNode), node, mPtr
+            wInHead(s) = nextNode
+            If nextNode = 0 Then wInTail(s) = 0
+            RtlMoveMemory VarPtr(count), node + 8, 4
+            wInBytes(s) = wInBytes(s) - count
+        End If
+        If wInHead(s) = 0 Then ResetEvent wEvIn(s)
+        LeaveCriticalSection wCs(s)
+        If node = 0 Then Return False
+        RtlMoveMemory VarPtr(kind), node + 12, 4
+        RtlMoveMemory VarPtr(gen), node + 16, 4
+        If count > 0 Then
+            ReDim data(0 To count - 1)
+            RtlMoveMemory VarPtr(data(0)), node + NODE_HEAD, count
+        End If
+        HeapFree mHeap, 0, node
+        Return True
+    End Function
+
+    ' Queues bytes for the pipe: a line, or with closing the end of the connection. lineNo is
+    ' the request a line answers, or 0; it is dropped when the worker has answered that
+    ' request already.
+    Public Sub IaPwSend(ByVal s As Long, ByVal gen As Long, ByVal lineNo As Long, ByRef bytes() As Byte, ByVal count As Long, ByVal closing As Boolean)
+        Dim node As LongPtr = HeapAlloc(mHeap, 8, NODE_HEAD + count)
+        If count > 0 Then RtlMoveMemory node + NODE_HEAD, VarPtr(bytes(0)), count
+        RtlMoveMemory node + 8, VarPtr(count), 4
+        Dim kind As Long
+        If closing Then kind = OUT_CLOSE Else kind = OUT_DATA
+        RtlMoveMemory node + 12, VarPtr(kind), 4
+        RtlMoveMemory node + 16, VarPtr(gen), 4
+        Dim drop As Boolean
+        EnterCriticalSection wCs(s)
+        If lineNo > 0 Then
+            Dim k As Long = s * RECS + (lineNo And (RECS - 1))
+            If rState(k) <> REC_FREE And rLine(k) = lineNo Then
+                If rState(k) = REC_PENDING Then wPending(s) = wPending(s) - 1 Else drop = True
+                FreeRecord k
+            End If
+        End If
+        If Not drop Then AppendOut s, node
+        LeaveCriticalSection wCs(s)
+        If drop Then HeapFree mHeap, 0, node
+    End Sub
+
+    ' Whether the worker has answered the request on line lineNo itself. The record goes.
+    Public Function IaPwTaken(ByVal s As Long, ByVal lineNo As Long) As Boolean
+        Dim taken As Boolean
+        EnterCriticalSection wCs(s)
+        Dim k As Long = s * RECS + (lineNo And (RECS - 1))
+        If rState(k) = REC_ANSWERED And rLine(k) = lineNo Then
+            taken = True
+            FreeRecord k
+        End If
+        LeaveCriticalSection wCs(s)
+        Return taken
+    End Function
+
+    ' ==== both threads, with wCs held ==========================================================
+
+    Private Sub AppendOut(ByVal s As Long, ByVal node As LongPtr)
+        Dim zero As LongPtr
+        R_Move node, VarPtr(zero), mPtr
+        If wOutTail(s) = 0 Then
+            wOutHead(s) = node
+        Else
+            R_Move wOutTail(s), VarPtr(node), mPtr
+        End If
+        wOutTail(s) = node
+        R_SetEvent wHandles(s * 4 + 2)
+    End Sub
+
+    ' ==== the worker ===========================================================================
+    ' Nothing below calls twinBASIC's runtime: no string, no object, no error, no Declare.
+
+    ' The thread's parameter is the slot; read as a Long, the low half of the pointer-sized one.
+    Private Function WorkerLoop(ByVal s As Long) As Long
+        Dim pipe As LongPtr = wPipe(s)
+        Dim stage As Long            ' 0 waiting for the client, 1 connected, 2 the client has gone
+        Dim t0 As Long = R_Tick()
+        Dim got As Long
+        Dim readPending As Long
+        Dim paused As Long
+        Dim writing As LongPtr       ' the block being written
+        Dim writeAt As Long
+        Dim writeLen As Long
+        Dim n As Long
+        Dim e As Long
+        Dim r As Long
+        Dim kind As Long
+        Dim gen As Long
+        Dim connecting As Long       ' 1 the connect is under way, 2 the client was there before it was asked for
+
+        connecting = StartConnect(s)
+        If connecting = 0 Then
+            Post s, IaPwInNoClient, 0, 0, 0
+            Shut s, 0, 0
+            Return 0
+        End If
+        Do
+            r = R_WaitMany(4, VarPtr(wHandles(s * 4)), 0, TICK_MS)
+            If R_Wait(wHandles(s * 4 + 3), 0) = 0 Then Exit Do
+
+            If stage = 0 Then
+                If connecting = 2 Then
+                    r = 1
+                Else
+                    r = R_Result(pipe, wOvRead(s), VarPtr(n), 0)
+                End If
+                If r <> 0 Then
+                    connecting = 0
+                    stage = 1
+                    got = 0
+                    wGen(s) = wGen(s) + 1
+                    Post s, IaPwInOpen, 0, 0, wGen(s)
+                    readPending = StartRead(s)
+                    If readPending = 0 Then
+                        Post s, IaPwInLeft, 0, 0, wGen(s)
+                        stage = 2
+                    End If
+                Else
+                    e = R_Error()
+                    If e <> ERROR_IO_INCOMPLETE Then
+                        Post s, IaPwInNoClient, 0, 0, 0
+                        Shut s, 0, 0
+                        Return 0
+                    End If
+                    If R_Tick() - t0 >= wClientWaitMs(s) Then
+                        Post s, IaPwInNoClient, 0, 0, 0
+                        Shut s, 1, 0
+                        Return 0
+                    End If
+                End If
+            End If
+
+            If stage = 1 Then
+                ' what the client sent
+                If readPending <> 0 Then
+                    If R_Result(pipe, wOvRead(s), VarPtr(n), 0) <> 0 Then
+                        readPending = 0
+                        If n > 0 Then
+                            got = 1
+                            Scan s, n
+                            Post s, IaPwInData, VarPtr(wBuf(s * READ_BYTES)), n, wGen(s)
+                        End If
+                        If wInBytes(s) > IN_CAP Then
+                            paused = 1
+                            R_ResetEvent wHandles(s * 4)
+                        Else
+                            readPending = StartRead(s)
+                            If readPending = 0 Then
+                                Post s, IaPwInLeft, 0, 0, wGen(s)
+                                stage = 2
+                            End If
+                        End If
+                    Else
+                        e = R_Error()
+                        If e <> ERROR_IO_INCOMPLETE Then
+                            readPending = 0
+                            If got = 0 And (e = ERROR_BROKEN_PIPE Or e = ERROR_PIPE_NOT_CONNECTED Or e = ERROR_NO_DATA) Then
+                                ' a visitor: the next client is waited for, in the time left
+                                R_Disconnect pipe
+                                Post s, IaPwInVisitor, 0, 0, wGen(s)
+                                ScanReset s
+                                stage = 0
+                                connecting = StartConnect(s)
+                                If connecting = 0 Then
+                                    Post s, IaPwInNoClient, 0, 0, 0
+                                    Shut s, 0, 0
+                                    Return 0
+                                End If
+                            Else
+                                Post s, IaPwInLeft, 0, 0, wGen(s)
+                                stage = 2
+                            End If
+                        End If
+                    End If
+                ElseIf paused <> 0 Then
+                    If wInBytes(s) <= IN_CAP \ 2 Then
+                        paused = 0
+                        readPending = StartRead(s)
+                        If readPending = 0 Then
+                            Post s, IaPwInLeft, 0, 0, wGen(s)
+                            stage = 2
+                        End If
+                    End If
+                End If
+            End If
+
+            If stage = 2 Then R_ResetEvent wHandles(s * 4)
+
+            If stage >= 1 Then
+                ' what goes to the client
+                If writing <> 0 Then
+                    If R_Result(pipe, wOvWrite(s), VarPtr(n), 0) <> 0 Then
+                        writeAt = writeAt + n
+                        If writeAt < writeLen And stage = 1 Then
+                            If StartWrite(s, writing + NODE_HEAD + writeAt, writeLen - writeAt) = 0 Then writeAt = writeLen
+                        Else
+                            writeAt = writeLen
+                        End If
+                    Else
+                        e = R_Error()
+                        If e <> ERROR_IO_INCOMPLETE Then writeAt = writeLen
+                    End If
+                    If writeAt >= writeLen Then
+                        R_Free mHeap, 0, writing
+                        writing = 0
+                    End If
+                End If
+                Do While writing = 0
+                    writing = PopOut(s)
+                    If writing = 0 Then
+                        R_ResetEvent wHandles(s * 4 + 1)
+                        Exit Do
+                    End If
+                    R_Move VarPtr(writeLen), writing + 8, 4
+                    R_Move VarPtr(kind), writing + 12, 4
+                    R_Move VarPtr(gen), writing + 16, 4
+                    If kind = OUT_CLOSE Then
+                        R_Free mHeap, 0, writing
+                        writing = 0
+                        If readPending <> 0 Then
+                            R_Cancel pipe, wOvRead(s)
+                            R_Result pipe, wOvRead(s), VarPtr(n), 1
+                            readPending = 0
+                        End If
+                        Shut s, 1, 1
+                        Return 0
+                    End If
+                    If gen <> wGen(s) Or stage <> 1 Or writeLen = 0 Then
+                        ' for a client that has gone
+                        R_Free mHeap, 0, writing
+                        writing = 0
+                    Else
+                        writeAt = 0
+                        If StartWrite(s, writing + NODE_HEAD, writeLen) = 0 Then
+                            R_Free mHeap, 0, writing
+                            writing = 0
+                        End If
+                    End If
+                Loop
+                If stage = 1 Then Deadlines s
+            End If
+        Loop
+
+        ' stopped from the UI thread
+        If readPending <> 0 Then
+            R_Cancel pipe, wOvRead(s)
+            R_Result pipe, wOvRead(s), VarPtr(n), 1
+        End If
+        If writing <> 0 Then
+            R_Cancel pipe, wOvWrite(s)
+            R_Result pipe, wOvWrite(s), VarPtr(n), 1
+            R_Free mHeap, 0, writing
+        End If
+        If stage = 0 Then
+            R_Cancel pipe, wOvRead(s)
+            R_Result pipe, wOvRead(s), VarPtr(n), 1
+        End If
+        Shut s, 0, 0
+        Return 0
+    End Function
+
+    ' Closes the pipe; with tell, tells the UI thread, closed or not by its own request.
+    Private Sub Shut(ByVal s As Long, ByVal cancelConnect As Long, ByVal tell As Long)
+        Dim n As Long
+        If wPipe(s) = 0 Then Exit Sub
+        If cancelConnect <> 0 Then
+            R_Cancel wPipe(s), wOvRead(s)
+            R_Result wPipe(s), wOvRead(s), VarPtr(n), 1
+        End If
+        ' Closed without DisconnectNamedPipe, so that the client can still read what was written.
+        R_Close wPipe(s)
+        wPipe(s) = 0
+        If tell <> 0 Then Post s, IaPwInClosed, 0, 0, wGen(s)
+    End Sub
+
+    ' 1 when the connect is under way, 2 when the client is there already, else 0.
+    Private Function StartConnect(ByVal s As Long) As Long
+        Dim e As Long
+        Do
+            ClearOv wOvRead(s)
+            If R_Connect(wPipe(s), wOvRead(s)) <> 0 Then
+                R_SetEvent wHandles(s * 4)
+                Return 2
+            End If
+            e = R_Error()
+            If e = ERROR_IO_PENDING Then Return 1
+            If e = ERROR_PIPE_CONNECTED Then
+                ' the client came before the connect was asked for: the OVERLAPPED holds no
+                ' result to ask for
+                R_SetEvent wHandles(s * 4)
+                Return 2
+            End If
+            If e <> ERROR_NO_DATA Then Return 0
+            ' a visitor that came and left before the connect was asked for
+            R_Disconnect wPipe(s)
+            Post s, IaPwInVisitor, 0, 0, wGen(s)
+        Loop
+    End Function
+
+    ' 1 when the read is under way, else 0: the client has gone.
+    Private Function StartRead(ByVal s As Long) As Long
+        ClearOv wOvRead(s)
+        If R_Read(wPipe(s), VarPtr(wBuf(s * READ_BYTES)), READ_BYTES, 0, wOvRead(s)) = 0 Then
+            If R_Error() <> ERROR_IO_PENDING Then Return 0
+        End If
+        Return 1
+    End Function
+
+    Private Function StartWrite(ByVal s As Long, ByVal p As LongPtr, ByVal n As Long) As Long
+        ClearOv wOvWrite(s)
+        If R_Write(wPipe(s), p, n, 0, wOvWrite(s)) = 0 Then
+            If R_Error() <> ERROR_IO_PENDING Then Return 0
+        End If
+        Return 1
+    End Function
+
+    Private Sub ClearOv(ByVal ov As LongPtr)
+        R_Move ov, VarPtr(mZero(0)), 2 * mPtr + 8
+    End Sub
+
+    Private Function PopOut(ByVal s As Long) As LongPtr
+        Dim node As LongPtr
+        Dim nextNode As LongPtr
+        R_Enter wCs(s)
+        node = wOutHead(s)
+        If node <> 0 Then
+            R_Move VarPtr(nextNode), node, mPtr
+            wOutHead(s) = nextNode
+            If nextNode = 0 Then wOutTail(s) = 0
+        End If
+        If wOutHead(s) = 0 Then R_ResetEvent wHandles(s * 4 + 2)
+        R_Leave wCs(s)
+        Return node
+    End Function
+
+    ' A block for the UI thread: n bytes at p, of a kind.
+    Private Sub Post(ByVal s As Long, ByVal kind As Long, ByVal p As LongPtr, ByVal n As Long, ByVal gen As Long)
+        Dim node As LongPtr = R_Alloc(mHeap, 8, NODE_HEAD + n)
+        If node = 0 Then Exit Sub
+        If n > 0 Then R_Move node + NODE_HEAD, p, n
+        R_Move node + 8, VarPtr(n), 4
+        R_Move node + 12, VarPtr(kind), 4
+        R_Move node + 16, VarPtr(gen), 4
+        R_Enter wCs(s)
+        If wInTail(s) = 0 Then
+            wInHead(s) = node
+        Else
+            R_Move wInTail(s), VarPtr(node), mPtr
+        End If
+        wInTail(s) = node
+        wInBytes(s) = wInBytes(s) + n
+        R_SetEvent wEvIn(s)
+        R_Leave wCs(s)
+    End Sub
+
+    ' ---- the line scanner ----------------------------------------------------------------
+    ' Follows a line byte by byte, far enough to find the top level's id (its bytes as
+    ' written), method (a string's bytes) and params.timeout. A line that is not one JSON
+    ' object, or whose members are not plain, is left to the server, which answers it at once.
+
+    Private Sub ScanReset(ByVal s As Long)
+        scBad(s) = 0
+        scDone(s) = 0
+        scDepth(s) = 0
+        scInStr(s) = 0
+        scEsc(s) = 0
+        scExpectKey(s) = 0
+        scInKey(s) = 0
+        scKeyDone(s) = 0
+        scKeyBad(s) = 0
+        scKeyLen(s) = 0
+        scInParams(s) = 0
+        scCur(s) = 0
+        scAwait(s) = 0
+        scInMethod(s) = 0
+        scIdLen(s) = 0
+        scIdHave(s) = 0
+        scMethodLen(s) = 0
+        scMethodHave(s) = 0
+        scTimeoutLen(s) = 0
+        scTimeoutHave(s) = 0
+    End Sub
+
+    Private Sub Scan(ByVal s As Long, ByVal n As Long)
+        Dim i As Long
+        Dim base As Long = s * READ_BYTES
+        For i = 0 To n - 1
+            ScanByte s, wBuf(base + i)
+        Next
+    End Sub
+
+    Private Function IsSpace(ByVal c As Long) As Long
+        If c = 32 Or c = 9 Or c = 13 Then Return 1
+        Return 0
+    End Function
+
+    Private Sub ScanByte(ByVal s As Long, ByVal c As Long)
+        If c = 10 Then
+            EndLine s
+            Exit Sub
+        End If
+        If scBad(s) <> 0 Then Exit Sub
+        If scDepth(s) = 0 Then
+            If IsSpace(c) <> 0 Then Exit Sub
+            If scDone(s) = 0 And c = 123 Then
+                scDepth(s) = 1
+                scExpectKey(s) = 1
+            Else
+                scBad(s) = 1
+            End If
+            Exit Sub
+        End If
+
+        ' the id and params.timeout are taken as written, up to the comma or brace that ends them
+        If (scCur(s) = 1 Or scCur(s) = 4) And scInStr(s) = 0 And (c = 44 Or c = 125) Then
+            If (scCur(s) = 1 And scDepth(s) = 1) Or (scCur(s) = 4 And scDepth(s) = 2) Then EndRaw s
+        End If
+        If scCur(s) = 1 Then
+            If Not (scIdLen(s) = 0 And IsSpace(c) <> 0) Then
+                If scIdLen(s) < ID_BYTES Then scId(s * ID_BYTES + scIdLen(s)) = c
+                scIdLen(s) = scIdLen(s) + 1
+            End If
+        ElseIf scCur(s) = 4 Then
+            If Not (scTimeoutLen(s) = 0 And IsSpace(c) <> 0) Then
+                If scTimeoutLen(s) < TIMEOUT_BYTES Then scTimeout(s * TIMEOUT_BYTES + scTimeoutLen(s)) = c
+                scTimeoutLen(s) = scTimeoutLen(s) + 1
+            End If
+        End If
+
+        If scInStr(s) <> 0 Then
+            If scEsc(s) <> 0 Then
+                scEsc(s) = 0
+                PutStringByte s, c
+                Exit Sub
+            End If
+            If c = 92 Then
+                scEsc(s) = 1
+                If scInKey(s) <> 0 Then scKeyBad(s) = 1
+                PutStringByte s, c
+                Exit Sub
+            End If
+            If c = 34 Then
+                scInStr(s) = 0
+                If scInKey(s) <> 0 Then
+                    scInKey(s) = 0
+                    scKeyDone(s) = 1
+                ElseIf scInMethod(s) <> 0 Then
+                    scInMethod(s) = 0
+                    scMethodHave(s) = 1
+                    scCur(s) = 0
+                End If
+                Exit Sub
+            End If
+            PutStringByte s, c
+            Exit Sub
+        End If
+
+        If IsSpace(c) <> 0 Then Exit Sub
+        Dim d As Long = scDepth(s)
+        Dim keyLevel As Long
+        Dim k As Long
+        If d = 1 Or (d = 2 And scInParams(s) <> 0) Then keyLevel = 1
+        Select Case c
+            Case 34
+                scInStr(s) = 1
+                If scExpectKey(s) <> 0 And keyLevel <> 0 Then
+                    scInKey(s) = 1
+                    scKeyLen(s) = 0
+                    scKeyBad(s) = 0
+                    scKeyDone(s) = 0
+                ElseIf scAwait(s) <> 0 Then
+                    scAwait(s) = 0
+                    If scCur(s) = 2 Then
+                        scInMethod(s) = 1
+                        scMethodLen(s) = 0
+                    Else
+                        scCur(s) = 0
+                    End If
+                End If
+            Case 58
+                If scKeyDone(s) <> 0 And keyLevel <> 0 Then
+                    scKeyDone(s) = 0
+                    scExpectKey(s) = 0
+                    k = KeyCode(s)
+                    If d = 1 Then
+                        If k = 1 Then
+                            scCur(s) = 1
+                            scIdLen(s) = 0
+                        ElseIf k = 2 Then
+                            scCur(s) = 2
+                            scAwait(s) = 1
+                        ElseIf k = 3 Then
+                            scCur(s) = 3
+                            scAwait(s) = 1
+                        End If
+                    ElseIf k = 4 Then
+                        scCur(s) = 4
+                        scTimeoutLen(s) = 0
+                    End If
+                End If
+            Case 44
+                If keyLevel <> 0 Then scExpectKey(s) = 1
+            Case 123, 91
+                If scAwait(s) <> 0 Then
+                    scAwait(s) = 0
+                    If scCur(s) = 3 And c = 123 And d = 1 Then scInParams(s) = 1
+                    scCur(s) = 0
+                End If
+                scDepth(s) = d + 1
+                If c = 123 And scDepth(s) = 2 And scInParams(s) <> 0 Then scExpectKey(s) = 1
+            Case 125, 93
+                If d = 2 And scInParams(s) <> 0 And c = 125 Then scInParams(s) = 0
+                scDepth(s) = d - 1
+                If scDepth(s) = 0 Then scDone(s) = 1
+            Case Else
+                If scAwait(s) <> 0 Then
+                    ' a method or params that is not a string or an object: the server answers it
+                    scAwait(s) = 0
+                    scCur(s) = 0
+                End If
+        End Select
+    End Sub
+
+    Private Sub PutStringByte(ByVal s As Long, ByVal c As Long)
+        If scInKey(s) <> 0 Then
+            If scKeyLen(s) < KEY_BYTES Then scKey(s * KEY_BYTES + scKeyLen(s)) = c
+            scKeyLen(s) = scKeyLen(s) + 1
+        ElseIf scInMethod(s) <> 0 Then
+            If scMethodLen(s) < METHOD_BYTES Then scMethod(s * METHOD_BYTES + scMethodLen(s)) = c
+            scMethodLen(s) = scMethodLen(s) + 1
+        End If
+    End Sub
+
+    Private Sub EndRaw(ByVal s As Long)
+        If scCur(s) = 1 Then
+            Do While scIdLen(s) > 0 And scIdLen(s) <= ID_BYTES
+                If IsSpace(scId(s * ID_BYTES + scIdLen(s) - 1)) = 0 Then Exit Do
+                scIdLen(s) = scIdLen(s) - 1
+            Loop
+            scIdHave(s) = 1
+        Else
+            Do While scTimeoutLen(s) > 0 And scTimeoutLen(s) <= TIMEOUT_BYTES
+                If IsSpace(scTimeout(s * TIMEOUT_BYTES + scTimeoutLen(s) - 1)) = 0 Then Exit Do
+                scTimeoutLen(s) = scTimeoutLen(s) - 1
+            Loop
+            scTimeoutHave(s) = 1
+        End If
+        scCur(s) = 0
+    End Sub
+
+    ' 1 id, 2 method, 3 params, 4 timeout, 0 any other key.
+    Private Function KeyCode(ByVal s As Long) As Long
+        If scKeyBad(s) <> 0 Then Return 0
+        Dim b As Long = s * KEY_BYTES
+        Select Case scKeyLen(s)
+            Case 2
+                If scKey(b) = 105 And scKey(b + 1) = 100 Then Return 1
+            Case 6
+                If scKey(b) = 109 And scKey(b + 1) = 101 And scKey(b + 2) = 116 And scKey(b + 3) = 104 And scKey(b + 4) = 111 And scKey(b + 5) = 100 Then Return 2
+                If scKey(b) = 112 And scKey(b + 1) = 97 And scKey(b + 2) = 114 And scKey(b + 3) = 97 And scKey(b + 4) = 109 And scKey(b + 5) = 115 Then Return 3
+            Case 7
+                If scKey(b) = 116 And scKey(b + 1) = 105 And scKey(b + 2) = 109 And scKey(b + 3) = 101 And scKey(b + 4) = 111 And scKey(b + 5) = 117 And scKey(b + 6) = 116 Then Return 4
+        End Select
+        Return 0
+    End Function
+
+    Private Function MethodIsIdeGet(ByVal s As Long) As Long
+        If scMethodHave(s) = 0 Or scMethodLen(s) <> 7 Then Return 0
+        Dim b As Long = s * METHOD_BYTES
+        If scMethod(b) = 105 And scMethod(b + 1) = 100 And scMethod(b + 2) = 101 And scMethod(b + 3) = 46 And scMethod(b + 4) = 103 And scMethod(b + 5) = 101 And scMethod(b + 6) = 116 Then Return 1
+        Return 0
+    End Function
+
+    ' A line has ended: a request with an id the worker could read is recorded, and ide.get
+    ' answered.
+    Private Sub EndLine(ByVal s As Long)
+        wLineNo(s) = wLineNo(s) + 1
+        Dim ms As Long = DEFAULT_TIMEOUT
+        Dim ok As Long
+        If scBad(s) = 0 And scDone(s) <> 0 And scIdHave(s) <> 0 And scIdLen(s) <= ID_BYTES Then ok = 1
+        If ok <> 0 And scTimeoutHave(s) <> 0 Then
+            ' a whole number of milliseconds, or the server answers invalidParams at once
+            Dim i As Long
+            Dim c As Long
+            ms = 0
+            If scTimeoutLen(s) = 0 Or scTimeoutLen(s) > TIMEOUT_BYTES Then ok = 0
+            For i = 0 To scTimeoutLen(s) - 1
+                If ok = 0 Then Exit For
+                c = scTimeout(s * TIMEOUT_BYTES + i)
+                If c < 48 Or c > 57 Then
+                    ok = 0
+                ElseIf ms < 200000000 Then
+                    ms = ms * 10 + (c - 48)
+                End If
+            Next
+            If ms > 2000000000 Then ms = 2000000000
+        End If
+        If ok <> 0 Then Record s, wLineNo(s), ms
+        ScanReset s
+    End Sub
+
+    Private Sub Record(ByVal s As Long, ByVal lineNo As Long, ByVal ms As Long)
+        Dim k As Long = s * RECS + (lineNo And (RECS - 1))
+        Dim idLen As Long = scIdLen(s)
+        Dim mLen As Long
+        If scMethodHave(s) <> 0 And scMethodLen(s) <= METHOD_BYTES Then mLen = scMethodLen(s)
+        R_Enter wCs(s)
+        If rState(k) <> REC_FREE Then
+            ' an older request still holds the place: this one is not tracked
+            R_Leave wCs(s)
+            Exit Sub
+        End If
+        rLine(k) = lineNo
+        rDeadline(k) = R_Tick() + ms
+        rId(k) = R_Alloc(mHeap, 0, idLen)
+        If rId(k) = 0 Then
+            R_Leave wCs(s)
+            Exit Sub
+        End If
+        R_Move rId(k), VarPtr(scId(s * ID_BYTES)), idLen
+        rIdLen(k) = idLen
+        rMethod(k) = 0
+        rMethodLen(k) = 0
+        If mLen > 0 Then
+            rMethod(k) = R_Alloc(mHeap, 0, mLen)
+            If rMethod(k) <> 0 Then
+                R_Move rMethod(k), VarPtr(scMethod(s * METHOD_BYTES)), mLen
+                rMethodLen(k) = mLen
+            End If
+        End If
+        If MethodIsIdeGet(s) <> 0 And wConfigured(s) <> 0 Then
+            rState(k) = REC_ANSWERED
+            Answer s, k, 0
+        Else
+            rState(k) = REC_PENDING
+            wPending(s) = wPending(s) + 1
+        End If
+        R_Leave wCs(s)
+    End Sub
+
+    ' Answers timeout to every request whose time has passed.
+    Private Sub Deadlines(ByVal s As Long)
+        If wPending(s) = 0 Then Exit Sub
+        Dim now As Long = R_Tick()
+        Dim k As Long
+        R_Enter wCs(s)
+        For k = s * RECS To s * RECS + RECS - 1
+            If rState(k) = REC_PENDING Then
+                If now - rDeadline(k) >= 0 Then
+                    rState(k) = REC_ANSWERED
+                    wPending(s) = wPending(s) - 1
+                    Answer s, k, 1
+                End If
+            End If
+        Next
+        R_Leave wCs(s)
+    End Sub
+
+    ' With wCs held: ide.get's result (late 0) or a timeout (late 1) for record k, queued.
+    Private Sub Answer(ByVal s As Long, ByVal k As Long, ByVal late As Long)
+        Dim live As Long
+        If R_Tick() - wLastPump(s) <= RESPONSIVE_MS Then live = 1
+        Dim b As Long
+        If live <> 0 Then b = F_TRUE Else b = F_FALSE
+        Dim stateLen As Long = wStateLen(s)
+        Dim n As Long = fLen(F_ID) + rIdLen(k) + fLen(b)
+        If stateLen > 0 Then n = n + fLen(F_COMMA) + stateLen
+        If late = 0 Then
+            n = n + fLen(F_RESULT) + fLen(F_END2)
+        Else
+            n = n + fLen(F_ERROR) + fLen(F_LATE) + fLen(F_END4)
+            If rMethodLen(k) > 0 Then n = n + rMethodLen(k) Else n = n + fLen(F_REQUEST)
+        End If
+        Dim node As LongPtr = R_Alloc(mHeap, 8, NODE_HEAD + n)
+        If node = 0 Then Exit Sub
+        Dim at As LongPtr = node + NODE_HEAD
+        at = PutPart(at, F_ID)
+        R_Move at, rId(k), rIdLen(k)
+        at = at + rIdLen(k)
+        If late = 0 Then
+            at = PutPart(at, F_RESULT)
+        Else
+            at = PutPart(at, F_ERROR)
+            If rMethodLen(k) > 0 Then
+                R_Move at, rMethod(k), rMethodLen(k)
+                at = at + rMethodLen(k)
+            Else
+                at = PutPart(at, F_REQUEST)
+            End If
+            at = PutPart(at, F_LATE)
+        End If
+        at = PutPart(at, b)
+        If stateLen > 0 Then
+            at = PutPart(at, F_COMMA)
+            R_Move at, wState(s), stateLen
+            at = at + stateLen
+        End If
+        If late = 0 Then at = PutPart(at, F_END2) Else at = PutPart(at, F_END4)
+        R_Move node + 8, VarPtr(n), 4
+        Dim kind As Long = OUT_DATA
+        R_Move node + 12, VarPtr(kind), 4
+        R_Move node + 16, VarPtr(wGen(s)), 4
+        AppendOut s, node
+    End Sub
+
+    Private Function PutPart(ByVal at As LongPtr, ByVal part As Long) As LongPtr
+        R_Move at, VarPtr(fBytes(fOff(part))), fLen(part)
+        Return at + fLen(part)
+    End Function
+End Module
+
 [COMCreatable(False)]
 Class IaPipeHost
     Implements IaOutput
 
     Private Declare PtrSafe Function CreateNamedPipeW Lib "kernel32" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
-    Private Declare PtrSafe Function ConnectNamedPipe Lib "kernel32" (ByVal hNamedPipe As LongPtr, ByVal lpOverlapped As LongPtr) As Long
-    Private Declare PtrSafe Function ReadFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByVal lpNumberOfBytesRead As LongPtr, ByVal lpOverlapped As LongPtr) As Long
-    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByVal lpNumberOfBytesWritten As LongPtr, ByVal lpOverlapped As LongPtr) As Long
-    Private Declare PtrSafe Function GetOverlappedResult Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr, ByRef lpNumberOfBytesTransferred As Long, ByVal bWait As Long) As Long
-    Private Declare PtrSafe Function CancelIoEx Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr) As Long
-    Private Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal lpEventAttributes As LongPtr, ByVal bManualReset As Long, ByVal bInitialState As Long, ByVal lpName As LongPtr) As LongPtr
-    Private Declare PtrSafe Function SetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
-    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
-    Private Declare PtrSafe Function WaitForMultipleObjects Lib "kernel32" (ByVal nCount As Long, ByVal lpHandles As LongPtr, ByVal bWaitAll As Long, ByVal dwMilliseconds As Long) As Long
     Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
-    Private Declare PtrSafe Function GetProcessHeap Lib "kernel32" () As LongPtr
-    Private Declare PtrSafe Function HeapAlloc Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
-    Private Declare PtrSafe Function HeapFree Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal lpMem As LongPtr) As Long
+    Private Declare PtrSafe Function WaitForSingleObject Lib "kernel32" (ByVal hHandle As LongPtr, ByVal dwMilliseconds As Long) As Long
     Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
-    Private Declare PtrSafe Sub RtlZeroMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Length As LongPtr)
     Private Declare PtrSafe Function GetCurrentProcess Lib "kernel32" () As LongPtr
     Private Declare PtrSafe Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
     Private Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
+    Private Declare PtrSafe Function GetTickCount Lib "kernel32" () As Long
     Private Declare PtrSafe Function OpenProcessToken Lib "advapi32" (ByVal ProcessHandle As LongPtr, ByVal DesiredAccess As Long, ByRef TokenHandle As LongPtr) As Long
     Private Declare PtrSafe Function GetTokenInformation Lib "advapi32" (ByVal TokenHandle As LongPtr, ByVal TokenInformationClass As Long, ByVal TokenInformation As LongPtr, ByVal TokenInformationLength As Long, ByRef ReturnLength As Long) As Long
     Private Declare PtrSafe Function ConvertSidToStringSidW Lib "advapi32" (ByVal Sid As LongPtr, ByRef StringSid As LongPtr) As Long
@@ -68,82 +1152,52 @@ Class IaPipeHost
     Private Const INVALID_HANDLE_VALUE As LongPtr = -1
     Private Const ERROR_ACCESS_DENIED As Long = 5
     Private Const ERROR_PIPE_BUSY As Long = 231
-    Private Const ERROR_PIPE_CONNECTED As Long = 535
-    Private Const ERROR_IO_INCOMPLETE As Long = 996
-    Private Const ERROR_IO_PENDING As Long = 997
     Private Const TOKEN_QUERY As Long = 8
     Private Const TOKEN_USER_CLASS As Long = 1
     Private Const SDDL_REVISION_1 As Long = 1
     Private Const SE_KERNEL_OBJECT As Long = 6
     Private Const DACL_SECURITY_INFORMATION As Long = 4
-    Private Const HEAP_ZERO_MEMORY As Long = 8
-    Private Const OVERLAPPED_BYTES As Long = 32
     Private Const READ_BYTES As Long = 65536
-    ' Reads taken in one Pump at most, so that the host's loop gets its turn (SPEC.md section 7,
-    ' rule 5).
-    Private Const READS_PER_PUMP As Long = 16
+    ' What Pump takes in one call at most, so that the host's loop gets its turn (SPEC.md
+    ' section 7, rule 5).
+    Private Const SLICE_MS As Long = 50
 
     Private mServer As IaServer
-    Private mClock As IaClock
-    Private mClientWaitMs As Double
-    Private mOpenedAt As Double
-
-    Private mHeap As LongPtr
+    Private mSlot As Long
     Private mPipe As LongPtr
-    Private mEvRead As LongPtr
-    Private mEvWrite As LongPtr
-    ' The connect's and the reads' OVERLAPPED, and the writes'. Heap memory, so that it stays
-    ' where the system was told it is while an operation is pending.
-    Private mOvRead As LongPtr
-    Private mOvWrite As LongPtr
-    Private mReadBuf As LongPtr
-    Private mWriteBuf As LongPtr
-    Private mWriteBufSize As LongPtr
-
+    Private mGen As Long
     Private mState As IaPipeState
-    Private mReadPending As Boolean
-    Private mWritePending As Boolean
-    Private mWriteStart As Long
-    Private mWriteLeft As Long
     Private mClosing As Boolean
-    Private mBroken As Boolean
+    Private mClientWaitMs As Long
+    Private mPublished As String
+    Private mVisitors As Long
 
-    ' What the server has written and the pipe has not yet taken.
-    Private mOut() As Byte
-    Private mOutLen As Long
-
-    Public Sub New(Optional ByVal clock As IaClock = Nothing)
-        If clock Is Nothing Then Set clock = New IaSystemClock
-        Set mClock = clock
+    Public Sub New()
+        mSlot = -1
         mClientWaitMs = 20000
-        mHeap = GetProcessHeap()
-        mOvRead = HeapAlloc(mHeap, HEAP_ZERO_MEMORY, OVERLAPPED_BYTES)
-        mOvWrite = HeapAlloc(mHeap, HEAP_ZERO_MEMORY, OVERLAPPED_BYTES)
-        mReadBuf = HeapAlloc(mHeap, 0, READ_BYTES)
-        mEvRead = CreateEventW(0, 1, 0, 0)
-        mEvWrite = CreateEventW(0, 1, 0, 0)
-        SetOverlappedEvent mOvRead, mEvRead
-        SetOverlappedEvent mOvWrite, mEvWrite
-        ReDim mOut(0 To 4095)
     End Sub
 
     Private Sub Class_Terminate()
-        Shut
-        If mEvRead <> 0 Then CloseHandle mEvRead
-        If mEvWrite <> 0 Then CloseHandle mEvWrite
-        If mOvRead <> 0 Then HeapFree mHeap, 0, mOvRead
-        If mOvWrite <> 0 Then HeapFree mHeap, 0, mOvWrite
-        If mReadBuf <> 0 Then HeapFree mHeap, 0, mReadBuf
-        If mWriteBuf <> 0 Then HeapFree mHeap, 0, mWriteBuf
+        IaPipeWorker.IaPwStop mSlot
+        mSlot = -1
     End Sub
 
-    ' How long Pump waits for the first client before it reports iaPipeNoClient (SPEC.md
-    ' section 1: 20 s).
-    Public Property Get ClientWaitMs() As Double
+    ' Stops the pipe's thread, closes the pipe and lets go of the server, at once. The host and
+    ' its server hold each other until the connection ends or Shutdown is called.
+    Public Sub Shutdown()
+        IaPipeWorker.IaPwStop mSlot
+        mSlot = -1
+        mPipe = 0
+        If mState <> iaPipeNoClient Then mState = iaPipeEnded
+        Set mServer = Nothing
+    End Sub
+
+    ' How long the pipe waits for its first client (SPEC.md section 1: 20 s). Set before Open.
+    Public Property Get ClientWaitMs() As Long
         Return mClientWaitMs
     End Property
 
-    Public Property Let ClientWaitMs(ByVal value As Double)
+    Public Property Let ClientWaitMs(ByVal value As Long)
         mClientWaitMs = value
     End Property
 
@@ -151,22 +1205,25 @@ Class IaPipeHost
         Return mState
     End Property
 
-    ' Set while a read or the connect has finished and Pump has not taken it yet.
+    ' Clients that connected and left without sending a byte.
+    Public Property Get Visitors() As Long
+        Return mVisitors
+    End Property
+
+    ' Set while what the client sent waits for Pump: for a host that waits in
+    ' MsgWaitForMultipleObjects.
     Public Property Get ReadEvent() As LongPtr
-        Return mEvRead
+        If mSlot < 0 Then Return 0
+        Return IaPipeWorker.IaPwInEvent(mSlot)
     End Property
 
-    ' Set while a write has finished and Pump has not taken it yet.
-    Public Property Get WriteEvent() As LongPtr
-        Return mEvWrite
-    End Property
-
-    ' Makes \\.\pipe\<name> and waits for its client. The server is started, writing hello,
-    ' once the client connects. False with why when the pipe cannot be made; inUse is then
-    ' true when another program has the name (SPEC.md section 1: exit code 2).
+    ' Makes \\.\pipe\<name> and starts its thread, which waits for the client. The server is
+    ' started, writing hello, once the client connects. False with why when the pipe cannot
+    ' be made; inUse is then true when another program has the name (SPEC.md section 1: exit
+    ' code 2).
     Public Function Open(ByVal server As IaServer, ByVal name As String, ByRef why As String, ByRef inUse As Boolean) As Boolean
         inUse = False
-        If mPipe <> 0 Or mState <> iaPipeWaiting Then
+        If mSlot >= 0 Or mState <> iaPipeWaiting Then
             why = "the pipe has been opened already"
             Return False
         End If
@@ -201,27 +1258,20 @@ Class IaPipeHost
         End If
         mPipe = h
         Set mServer = server
-        mOpenedAt = mClock.NowMs()
-        ClearOverlapped mOvRead
-        If ConnectNamedPipe(mPipe, mOvRead) = 0 Then
-            e = Err.LastDllError
-            If e = ERROR_PIPE_CONNECTED Then
-                SetEvent mEvRead
-            ElseIf e <> ERROR_IO_PENDING Then
-                why = "the pipe could not wait for its client (error " & e & ")"
-                CloseHandle mPipe
-                mPipe = 0
-                Set mServer = Nothing
-                Return False
-            End If
+        Dim slot As Long = IaPipeWorker.IaPwStart(h, mClientWaitMs, why)
+        If slot < 0 Then
+            CloseHandle h
+            mPipe = 0
+            Set mServer = Nothing
+            Return False
         End If
-        mReadPending = True
+        mSlot = slot
         Return True
     End Function
 
-    ' The pipe's DACL in SDDL, as the system holds it.
+    ' The pipe's DACL in SDDL, as the system holds it; "" once the pipe is closed.
     Public Function Dacl() As String
-        If mPipe = 0 Then Return ""
+        If mPipe = 0 Or mState = iaPipeEnded Or mState = iaPipeNoClient Then Return ""
         Dim sd As LongPtr
         If GetSecurityInfo(mPipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, 0, 0, 0, 0, sd) <> 0 Then Return ""
         Dim text As LongPtr
@@ -234,193 +1284,99 @@ Class IaPipeHost
         Return s
     End Function
 
-    ' Takes what has happened on the pipe: the client's arrival, what it sent, what has been
-    ' written; then the server's timeouts. Waits up to waitMs for something to happen first.
+    ' Takes what the pipe's thread has handed over: the client's arrival, what it sent, its
+    ' going; then the server's timeouts, and publishes the ide view for the thread. Waits up to
+    ' waitMs for something to arrive first. The host calls it from its loop, often: a second
+    ' without a call makes ide.get answer responsive false.
     Public Function Pump(Optional ByVal waitMs As Long = 0) As IaPipeState
-        If mState = iaPipeEnded Or mState = iaPipeNoClient Or mPipe = 0 Then Return mState
-        If waitMs > 0 Then
-            Dim hs(0 To 1) As LongPtr
-            hs(0) = mEvRead
-            hs(1) = mEvWrite
-            WaitForMultipleObjects 2, VarPtr(hs(0)), 0, waitMs
-        End If
-        If mState = iaPipeWaiting Then TakeConnect
-        If mState = iaPipeConnected Then
-            TakeReads
-            TakeWrite
-            If mState = iaPipeConnected And Not mServer Is Nothing Then
-                If Not mServer.Ended Then mServer.Tick
+        If mSlot < 0 Then Return mState
+        If mState = iaPipeEnded Or mState = iaPipeNoClient Then Return mState
+        If waitMs > 0 Then WaitForSingleObject IaPipeWorker.IaPwInEvent(mSlot), waitMs
+        Dim started As Long = GetTickCount()
+        Dim kind As Long
+        Dim data() As Byte
+        Dim count As Long
+        Dim gen As Long
+        Do While GetTickCount() - started < SLICE_MS
+            If Not IaPipeWorker.IaPwTake(mSlot, kind, data, count, gen) Then Exit Do
+            Select Case kind
+                Case IaPipeWorker.IaPwInOpen
+                    mGen = gen
+                    mState = iaPipeConnected
+                    If Not mServer Is Nothing Then
+                        If Not mServer.Ended Then mServer.Start
+                    End If
+                Case IaPipeWorker.IaPwInData
+                    If gen = mGen And Not mServer Is Nothing Then
+                        If Not mServer.Ended Then mServer.Feed data, count
+                    End If
+                Case IaPipeWorker.IaPwInVisitor
+                    mVisitors = mVisitors + 1
+                    mState = iaPipeWaiting
+                Case IaPipeWorker.IaPwInLeft
+                    If Not mServer Is Nothing Then
+                        If Not mServer.Ended Then mServer.ClientLeft
+                    End If
+                    If Not mClosing Then IaOutput_Close
+                Case IaPipeWorker.IaPwInNoClient
+                    mState = iaPipeNoClient
+                    mPipe = 0
+                    Set mServer = Nothing
+                Case IaPipeWorker.IaPwInClosed
+                    mState = iaPipeEnded
+                    mPipe = 0
+                    Set mServer = Nothing
+            End Select
+            If mState = iaPipeEnded Or mState = iaPipeNoClient Then Exit Do
+        Loop
+        If mState = iaPipeConnected And Not mServer Is Nothing Then
+            If Not mServer.Ended Then
+                mServer.Tick
+                Publish
             End If
+        End If
+        If mSlot >= 0 And Not mServer Is Nothing Then IaPipeWorker.IaPwAlive mSlot, mServer.Configured
+        If mState = iaPipeEnded Or mState = iaPipeNoClient Then
+            IaPipeWorker.IaPwStop mSlot
+            mSlot = -1
         End If
         Return mState
     End Function
 
-    Private Sub TakeConnect()
-        Dim n As Long
-        If GetOverlappedResult(mPipe, mOvRead, n, 0) <> 0 Then
-            mReadPending = False
-            mState = iaPipeConnected
-            mServer.Start
-            Exit Sub
+    Private Sub Publish()
+        Dim text As String = IaJson.Serialize(mServer.StateView())
+        If Len(text) > 2 Then text = Mid$(text, 2, Len(text) - 2) Else text = ""
+        If text <> mPublished Or Len(mPublished) = 0 Then
+            mPublished = text
+            IaPipeWorker.IaPwPublish mSlot, text
         End If
-        Dim e As Long = Err.LastDllError
-        If e = ERROR_IO_INCOMPLETE Then
-            If mClock.NowMs() - mOpenedAt >= mClientWaitMs Then
-                Shut
-                mState = iaPipeNoClient
-            End If
-            Exit Sub
-        End If
-        Shut
-        mState = iaPipeNoClient
-    End Sub
-
-    Private Sub TakeReads()
-        Dim i As Long
-        Dim n As Long
-        Dim data() As Byte
-        For i = 1 To READS_PER_PUMP
-            If mClosing Or mState <> iaPipeConnected Then Exit Sub
-            If Not mReadPending Then
-                If Not StartRead() Then
-                    ClientGone
-                    Exit Sub
-                End If
-            End If
-            If GetOverlappedResult(mPipe, mOvRead, n, 0) = 0 Then
-                If Err.LastDllError = ERROR_IO_INCOMPLETE Then Exit Sub
-                mReadPending = False
-                ClientGone
-                Exit Sub
-            End If
-            mReadPending = False
-            If n > 0 Then
-                ReDim data(0 To n - 1)
-                RtlMoveMemory VarPtr(data(0)), mReadBuf, n
-                If Not mServer.Feed(data, n) Then Exit Sub
-            End If
-        Next
-    End Sub
-
-    Private Function StartRead() As Boolean
-        ClearOverlapped mOvRead
-        mReadPending = True
-        If ReadFile(mPipe, mReadBuf, READ_BYTES, 0, mOvRead) = 0 Then
-            If Err.LastDllError <> ERROR_IO_PENDING Then
-                mReadPending = False
-                Return False
-            End If
-        End If
-        Return True
-    End Function
-
-    ' Finishes the write in flight, if it has, and starts the next.
-    Private Sub TakeWrite()
-        Dim n As Long
-        If mWritePending Then
-            If GetOverlappedResult(mPipe, mOvWrite, n, 0) = 0 Then
-                If Err.LastDllError = ERROR_IO_INCOMPLETE Then Exit Sub
-                mWritePending = False
-                mBroken = True
-                ClientGone
-                Exit Sub
-            End If
-            mWritePending = False
-            mWriteStart = mWriteStart + n
-            mWriteLeft = mWriteLeft - n
-        End If
-        If mBroken Or mPipe = 0 Then Exit Sub
-        If mWriteLeft = 0 And mOutLen > 0 Then
-            If mWriteBufSize < mOutLen Then
-                If mWriteBuf <> 0 Then HeapFree mHeap, 0, mWriteBuf
-                mWriteBufSize = mOutLen
-                mWriteBuf = HeapAlloc(mHeap, 0, mWriteBufSize)
-            End If
-            RtlMoveMemory mWriteBuf, VarPtr(mOut(0)), mOutLen
-            mWriteStart = 0
-            mWriteLeft = mOutLen
-            mOutLen = 0
-        End If
-        If mWriteLeft > 0 Then
-            ClearOverlapped mOvWrite
-            mWritePending = True
-            If WriteFile(mPipe, mWriteBuf + mWriteStart, mWriteLeft, 0, mOvWrite) = 0 Then
-                If Err.LastDllError <> ERROR_IO_PENDING Then
-                    mWritePending = False
-                    mBroken = True
-                    ClientGone
-                End If
-            End If
-            Exit Sub
-        End If
-        ResetEvent mEvWrite
-        If mClosing Then
-            Shut
-            mState = iaPipeEnded
-        End If
-    End Sub
-
-    ' The client has gone, or the pipe has failed: the server ends the connection, which
-    ' closes the pipe through IaOutput_Close.
-    Private Sub ClientGone()
-        mBroken = True
-        If Not mServer Is Nothing Then
-            If Not mServer.Ended Then mServer.ClientLeft
-        End If
-        Shut
-        mState = iaPipeEnded
-    End Sub
-
-    ' Closes the pipe, after the operations in flight have stopped using their memory.
-    Private Sub Shut()
-        Dim n As Long
-        If mPipe = 0 Then Exit Sub
-        If mReadPending Then
-            CancelIoEx mPipe, mOvRead
-            GetOverlappedResult mPipe, mOvRead, n, 1
-            mReadPending = False
-        End If
-        If mWritePending Then
-            CancelIoEx mPipe, mOvWrite
-            GetOverlappedResult mPipe, mOvWrite, n, 1
-            mWritePending = False
-        End If
-        ' Closed without DisconnectNamedPipe, so that the client can still read what was written.
-        CloseHandle mPipe
-        mPipe = 0
-        Set mServer = Nothing
     End Sub
 
     Private Sub IaOutput_WriteLine(ByVal line As String)
-        If mClosing Or mBroken Or mPipe = 0 Then Exit Sub
+        Send 0, line
+    End Sub
+
+    Private Sub IaOutput_WriteAnswer(ByVal lineNo As Long, ByVal line As String)
+        Send lineNo, line
+    End Sub
+
+    Private Function IaOutput_Taken(ByVal lineNo As Long) As Boolean
+        If mSlot < 0 Then Return False
+        Return IaPipeWorker.IaPwTaken(mSlot, lineNo)
+    End Function
+
+    Private Sub Send(ByVal lineNo As Long, ByVal line As String)
+        If mClosing Or mSlot < 0 Then Exit Sub
         Dim b() As Byte = IaLines.Frame(line)
-        Dim n As Long = UBound(b) + 1
-        If mOutLen + n > UBound(mOut) + 1 Then
-            Dim size As Long = (UBound(mOut) + 1) * 2
-            Do While size < mOutLen + n
-                size = size * 2
-            Loop
-            ReDim Preserve mOut(0 To size - 1)
-        End If
-        RtlMoveMemory VarPtr(mOut(mOutLen)), VarPtr(b(0)), n
-        mOutLen = mOutLen + n
-        If Not mWritePending And mState = iaPipeConnected Then TakeWrite
+        IaPipeWorker.IaPwSend mSlot, mGen, lineNo, b, UBound(b) + 1, False
     End Sub
 
     ' The server has written its last line: the pipe closes once the client has been given it.
     Private Sub IaOutput_Close()
+        If mClosing Or mSlot < 0 Then Exit Sub
         mClosing = True
-        If mBroken Or mPipe = 0 Then Exit Sub
-        If Not mWritePending And mState = iaPipeConnected Then TakeWrite
-    End Sub
-
-    Private Sub ClearOverlapped(ByVal ov As LongPtr)
-        ' Internal, InternalHigh and the offsets come before hEvent, which is kept.
-        RtlZeroMemory ov, 2 * LenB(ov) + 8
-    End Sub
-
-    Private Sub SetOverlappedEvent(ByVal ov As LongPtr, ByVal ev As LongPtr)
-        RtlMoveMemory ov + 2 * LenB(ov) + 8, VarPtr(ev), LenB(ev)
+        Dim none() As Byte
+        IaPipeWorker.IaPwSend mSlot, mGen, 0, none, 0, True
     End Sub
 
     ' The starting user's SID as a string.

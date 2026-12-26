@@ -1,0 +1,96 @@
+' The pipe's tests, in a built exe: the pipe's thread runs no twinBASIC code, but a case run
+' inside the compiler, as tblaunch run --tests runs them, does not run as built code does.
+' tblaunch run test\pipe --exe builds and runs it: a line for each case, and the exit code is
+' the number that failed.
+
+Module Startup
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+
+    Public Sub Main()
+        Dim names As Variant = Array( _
+            "Pipe_HelloReachesTheClient", _
+            "Pipe_ARequestIsAnswered", _
+            "Pipe_TheNameIsTakenOnce", _
+            "Pipe_ASecondClientIsRefused", _
+            "Pipe_TheDaclGrantsTheUserAlone", _
+            "Pipe_QuitWritesExitingAndCloses", _
+            "Pipe_TheClientLeaving", _
+            "Pipe_NoClientWithinTheWait", _
+            "Held_IdeGetIsAnsweredWhileTheHostIsAway", _
+            "Held_ATimeoutIsAnsweredWhileTheHostIsAway", _
+            "Held_TheBackendsLateAnswerIsDropped", _
+            "Held_TwoLinesInOneWriteAreTwoRequests", _
+            "Visitor_IsNotTheClient")
+        Dim failed As Long
+        Dim n As Variant
+        For Each n In names
+            If Not RunCase(n) Then failed = failed + 1
+        Next
+        Report.Line CStr(UBound(names) + 1 - failed) & " of " & CStr(UBound(names) + 1) & " cases passed"
+        ExitProcess failed
+    End Sub
+
+    Private Function RunCase(ByVal name As String) As Boolean
+        On Error GoTo Failed
+        Select Case name
+            Case "Pipe_HelloReachesTheClient": PipeTests.Pipe_HelloReachesTheClient
+            Case "Pipe_ARequestIsAnswered": PipeTests.Pipe_ARequestIsAnswered
+            Case "Pipe_TheNameIsTakenOnce": PipeTests.Pipe_TheNameIsTakenOnce
+            Case "Pipe_ASecondClientIsRefused": PipeTests.Pipe_ASecondClientIsRefused
+            Case "Pipe_TheDaclGrantsTheUserAlone": PipeTests.Pipe_TheDaclGrantsTheUserAlone
+            Case "Pipe_QuitWritesExitingAndCloses": PipeTests.Pipe_QuitWritesExitingAndCloses
+            Case "Pipe_TheClientLeaving": PipeTests.Pipe_TheClientLeaving
+            Case "Pipe_NoClientWithinTheWait": PipeTests.Pipe_NoClientWithinTheWait
+            Case "Held_IdeGetIsAnsweredWhileTheHostIsAway": PipeTests.Held_IdeGetIsAnsweredWhileTheHostIsAway
+            Case "Held_ATimeoutIsAnsweredWhileTheHostIsAway": PipeTests.Held_ATimeoutIsAnsweredWhileTheHostIsAway
+            Case "Held_TheBackendsLateAnswerIsDropped": PipeTests.Held_TheBackendsLateAnswerIsDropped
+            Case "Held_TwoLinesInOneWriteAreTwoRequests": PipeTests.Held_TwoLinesInOneWriteAreTwoRequests
+            Case "Visitor_IsNotTheClient": PipeTests.Visitor_IsNotTheClient
+        End Select
+        PipeKit.ShutdownAll
+        Report.Line "PASS PipeTests." & name
+        Return True
+    Failed:
+        Dim message As String = Err.Description
+        PipeKit.ShutdownAll
+        Report.Line "FAIL PipeTests." & name & ": " & message
+        Return False
+    End Function
+End Module
+
+' The checks a case makes: each raises an error that names what failed.
+Module Check
+    Public Sub IsTrue(ByVal value As Boolean, Optional ByVal what As String = "")
+        If Not value Then Err.Raise vbObjectError + 1, "Check", "expected true " & what
+    End Sub
+
+    Public Sub IsFalse(ByVal value As Boolean, Optional ByVal what As String = "")
+        If value Then Err.Raise vbObjectError + 1, "Check", "expected false " & what
+    End Sub
+
+    Public Sub AreEqual(ByVal expected As Variant, ByVal actual As Variant)
+        If VarType(expected) <> VarType(actual) Or expected <> actual Then
+            Err.Raise vbObjectError + 1, "Check", "expected " & expected & ", got " & actual
+        End If
+    End Sub
+End Module
+
+' A line to the file TBRUN_OUT names (tblaunch run --exe), or to standard output.
+Module Report
+    Private Declare PtrSafe Function GetStdHandle Lib "kernel32" (ByVal nStdHandle As Long) As LongPtr
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByRef lpNumberOfBytesWritten As Long, ByVal lpOverlapped As LongPtr) As Long
+
+    Public Sub Line(ByVal text As String)
+        Dim bytes() As Byte = IaUtf8.Encode(text & vbCrLf)
+        Dim file As String = Environ$("TBRUN_OUT")
+        If Len(file) = 0 Then
+            Dim written As Long
+            WriteFile GetStdHandle(-11), VarPtr(bytes(0)), UBound(bytes) + 1, written, 0
+            Exit Sub
+        End If
+        Dim f As Integer = FreeFile
+        Open file For Binary Access Write Shared As #f
+        Put #f, LOF(f) + 1, bytes
+        Close #f
+    End Sub
+End Module
