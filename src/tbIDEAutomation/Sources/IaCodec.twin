@@ -1,0 +1,937 @@
+' IaCodec.twin: the messages of the compiler's four decoded channels, as structured items.
+'
+' Ported from tblaunch's Codec.twin (tbLauncher, tag 57.1.1), which the owner wrote from the
+' compiler's traffic; the format is in the documentation repository's PROTOCOL-client.md (2.1
+' and 2.3), and its probe/applayer.mjs is the reference decoder. The port reads JSON as IaValue,
+' numbers channels as IaChannel, and names everything public with Ia. What it decodes is
+' unchanged: the same opcodes, shapes, pushes and fields.
+'
+' A message is the payload of one WebSocket message; the WebSocket framing is not this file's.
+'
+'   root, fs    IDE -> compiler   u8 opcode, i32 LE requestId, body (the opcode's shape:
+'                                 none | raw | i32raw | a_b | ij_a_b, and the add-in jobs' shapes)
+'               compiler -> IDE   i32 requestId, i32 code, payload; requestId -1 is a push and
+'                                 code its push type
+'   language,   IDE -> compiler   one JSON text, or ":<utf8 length>,<json><raw text>"
+'   debugger    compiler -> IDE   one JSON object, or a batch: i32 0xFFEAEAEA, then repeated
+'                                 { i32 length, json }
+'   formImage, liveBackup         not decoded: Decode gives no item
+'
+' IaCodecDecoder holds the per-connection state a reply needs (which opcode a requestId was sent
+' with) and turns each message into IaCodecItems; IaCodec.BuildRequest and its relatives are the
+' encoders. A message that does not parse gives one item of kind iaCkUnparsed; nothing here
+' raises to the caller of Decode.
+
+Class IaCodecField
+    Public Name As String
+    Public Kind As Long            ' iaFkInt, iaFkText, iaFkJson, iaFkJsonOpt, iaFkHex or iaFkB64
+    Public IntValue As LongLong    ' iaFkInt
+    Public TextValue As String     ' iaFkText
+    Public JsonDoc As IaValue    ' iaFkJson; iaFkJsonOpt (Nothing when the field is empty)
+    Public Bytes() As Byte         ' iaFkHex; iaFkB64 (the base64 text, as ASCII)
+End Class
+
+Class IaCodecItem
+    Public Channel As Long         ' iaChRoot .. iaChDebugger
+    Public FromClient As Boolean
+    Public Kind As Long            ' iaCkRequest, iaCkReply, iaCkPush, iaCkJson, iaCkUnparsed
+    Public Op As Long              ' request: its opcode; reply: the opcode of the request it answers (-1 if unknown); else -1
+    Public Name As String          ' opcode name, push name, JSON method / event / command; "" when unknown
+    Public RequestId As Long       ' binary: the requestId (-1 for a push)
+    Public Code As Long            ' reply: result code; push: push type
+    Public Payload() As Byte       ' binary: the body of a request, the payload of a reply or push
+    Public Shape As Long           ' request: iaShNone .. iaShSeqIJKABC
+    Public PartI As Long           ' request parts, as the shape reads them
+    Public PartJ As Long
+    Public PartA() As Byte
+    Public PartB() As Byte
+    Public PartSeq As Long         ' the add-in job shapes (BETA 1045): the add-in's job counter, a third number, a third run
+    Public PartK As Long
+    Public PartC() As Byte
+    Public JsonDoc As IaValue    ' iaCkJson: the object
+    Public JsonKindName As String  ' iaCkJson: notify, req, srvreq, resp, event or object
+    Public IdText As String        ' iaCkJson: the id / seq as JSON text, or "-"
+    Public HasAppended As Boolean  ' iaCkJson from the client: a ":" frame, with the raw text after the JSON
+    Public Appended As String
+    Public ErrorText As String     ' iaCkUnparsed
+    Private mFields() As IaCodecField
+    Private mFieldCount As Long
+
+    Public Property Get FieldCount() As Long
+        Return mFieldCount
+    End Property
+
+    Public Function FieldAt(ByVal index As Long) As IaCodecField
+        Return mFields(index)
+    End Function
+
+    ' The first field with this name, or Nothing.
+    Public Function FieldByName(ByVal fieldName As String) As IaCodecField
+        Dim i As Long
+        For i = 0 To mFieldCount - 1
+            If mFields(i).Name = fieldName Then Return mFields(i)
+        Next
+        Return Nothing
+    End Function
+
+    Public Sub AddField(ByVal f As IaCodecField)
+        If Not IsArrayInitialized(mFields) Then
+            ReDim mFields(3)
+        ElseIf mFieldCount > UBound(mFields) Then
+            ReDim Preserve mFields(mFieldCount * 2 - 1)
+        End If
+        Set mFields(mFieldCount) = f
+        mFieldCount = mFieldCount + 1
+    End Sub
+End Class
+
+' One connection's decoder. Init it with the channel, then Decode each frame in the order it was
+' sent or received; Decode returns the number of items and ItemAt gets them (valid until the next call).
+Class IaCodecDecoder
+    Private mChannel As IaChannel
+    Private mPending() As Long       ' requestId -> the opcode it was sent with, -2 for none
+    Private mItems() As IaCodecItem
+    Private mItemCount As Long
+
+    Public Sub Init(ByVal channel As IaChannel)
+        mChannel = channel
+        mItemCount = 0
+        ReDim mPending(255)
+        Dim i As Long
+        For i = 0 To 255
+            mPending(i) = -2
+        Next
+    End Sub
+
+    Public Property Get Channel() As IaChannel
+        Return mChannel
+    End Property
+
+    ' Lets the last frame's items go (their fields can hold the frame's bytes, up to its whole size); ItemAt has
+    ' nothing until the next Decode. The pending requests are kept.
+    Public Sub Clear()
+        Erase mItems
+        mItemCount = 0
+    End Sub
+
+    Public Function ItemAt(ByVal index As Long) As IaCodecItem
+        Return mItems(index)
+    End Function
+
+    ' Decodes one message. fromClient says it went from the IDE to the compiler. formImage and
+    ' liveBackup give no item.
+    Public Function Decode(ByRef frame() As Byte, ByVal fromClient As Boolean) As Long
+        mItemCount = 0
+        If mChannel = iaChFormImage Or mChannel = iaChLiveBackup Then Return 0
+        On Error GoTo Bad
+        If mChannel = iaChRoot Or mChannel = iaChFs Then
+            If fromClient Then DecodeRequest frame Else DecodeServer frame
+        Else
+            If fromClient Then DecodeJsonClient frame Else DecodeJsonServer frame
+        End If
+        Return mItemCount
+Bad:
+        Dim msg As String = Err.Description
+        mItemCount = 0
+        Dim badItem As New IaCodecItem
+        badItem.Channel = mChannel
+        badItem.FromClient = fromClient
+        badItem.Kind = iaCkUnparsed
+        badItem.Op = -1
+        badItem.RequestId = -1
+        badItem.ErrorText = msg
+        AddItem badItem
+        Return mItemCount
+    End Function
+
+    Private Sub AddItem(ByVal item As IaCodecItem)
+        If Not IsArrayInitialized(mItems) Then
+            ReDim mItems(3)
+        ElseIf mItemCount > UBound(mItems) Then
+            ReDim Preserve mItems(mItemCount * 2 - 1)
+        End If
+        Set mItems(mItemCount) = item
+        mItemCount = mItemCount + 1
+    End Sub
+
+    Private Sub NotePending(ByVal id As Long, ByVal op As Long)
+        If id < 0 Or id > 4000000 Then Exit Sub
+        If id > UBound(mPending) Then
+            Dim old As Long = UBound(mPending)
+            Dim cap As Long = (old + 1) * 2
+            Do While cap <= id
+                cap = cap * 2
+            Loop
+            ReDim Preserve mPending(cap - 1)
+            Dim i As Long
+            For i = old + 1 To cap - 1
+                mPending(i) = -2
+            Next
+        End If
+        mPending(id) = op
+    End Sub
+
+    Private Function PendingOp(ByVal id As Long) As Long
+        If id < 0 Or id > UBound(mPending) Then Return -2
+        Return mPending(id)
+    End Function
+
+    ' --- root and fs ------------------------------------------------------------------
+
+    Private Sub DecodeRequest(ByRef frame() As Byte)
+        Dim n As Long = IaCodec.ByteCount(frame)
+        If n < 5 Then IaCodec.Fail "a request is shorter than 5 bytes"
+        Dim item As New IaCodecItem
+        item.Channel = mChannel
+        item.FromClient = True
+        item.Kind = iaCkRequest
+        item.Code = 0
+        Dim op As Long = frame(0)
+        Dim pos As Long = 1
+        item.RequestId = IaCodec.RdI32(frame, pos, n)
+        item.Op = op
+        Dim nm As String = IaCodec.OpName(mChannel, op)
+        Dim shape As Long = iaShRaw
+        If Len(nm) = 0 Then
+            nm = "op" & op
+        Else
+            shape = IaCodec.OpShape(mChannel, op)
+        End If
+        item.Name = nm
+        item.Shape = shape
+        item.Payload = IaCodec.Slice(frame, 5, n - 5)
+        Select Case shape
+            Case iaShRaw
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShI32Raw
+                item.PartI = IaCodec.RdI32(frame, pos, n)
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShAB
+                item.PartA = IaCodec.RdLenBytes(frame, pos, n)
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShIJAB
+                item.PartI = IaCodec.RdI32(frame, pos, n)
+                item.PartJ = IaCodec.RdI32(frame, pos, n)
+                item.PartA = IaCodec.RdLenBytes(frame, pos, n)
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShSeqIJKAB
+                item.PartSeq = IaCodec.RdI32(frame, pos, n)
+                item.PartI = IaCodec.RdI32(frame, pos, n)
+                item.PartJ = IaCodec.RdI32(frame, pos, n)
+                item.PartK = IaCodec.RdI32(frame, pos, n)
+                item.PartA = IaCodec.RdLenBytes(frame, pos, n)
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShSeqIKCAB
+                item.PartSeq = IaCodec.RdI32(frame, pos, n)
+                item.PartI = IaCodec.RdI32(frame, pos, n)
+                item.PartK = IaCodec.RdI32(frame, pos, n)
+                Dim lenC As Long = IaCodec.RdI32(frame, pos, n)
+                Dim lenA As Long = IaCodec.RdI32(frame, pos, n)
+                If lenC < 0 Or lenA < 0 Or pos + lenC + lenA > n Then IaCodec.Fail "QueueJob2's lengths run past the frame"
+                item.PartC = IaCodec.Slice(frame, pos, lenC)
+                pos += lenC
+                item.PartA = IaCodec.Slice(frame, pos, lenA)
+                pos += lenA
+                item.PartB = IaCodec.Slice(frame, pos, n - pos)
+            Case iaShSeqIJKABC
+                item.PartSeq = IaCodec.RdI32(frame, pos, n)
+                item.PartI = IaCodec.RdI32(frame, pos, n)
+                item.PartJ = IaCodec.RdI32(frame, pos, n)
+                item.PartK = IaCodec.RdI32(frame, pos, n)
+                Dim lenA3 As Long = IaCodec.RdI32(frame, pos, n)
+                Dim lenB3 As Long = IaCodec.RdI32(frame, pos, n)
+                If lenA3 < 0 Or lenB3 < 0 Or pos + lenA3 + lenB3 > n Then IaCodec.Fail "QueueJob3's lengths run past the frame"
+                item.PartA = IaCodec.Slice(frame, pos, lenA3)
+                pos += lenA3
+                item.PartB = IaCodec.Slice(frame, pos, lenB3)
+                pos += lenB3
+                item.PartC = IaCodec.Slice(frame, pos, n - pos)
+        End Select
+        IaCodec.AddRequestFields item, op, Len(IaCodec.OpName(mChannel, op)) > 0
+        NotePending item.RequestId, op
+        AddItem item
+    End Sub
+
+    Private Sub DecodeServer(ByRef frame() As Byte)
+        Dim n As Long = IaCodec.ByteCount(frame)
+        If n < 8 Then IaCodec.Fail "a server frame is shorter than 8 bytes"
+        Dim item As New IaCodecItem
+        item.Channel = mChannel
+        item.FromClient = False
+        Dim pos As Long = 0
+        Dim id As Long = IaCodec.RdI32(frame, pos, n)
+        Dim code As Long = IaCodec.RdI32(frame, pos, n)
+        item.RequestId = id
+        item.Code = code
+        item.Payload = IaCodec.Slice(frame, 8, n - 8)
+        If id = -1 Then
+            item.Kind = iaCkPush
+            item.Op = -1
+            item.Name = IaCodec.PushName(mChannel, code)
+            IaCodec.AddPushFields item
+        Else
+            item.Kind = iaCkReply
+            Dim op As Long = PendingOp(id)
+            If op < 0 Then
+                item.Op = -1
+                item.Name = ""
+            Else
+                item.Op = op
+                item.Name = IaCodec.OpName(mChannel, op)
+                If Len(item.Name) = 0 Then item.Name = "op" & op
+                IaCodec.AddReplyFields item
+            End If
+        End If
+        AddItem item
+    End Sub
+
+    ' --- language and debugger -------------------------------------------------------------
+
+    Private Sub DecodeJsonServer(ByRef frame() As Byte)
+        Dim n As Long = IaCodec.ByteCount(frame)
+        Dim head As Long = 0
+        If n > 4 Then
+            Dim p0 As Long = 0
+            head = IaCodec.RdI32(frame, p0, n)
+        End If
+        If n > 4 And head = &HFFEAEAEA Then
+            Dim pos As Long = 4
+            Do While pos < n
+                Dim ln As Long = IaCodec.RdI32(frame, pos, n)
+                If ln < 0 Or pos + ln > n Then IaCodec.Fail "a batch entry runs past the frame"
+                Dim part() As Byte = IaCodec.Slice(frame, pos, ln)
+                AddJsonItem part, False
+                pos = pos + ln
+            Loop
+        Else
+            AddJsonItem frame, False
+        End If
+    End Sub
+
+    Private Sub DecodeJsonClient(ByRef frame() As Byte)
+        Dim n As Long = IaCodec.ByteCount(frame)
+        If n > 0 Then
+            If frame(0) = 58 Then
+                ' ":<length>,<json><raw text>"
+                Dim comma As Long = -1
+                Dim i As Long
+                For i = 1 To n - 1
+                    If i > 12 Then Exit For
+                    If frame(i) = 44 Then
+                        comma = i
+                        Exit For
+                    End If
+                Next
+                If comma < 2 Then IaCodec.Fail "a ':' frame without '<length>,'"
+                Dim lenBytes() As Byte = IaCodec.Slice(frame, 1, comma - 1)
+                Dim digits As String = IaCodec.Utf8ToString(lenBytes)
+                Dim ln As Long = CLng(Val(digits))
+                If CStr(ln) <> digits Then IaCodec.Fail "a ':' frame with a bad length"
+                If ln < 0 Or comma + 1 + ln > n Then IaCodec.Fail "a ':' frame whose JSON runs past the frame"
+                Dim j() As Byte = IaCodec.Slice(frame, comma + 1, ln)
+                Dim app() As Byte = IaCodec.Slice(frame, comma + 1 + ln, n - comma - 1 - ln)
+                AddJsonItem j, True
+                mItems(mItemCount - 1).HasAppended = True
+                mItems(mItemCount - 1).Appended = IaCodec.Utf8ToString(app)
+                Exit Sub
+            End If
+        End If
+        AddJsonItem frame, True
+    End Sub
+
+    ' Parses one JSON object into an item.
+    Private Sub AddJsonItem(ByRef bytes() As Byte, ByVal fromClient As Boolean)
+        Dim text As String = IaCodec.Utf8ToString(bytes)
+        Dim doc As IaValue
+        Dim msg As String
+        If Not IaJson.TryParse(text, doc, msg) Then IaCodec.Fail "bad JSON: " & msg
+        Dim item As New IaCodecItem
+        item.Channel = mChannel
+        item.FromClient = fromClient
+        item.Kind = iaCkJson
+        item.Op = -1
+        item.RequestId = -1
+        Set item.JsonDoc = doc
+        IaCodec.DescribeJson item
+        AddItem item
+    End Sub
+End Class
+
+Module IaCodec
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+
+    Public Enum IaCodecKind
+        iaCkRequest = 1
+        iaCkReply = 2
+        iaCkPush = 3
+        iaCkJson = 4
+        iaCkUnparsed = 9
+    End Enum
+
+    ' How a request's body is laid out after the opcode and requestId (PROTOCOL-client.md 2.1).
+    Public Enum IaCodecShape
+        iaShNone = 0
+        iaShRaw = 1          ' the body is one raw run
+        iaShI32Raw = 2       ' i32, then a raw run
+        iaShAB = 3           ' i32 length, that many bytes (a), then a raw run (b)
+        iaShIJAB = 4         ' i32, i32, then as iaShAB
+        ' The add-in jobs' shapes from BETA 1045 (request2aX, request2bX, request2cX), each led by the add-in's job counter:
+        iaShSeqIJKAB = 5     ' seq, i, j, k, len(a), a, then a raw run (b)
+        iaShSeqIKCAB = 6     ' seq, i, k, len(c), len(a), c, a, then a raw run (b); c is text
+        iaShSeqIJKABC = 7    ' seq, i, j, k, len(a), len(b), a, b, then a raw run (c)
+    End Enum
+
+    Public Enum IaCodecFieldKind
+        iaFkInt = 1          ' a number
+        iaFkText = 2         ' UTF-8 text
+        iaFkJson = 3         ' UTF-8 JSON, parsed
+        iaFkJsonOpt = 4      ' JSON that may be empty
+        iaFkHex = 5          ' bytes shown as they are
+        iaFkB64 = 6          ' base64 text
+    End Enum
+
+    Private rootNames() As String
+    Private rootShapes() As Long
+    Private fsNames() As String
+    Private fsShapes() As Long
+    Private rootPushes() As String
+    Private fsPushes() As String
+    Private ready As Boolean
+    Private mBeta As Long
+
+    ' --- tables (applayer.mjs: ROOT_OPS, ROOT_PUSH, FS_OPS, FS_PUSH) -----------------------
+
+    Private Sub InitTables()
+        If ready Then Exit Sub
+        LoadOps "0=Initialize|ij_a_b;1=LoadProject|raw;2=LoadProjectFromMemory|a_b;3=AllProjectsLoaded|none;4=ProvidePackageFileData|a_b;" & _
+                "5=SaveProjectAs|raw;6=MultiUpdateStart|none;7=MultiUpdateEnd|none;8=ImportProjectVBP|raw;9=Shutdown|none;" & _
+                "10=WaitForSaveProjectCompletion|none;11=BringProcessToFront|raw;12=TerminateProcess|raw;13=ImportFile|a_b;" & _
+                "14=ExportProject|i32raw;15=ImportProjectFolder|raw;16=Terminate|none;17=Shell|raw;18=ShellMuted|raw;" & _
+                "19=SaveFailedResponse|i32raw;20=ProgressLogSynchronousResponse|none;22=PreInitialize|i32raw;23=ExportFile|ij_a_b;" & _
+                "24=ProvideMassagedSettingsResult|i32raw;25=SetDebugMode|i32raw;26=NotifyModalResult|i32raw;" & _
+                "27=NotifyModalResultString|a_b;28=NotifyModalResultVariant|a_b;29=NotifyModalFailed|i32raw;30=QueueJob|ij_a_b;" & _
+                "31=LoadAddins|raw;32=AddinsStateList|none;33=NotifyChangedActiveEditor|ij_a_b;34=NotifyChangedTheme|raw;" & _
+                "35=InitializeTBA|raw;36=AllowFocusOnIDE|none;37=LiveUpdateLanguage|raw;38=LoadProjectForImport|raw;" & _
+                "39=ReadFileDirect|raw;40=StartCompiler|raw;41=InMemoryFileSystemBase64|none;42=CreateProcessAndWait|raw;" & _
+                "43=CreateFusionExe|none;44=TerminateLlvmCacheServer|none;45=QueueJob2|seq_i_k_c_a_b;46=QueueJob3|seq_ijk_a_b_c", rootNames, rootShapes
+        LoadOps "0=DownloadFolderStructure|none;1=ReadFileContent|raw;2=WriteFileContent|ij_a_b;3=CreateFileWithContent|ij_a_b;" & _
+                "4=CreateFolder|raw;5=Delete|raw;6=MoveItem|a_b;7=VerifyFileContent|ij_a_b;8=SaveProject|none", fsNames, fsShapes
+        LoadPushes "255=GetPackageFileData;254=SaveInMemoryProject;253=ProjectIsDirtyState;252=SettingsFileChanged;251=IPC;" & _
+                   "250=KeyValidationResult;249=ProcessStarted;248=ProcessEnded;247=MsgBox;246=SaveFailed;245=ProgressLogSynchronous;" & _
+                   "244=ReferenceProblem;243=MassageSettings;242=AddInRequest;241=TBAProjectLoaded;240=TBAShowIDE;239=TBAShowDocument;" & _
+                   "238=ObjectDesignerLiveUpdate;237=SaveProjectCompleted;236=BuildCompleted;235=SettingsFileChangedHot", rootPushes
+        LoadPushes "255=FileCreated;254=FolderCreated;253=ItemDeleted", fsPushes
+        ready = True
+    End Sub
+
+    Private Sub LoadOps(ByVal spec As String, ByRef names() As String, ByRef shapes() As Long)
+        ReDim names(255)
+        ReDim shapes(255)
+        Dim entries() As String = Split(spec, ";")
+        Dim i As Long
+        For i = 0 To UBound(entries)
+            Dim eq As Long = InStr(entries(i), "=")
+            Dim bar As Long = InStr(entries(i), "|")
+            Dim op As Long = CLng(Left$(entries(i), eq - 1))
+            names(op) = Mid$(entries(i), eq + 1, bar - eq - 1)
+            Select Case Mid$(entries(i), bar + 1)
+                Case "none"
+                    shapes(op) = iaShNone
+                Case "raw"
+                    shapes(op) = iaShRaw
+                Case "i32raw"
+                    shapes(op) = iaShI32Raw
+                Case "a_b"
+                    shapes(op) = iaShAB
+                Case "ij_a_b"
+                    shapes(op) = iaShIJAB
+                Case "seq_i_k_c_a_b"
+                    shapes(op) = iaShSeqIKCAB
+                Case "seq_ijk_a_b_c"
+                    shapes(op) = iaShSeqIJKABC
+            End Select
+        Next
+    End Sub
+
+    Private Sub LoadPushes(ByVal spec As String, ByRef names() As String)
+        ReDim names(255)
+        Dim entries() As String = Split(spec, ";")
+        Dim i As Long
+        For i = 0 To UBound(entries)
+            Dim eq As Long = InStr(entries(i), "=")
+            names(CLng(Left$(entries(i), eq - 1))) = Mid$(entries(i), eq + 1)
+        Next
+    End Sub
+
+    ' The name of a request opcode on a binary channel, "" if the spec has none.
+    Public Function OpName(ByVal channel As Long, ByVal op As Long) As String
+        InitTables
+        If op < 0 Or op > 255 Then Return ""
+        If channel = iaChRoot Then Return rootNames(op)
+        If channel = iaChFs Then Return fsNames(op)
+        Return ""
+    End Function
+
+    Public Function OpShape(ByVal channel As Long, ByVal op As Long) As Long
+        InitTables
+        If op < 0 Or op > 255 Then Return iaShRaw
+        If channel = iaChRoot Then
+            ' QueueJob keeps its opcode and changes its layout in BETA 1045 (request2aX)
+            If op = 30 And mBeta >= 1045 Then Return iaShSeqIJKAB
+            Return rootShapes(op)
+        End If
+        Return fsShapes(op)
+    End Function
+
+    ' The BETA whose page sends what is decoded, for the one request whose layout depends on it (QueueJob, 30). 0, the
+    ' default, reads it as before 1045. tblaunch ide sets it from the install it hosts.
+    Public Sub SetBeta(ByVal Beta As Long)
+        mBeta = Beta
+    End Sub
+
+    ' The name of a push type on a binary channel, "" if the spec has none.
+    Public Function PushName(ByVal channel As Long, ByVal code As Long) As String
+        InitTables
+        If code < 0 Or code > 255 Then Return ""
+        If channel = iaChRoot Then Return rootPushes(code)
+        If channel = iaChFs Then Return fsPushes(code)
+        Return ""
+    End Function
+
+    ' --- bytes ---------------------------------------------------------------------------
+
+    Public Sub Fail(ByVal msg As String)
+        Err.Raise vbObjectError + 3100, "IaCodec", msg
+    End Sub
+
+    Public Function ByteCount(ByRef a() As Byte) As Long
+        If Not IsArrayInitialized(a) Then Return 0
+        Return UBound(a) - LBound(a) + 1
+    End Function
+
+    ' No bytes: an array never dimensioned, which ByteCount counts as 0.
+    Public Function NoBytes() As Byte()
+        Dim e() As Byte
+        Return e
+    End Function
+
+    ' A copy of count bytes of src from the zero-based index start.
+    Public Function Slice(ByRef src() As Byte, ByVal start As Long, ByVal count As Long) As Byte()
+        If count <= 0 Then Return NoBytes()
+        If start < 0 Or start + count > ByteCount(src) Then Fail "a slice runs past the frame"
+        Dim out() As Byte
+        ReDim out(count - 1)
+        RtlMoveMemory VarPtr(out(0)), VarPtr(src(start)), count
+        Return out
+    End Function
+
+    ' A little-endian Long at pos, which moves on by 4; limit is the length of the data.
+    Public Function RdI32(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As Long
+        If pos < 0 Or pos + 4 > limit Then Fail "short frame: 4 bytes wanted at " & pos & " of " & limit
+        Dim v As Long
+        RtlMoveMemory VarPtr(v), VarPtr(b(pos)), 4
+        pos = pos + 4
+        Return v
+    End Function
+
+    ' A little-endian signed 64-bit number at pos, which moves on by 8.
+    Public Function RdI64(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As LongLong
+        Dim lo As Long = RdI32(b, pos, limit)
+        Dim hi As Long = RdI32(b, pos, limit)
+        Dim ulo As LongLong = CLngLng(lo)
+        If ulo < 0 Then ulo = ulo + 4294967296^
+        Return CLngLng(hi) * 4294967296^ + ulo
+    End Function
+
+    ' An i32 length, then that many bytes.
+    Public Function RdLenBytes(ByRef b() As Byte, ByRef pos As Long, ByVal limit As Long) As Byte()
+        Dim n As Long = RdI32(b, pos, limit)
+        If n < 0 Or pos + n > limit Then Fail "a length-prefixed field runs past the frame"
+        Dim out() As Byte = Slice(b, pos, n)
+        pos = pos + n
+        Return out
+    End Function
+
+    Public Function Utf8ToString(ByRef b() As Byte) As String
+        If ByteCount(b) = 0 Then Return ""
+        Return IaUtf8.DecodeAll(b)
+    End Function
+
+    Public Function StringToUtf8(ByVal s As String) As Byte()
+        Return IaUtf8.Encode(s)
+    End Function
+
+    Private Sub PutI32(ByRef dst() As Byte, ByVal pos As Long, ByVal v As Long)
+        RtlMoveMemory VarPtr(dst(pos)), VarPtr(v), 4
+    End Sub
+
+    Private Sub PutBytes(ByRef dst() As Byte, ByVal pos As Long, ByRef src() As Byte)
+        Dim n As Long = ByteCount(src)
+        If n > 0 Then RtlMoveMemory VarPtr(dst(pos)), VarPtr(src(LBound(src))), n
+    End Sub
+
+    ' --- fields --------------------------------------------------------------------------
+
+    Public Function IntField(ByVal fieldName As String, ByVal v As LongLong) As IaCodecField
+        Dim f As New IaCodecField
+        f.Name = fieldName
+        f.Kind = iaFkInt
+        f.IntValue = v
+        Return f
+    End Function
+
+    Public Function TextField(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
+        Dim f As New IaCodecField
+        f.Name = fieldName
+        f.Kind = iaFkText
+        f.TextValue = Utf8ToString(bytes)
+        Return f
+    End Function
+
+    Public Function JsonField(ByVal fieldName As String, ByRef bytes() As Byte, ByVal allowEmpty As Boolean) As IaCodecField
+        Dim f As New IaCodecField
+        f.Name = fieldName
+        If allowEmpty And ByteCount(bytes) = 0 Then
+            f.Kind = iaFkJsonOpt
+            Return f
+        End If
+        If allowEmpty Then f.Kind = iaFkJsonOpt Else f.Kind = iaFkJson
+        Dim doc As IaValue
+        Dim msg As String
+        If Not IaJson.TryParse(Utf8ToString(bytes), doc, msg) Then Fail "field " & fieldName & " is not JSON: " & msg
+        Set f.JsonDoc = doc
+        Return f
+    End Function
+
+    Public Function HexField(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
+        Dim f As New IaCodecField
+        f.Name = fieldName
+        f.Kind = iaFkHex
+        f.Bytes = bytes
+        Return f
+    End Function
+
+    Public Function B64Field(ByVal fieldName As String, ByRef bytes() As Byte) As IaCodecField
+        Dim f As New IaCodecField
+        f.Name = fieldName
+        f.Kind = iaFkB64
+        f.Bytes = bytes
+        Return f
+    End Function
+
+    ' The fields of a request: its shape's parts, each with the kind the opcode gives it.
+    Public Sub AddRequestFields(ByVal item As IaCodecItem, ByVal op As Long, ByVal known As Boolean)
+        Dim ch As Long = item.Channel
+        Dim a() As Byte = item.PartA
+        Dim b() As Byte = item.PartB
+        Dim bName As String = "b"
+        Dim bKind As Long = iaFkHex
+        Select Case item.Shape
+            Case iaShRaw, iaShI32Raw
+                bName = "body"
+                bKind = iaFkText
+        End Select
+        If Not known Then bKind = iaFkHex
+        If ch = iaChRoot Then
+            Select Case op
+                Case 0
+                    bKind = iaFkJson
+                Case 4
+                    bKind = iaFkB64
+                Case 24
+                    bKind = iaFkJsonOpt
+                Case 11, 12
+                    bKind = iaFkHex
+                Case 13, 27, 28
+                    bKind = iaFkText
+            End Select
+        ElseIf ch = iaChFs Then
+            If op = 6 Then bKind = iaFkText
+        End If
+        Select Case item.Shape
+            Case iaShSeqIJKAB, iaShSeqIKCAB, iaShSeqIJKABC
+                ' the add-in job shapes (BETA 1045): their parts' meaning is not known, so b and c stay bytes
+                item.AddField IntField("seq", item.PartSeq)
+                item.AddField IntField("i", item.PartI)
+                If item.Shape <> iaShSeqIKCAB Then item.AddField IntField("j", item.PartJ)
+                item.AddField IntField("k", item.PartK)
+                Dim c() As Byte = item.PartC
+                If item.Shape = iaShSeqIKCAB Then item.AddField TextField("c", c)
+                item.AddField TextField("a", a)
+                item.AddField HexField("b", b)
+                If item.Shape = iaShSeqIJKABC Then item.AddField HexField("c", c)
+                Exit Sub
+        End Select
+        If item.Shape = iaShI32Raw Or item.Shape = iaShIJAB Then item.AddField IntField("i", item.PartI)
+        If item.Shape = iaShIJAB Then item.AddField IntField("j", item.PartJ)
+        If item.Shape = iaShAB Or item.Shape = iaShIJAB Then item.AddField TextField("a", a)
+        If item.Shape <> iaShNone Then
+            Select Case bKind
+                Case iaFkText
+                    item.AddField TextField(bName, b)
+                Case iaFkJson
+                    item.AddField JsonField(bName, b, False)
+                Case iaFkJsonOpt
+                    item.AddField JsonField(bName, b, True)
+                Case iaFkB64
+                    item.AddField B64Field(bName, b)
+                Case Else
+                    item.AddField HexField(bName, b)
+            End Select
+        End If
+    End Sub
+
+    ' The fields of a reply, from the opcode it answers and its code (applayer.mjs renderReply).
+    Public Sub AddReplyFields(ByVal item As IaCodecItem)
+        Dim pl() As Byte = item.Payload
+        Dim n As Long = ByteCount(pl)
+        Dim pos As Long = 0
+        Dim code As Long = item.Code
+        Dim op As Long = item.Op
+        Dim rest() As Byte
+        If item.Channel = iaChRoot Then
+            Select Case op
+                Case 22
+                    If code = 0 Then item.AddField IntField("pid", RdI32(pl, pos, n))
+                Case 0
+                    If code = 0 Then
+                        item.AddField IntField("fsPort", RdI32(pl, pos, n))
+                        item.AddField IntField("debuggerPort", RdI32(pl, pos, n))
+                        item.AddField IntField("lspPort", RdI32(pl, pos, n))
+                        item.AddField IntField("formImagePort", RdI32(pl, pos, n))
+                        item.AddField IntField("liveBackupPort", RdI32(pl, pos, n))
+                        rest = Slice(pl, pos, n - pos)
+                        item.AddField TextField("serverId", rest)
+                    End If
+                Case 1, 8, 15, 38
+                    If code = 0 Then item.AddField TextField("info", pl)
+                Case 3
+                    item.AddField TextField("buildPath", pl)
+                Case 41
+                    item.AddField B64Field("project", pl)
+                Case 12
+                    item.AddField IntField("result", RdI32(pl, pos, n))
+            End Select
+        Else
+            Select Case op
+                Case 0
+                    If code = 0 Then
+                        item.AddField IntField("version", RdI64(pl, pos, n))
+                        rest = Slice(pl, pos, n - pos)
+                        item.AddField JsonField("tree", rest, False)
+                    End If
+                Case 3, 4, 5, 6
+                    If code = 0 Then
+                        item.AddField IntField("version", RdI64(pl, pos, n))
+                        rest = Slice(pl, pos, n - pos)
+                        item.AddField HexField("rest", rest)
+                    End If
+            End Select
+        End If
+    End Sub
+
+    ' The fields of a push (applayer.mjs renderPush).
+    Public Sub AddPushFields(ByVal item As IaCodecItem)
+        Dim pl() As Byte = item.Payload
+        Dim n As Long = ByteCount(pl)
+        Dim pos As Long = 0
+        Dim code As Long = item.Code
+        Dim rest() As Byte
+        If item.Channel = iaChFs Then
+            item.AddField IntField("version", RdI64(pl, pos, n))
+            Select Case code
+                Case 255, 254
+                    item.AddField IntField("flags", RdI32(pl, pos, n))
+                    rest = Slice(pl, pos, n - pos)
+                    item.AddField TextField("path", rest)
+                Case 253
+                    rest = Slice(pl, pos, n - pos)
+                    item.AddField TextField("path", rest)
+                Case Else
+                    rest = Slice(pl, pos, n - pos)
+                    item.AddField HexField("body", rest)
+            End Select
+            Exit Sub
+        End If
+        Select Case code
+            Case 255, 251, 247, 245, 244, 235
+                item.AddField TextField("text", pl)
+            Case 254
+                item.AddField IntField("i", RdI32(pl, pos, n))
+            Case 250
+                item.AddField IntField("result", RdI32(pl, pos, n))
+                rest = Slice(pl, pos, n - pos)
+                item.AddField TextField("key", rest)
+            Case 249
+                item.AddField IntField("pid", RdI32(pl, pos, n))
+                Dim has As Long = RdI32(pl, pos, n)
+                item.AddField IntField("hasName", has)
+                If has <> 0 Then
+                    rest = Slice(pl, pos, n - pos)
+                    item.AddField TextField("name", rest)
+                End If
+            Case 248
+                item.AddField IntField("pid", RdI32(pl, pos, n))
+            Case 246
+                item.AddField IntField("errorCode", RdI32(pl, pos, n))
+                Dim ln As Long = RdI32(pl, pos, n)
+                item.AddField IntField("n", ln)
+                If ln < 0 Or pos + ln > n Then Fail "push 246: the detail runs past the payload"
+                rest = Slice(pl, pos, ln)
+                item.AddField TextField("detail", rest)
+            Case 243
+                item.AddField IntField("flags", RdI32(pl, pos, n))
+                rest = Slice(pl, pos, n - pos)
+                item.AddField JsonField("settings", rest, False)
+            Case 242, 239, 238
+                item.AddField JsonField("json", pl, False)
+        End Select
+    End Sub
+
+    ' --- JSON items ----------------------------------------------------------------------
+
+    ' The kind, name and id of a JSON object on the language or debugger channel (applayer.mjs describeJson).
+    Public Sub DescribeJson(ByVal item As IaCodecItem)
+        Dim doc As IaValue = item.JsonDoc
+        item.JsonKindName = "object"
+        item.Name = ""
+        item.IdText = "-"
+        If doc.Kind <> iaObject Then
+            If item.Channel = iaChLanguage Then item.JsonKindName = "resp"
+            Exit Sub
+        End If
+        If item.Channel = iaChLanguage Then
+            Dim m As IaValue = doc.Member("method")
+            Dim idv As IaValue = doc.Member("id")
+            If Not idv Is Nothing Then item.IdText = IaJson.Serialize(idv)
+            If Not m Is Nothing Then
+                If m.Kind = iaString Then
+                    item.Name = m.StrValue
+                    If idv Is Nothing Then
+                        item.JsonKindName = "notify"
+                    ElseIf item.FromClient Then
+                        item.JsonKindName = "req"
+                    Else
+                        item.JsonKindName = "srvreq"
+                    End If
+                    Exit Sub
+                End If
+            End If
+            item.JsonKindName = "resp"
+        Else
+            Dim ty As IaValue = doc.Member("type")
+            Dim tname As String = ""
+            If Not ty Is Nothing Then
+                If ty.Kind = iaString Then tname = ty.StrValue
+            End If
+            Select Case tname
+                Case "event"
+                    item.JsonKindName = "event"
+                    item.Name = MemberString(doc, "event")
+                Case "request"
+                    item.JsonKindName = "req"
+                    item.Name = MemberString(doc, "command")
+                    item.IdText = MemberJson(doc, "seq")
+                Case "response"
+                    item.JsonKindName = "resp"
+                    item.Name = MemberString(doc, "command")
+                    item.IdText = MemberJson(doc, "request_seq")
+            End Select
+        End If
+    End Sub
+
+    Private Function MemberString(ByVal doc As IaValue, ByVal key As String) As String
+        Dim v As IaValue = doc.Member(key)
+        If v Is Nothing Then Return ""
+        If v.Kind <> iaString Then Return ""
+        Return v.StrValue
+    End Function
+
+    Private Function MemberJson(ByVal doc As IaValue, ByVal key As String) As String
+        Dim v As IaValue = doc.Member(key)
+        If v Is Nothing Then Return "-"
+        Return IaJson.Serialize(v)
+    End Function
+
+    ' --- encoders ------------------------------------------------------------------------
+
+    ' A request frame: u8 op, i32 requestId, then the body the shape lays out from the parts.
+    ' i and j are used by iaShI32Raw and iaShIJAB; a by iaShAB and iaShIJAB; b by every shape but iaShNone.
+    ' Each of a and b may be an uninitialised or zero-length array.
+    Public Function BuildRequest(ByVal op As Long, ByVal requestId As Long, ByVal shape As Long, ByVal i As Long, ByVal j As Long, ByRef a() As Byte, ByRef b() As Byte) As Byte()
+        Dim na As Long = ByteCount(a)
+        Dim nb As Long = ByteCount(b)
+        Dim total As Long = 5
+        Select Case shape
+            Case iaShRaw
+                total = total + nb
+            Case iaShI32Raw
+                total = total + 4 + nb
+            Case iaShAB
+                total = total + 4 + na + nb
+            Case iaShIJAB
+                total = total + 12 + na + nb
+        End Select
+        Dim out() As Byte
+        ReDim out(total - 1)
+        out(0) = op
+        PutI32 out, 1, requestId
+        Dim pos As Long = 5
+        Select Case shape
+            Case iaShRaw
+                PutBytes out, pos, b
+            Case iaShI32Raw
+                PutI32 out, pos, i
+                PutBytes out, pos + 4, b
+            Case iaShAB
+                PutI32 out, pos, na
+                PutBytes out, pos + 4, a
+                PutBytes out, pos + 4 + na, b
+            Case iaShIJAB
+                PutI32 out, pos, i
+                PutI32 out, pos + 4, j
+                PutI32 out, pos + 8, na
+                PutBytes out, pos + 12, a
+                PutBytes out, pos + 12 + na, b
+        End Select
+        Return out
+    End Function
+
+    ' The frame a decoded client request came from.
+    Public Function EncodeRequest(ByVal item As IaCodecItem) As Byte()
+        Dim a() As Byte = item.PartA
+        Dim b() As Byte = item.PartB
+        Return BuildRequest(item.Op, item.RequestId, item.Shape, item.PartI, item.PartJ, a, b)
+    End Function
+
+    ' A language or debugger client message: the JSON text as UTF-8, as the page sends it.
+    Public Function BuildJson(ByVal doc As IaValue) As Byte()
+        Return StringToUtf8(IaJson.Serialize(doc))
+    End Function
+
+    ' The page's textDocument/didChangeV2: ":<utf8 length of the JSON>,<JSON><raw text>", where the
+    ' JSON holds "contentChanges":"" and the document text follows it unescaped.
+    Public Function BuildDidChangeV2(ByVal doc As IaValue, ByVal text As String) As Byte()
+        Dim j() As Byte = StringToUtf8(IaJson.Serialize(doc))
+        Dim head() As Byte = StringToUtf8(":" & CStr(ByteCount(j)) & ",")
+        Dim tail() As Byte = StringToUtf8(text)
+        Dim nh As Long = ByteCount(head)
+        Dim nj As Long = ByteCount(j)
+        Dim nt As Long = ByteCount(tail)
+        Dim out() As Byte
+        ReDim out(nh + nj + nt - 1)
+        PutBytes out, 0, head
+        PutBytes out, nh, j
+        PutBytes out, nh + nj, tail
+        Return out
+    End Function
+
+    ' The frame a decoded client item came from (a binary request or a JSON message).
+    Public Function EncodeItem(ByVal item As IaCodecItem) As Byte()
+        If item.Kind = iaCkRequest Then Return EncodeRequest(item)
+        If item.HasAppended Then Return BuildDidChangeV2(item.JsonDoc, item.Appended)
+        Return BuildJson(item.JsonDoc)
+    End Function
+
+End Module

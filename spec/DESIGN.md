@@ -1047,6 +1047,29 @@ of "What is reusable and what is throwaway", the split improves.
 `SPEC.md` does not change: the one thing the split needed, a compiler the client provides, is
 decision 21.
 
+### Threads, and how a host drives the library
+
+One thread, the host's UI thread, calls everything in the library: `IaServer`, `IaPipeHost`,
+`IaRegistry`, `IaCompilerLink` and the backend. In tblaunch, that thread is the form's loop. The
+pipe's worker thread runs no library code but its own. It reads and writes the pipe, and answers
+`ide.get` and timeouts while the UI thread is away (SPEC.md section 7). A transport that feeds
+`IaCompilerLink` calls it on that same UI thread, and never waits in it. The link calls the
+transport back (`IaCompilerFeed`) only from inside a call on that thread. So a hold decision is
+made at once, before the transport sends the compiler's message on. `IaCompiler.twin`'s header
+holds the rest of the transport's contract: times, connection numbers, fragments, closes.
+
+The host runs `IaPipeHost.Pump` when the worker has something for it. There are two ways to learn
+that. A host that waits in `MsgWaitForMultipleObjects` waits on `ReadEvent`. A host whose loop is a
+window's calls `WakeWith(hWnd, msg)`: the worker then posts that message once, and posts the next
+only after `Pump` has run. Between wakes the host still calls `Pump` at least once a second, from a
+timer of 250 ms or so, because a second without a call makes `ide.get` answer `responsive: false`.
+`Pump` takes at most `SliceMs` of work per call (SPEC.md section 7, rule 5), 50 ms unless the host
+sets it lower, and posts the message again when it leaves work for later. tblaunch's loop also
+serves the relay's sockets, so it sets 10 to 15 ms. No timer under 100 ms is needed.
+
+The library's sources are at `src/tbIDEAutomation/Sources` in a checkout, and `IaLibrary.twin`
+there holds the library's version (`IaLibraryVersion`), apart from the protocol's version.
+
 ### Checking it: the conformance suite and the ports
 
 - **The conformance suite**, in the `tbIDEAutomation` repository (Node, `node --test`; it

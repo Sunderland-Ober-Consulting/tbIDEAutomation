@@ -20,7 +20,8 @@ Module Startup
             "Held_ATimeoutIsAnsweredWhileTheHostIsAway", _
             "Held_TheBackendsLateAnswerIsDropped", _
             "Held_TwoLinesInOneWriteAreTwoRequests", _
-            "Visitor_IsNotTheClient")
+            "Visitor_IsNotTheClient", _
+            "Wake_APostedMessageCallsForPump")
         Dim failed As Long
         Dim n As Variant
         For Each n In names
@@ -46,6 +47,7 @@ Module Startup
             Case "Held_TheBackendsLateAnswerIsDropped": PipeTests.Held_TheBackendsLateAnswerIsDropped
             Case "Held_TwoLinesInOneWriteAreTwoRequests": PipeTests.Held_TwoLinesInOneWriteAreTwoRequests
             Case "Visitor_IsNotTheClient": PipeTests.Visitor_IsNotTheClient
+            Case "Wake_APostedMessageCallsForPump": PipeTests.Wake_APostedMessageCallsForPump
         End Select
         PipeKit.ShutdownAll
         Report.Line "PASS PipeTests." & name

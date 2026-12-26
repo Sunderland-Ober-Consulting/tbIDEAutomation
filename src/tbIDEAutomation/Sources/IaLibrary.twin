@@ -1,0 +1,17 @@
+' IaLibrary.twin: the library's own version, apart from the protocol's (IaWire.ProtocolMajor
+' and ProtocolMinor).
+'
+' The version follows WIP.md, "Versions and tags": semantic versioning, 0.x promising no
+' stability. Between two tags it names the version the next tag is to carry, and the package's
+' Settings (project.versionMajor, versionMinor and versionRevision) say the same. A tag is put only on a
+' commit where the two agree with the tag's name.
+'
+' A program that compiles these sources in (tblaunch) finds them at src/tbIDEAutomation/Sources
+' in a checkout of the repository, and can read the version from this file.
+
+Module IaLibrary
+    Public Const IaLibraryMajor As Long = 0
+    Public Const IaLibraryMinor As Long = 3
+    Public Const IaLibraryPatch As Long = 0
+    Public Const IaLibraryVersion As String = "0.3.0"
+End Module

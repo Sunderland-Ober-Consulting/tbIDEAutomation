@@ -137,6 +137,80 @@ Module PipeKit
 End Module
 
 Module PipeTests
+    Private Type IaTestMsg
+        hWnd As LongPtr
+        message As Long
+        wParam As LongPtr
+        lParam As LongPtr
+        time As Long
+        x As Long
+        y As Long
+        lPrivate As Long
+    End Type
+    Private Declare PtrSafe Function CreateWindowExW Lib "user32" (ByVal dwExStyle As Long, ByVal lpClassName As LongPtr, ByVal lpWindowName As LongPtr, ByVal dwStyle As Long, ByVal x As Long, ByVal y As Long, ByVal nWidth As Long, ByVal nHeight As Long, ByVal hWndParent As LongPtr, ByVal hMenu As LongPtr, ByVal hInstance As LongPtr, ByVal lpParam As LongPtr) As LongPtr
+    Private Declare PtrSafe Function DestroyWindow Lib "user32" (ByVal hWnd As LongPtr) As Long
+    Private Declare PtrSafe Function PeekMessageW Lib "user32" (ByRef lpMsg As IaTestMsg, ByVal hWnd As LongPtr, ByVal wMsgFilterMin As Long, ByVal wMsgFilterMax As Long, ByVal wRemoveMsg As Long) As Long
+    Private Declare PtrSafe Function GetTickCount64 Lib "kernel32" () As LongLong
+    Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal dwMilliseconds As Long)
+    Private Const WAKE_MSG As Long = &H8007&   ' WM_APP + 7
+    Private Const HWND_MESSAGE As LongPtr = -3
+    Private Const PM_REMOVE As Long = 1
+
+    ' How many wake messages came to hWnd within ms, taking them off the queue.
+    Private Function Wakes(ByVal hWnd As LongPtr, ByVal ms As Long) As Long
+        Dim m As IaTestMsg
+        Dim n As Long
+        Dim deadline As LongLong = GetTickCount64() + ms
+        Do
+            Do While PeekMessageW(m, hWnd, WAKE_MSG, WAKE_MSG, PM_REMOVE) <> 0
+                n = n + 1
+            Loop
+            Sleep 5
+        Loop While GetTickCount64() < deadline
+        Return n
+    End Function
+
+    ' WakeWith: one message when something waits for Pump, and the next only after Pump.
+    Public Sub Wake_APostedMessageCallsForPump()
+        Dim cls As String = "STATIC"
+        Dim hWnd As LongPtr = CreateWindowExW(0, StrPtr(cls), 0, 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, 0)
+        Check.IsTrue hWnd <> 0, "a message-only window"
+        On Error GoTo Failed
+        Dim name As String = PipeKit.NewName()
+        Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)
+        host.SliceMs = 10
+        Check.AreEqual 10&, host.SliceMs
+        host.WakeWith hWnd, WAKE_MSG
+        Dim client As New PipeClient
+        client.Connect name
+        ' The client's arrival waits for Pump: one message, however long the host stays away.
+        Check.AreEqual 1&, Wakes(hWnd, 300)
+        Check.AreEqual CLng(iaPipeConnected), CLng(host.Pump())
+        Dim line As String
+        Check.IsTrue client.ReadLine(Nothing, 5000, line), "hello"
+        ' Nothing waits: no message.
+        Check.AreEqual 0&, Wakes(hWnd, 100)
+        ' Two lines, the host away: still one message, until Pump has run.
+        client.Send "{""id"":1,""method"":""configure""}"
+        Check.AreEqual 1&, Wakes(hWnd, 200)
+        client.Send "{""id"":2,""method"":""ide.get""}"
+        Check.AreEqual 0&, Wakes(hWnd, 200)
+        host.Pump
+        Check.IsTrue client.ReadLine(Nothing, 5000, line), "the answer to configure"
+        Check.AreEqual "{""id"":1,""result"":{""applied"":[]}}", line
+        Check.IsTrue client.ReadLine(Nothing, 5000, line), "the answer to ide.get"
+        ' Pump took it all: the next line posts again.
+        client.Send "{""id"":3,""method"":""ide.get""}"
+        Check.AreEqual 1&, Wakes(hWnd, 300)
+        host.Shutdown
+        DestroyWindow hWnd
+        Exit Sub
+    Failed:
+        Dim n As Long = Err.Number
+        Dim d As String = Err.Description
+        DestroyWindow hWnd
+        Err.Raise n, "PipeTests", d
+    End Sub
 
     Public Sub Pipe_HelloReachesTheClient()
         Dim name As String = PipeKit.NewName()

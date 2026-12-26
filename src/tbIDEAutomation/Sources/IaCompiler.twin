@@ -1,0 +1,367 @@
+' IaCompiler.twin: the link between the IDE and its compilers (spec/DESIGN.md section 12, "The
+' compiler link, and the backends").
+'
+'   IaCompiler       the channels
+'   IaCompilerFeed   what a transport gives the link: whether it can hold an answer, and letting
+'                    one go
+'   IaCompilerLink   what a transport tells the link: compilers starting and ending, connections
+'                    opening and closing, and each whole message both ways
+'
+' A transport is what stands between the IDE and its compiler: tblaunch's relay, or a hook at the
+' send and receive of the IDE's own compiler client. Both tell the link the same things.
+'
+' Threads. The transport calls IaCompilerLink on the thread that serves the pipe: the thread that
+' calls IaServer and IaPipeHost.Pump, which in tblaunch is the form's loop (and, for tblaunch
+' serve, the loop of its own compiler client). Nothing in the link waits, and the link calls the
+' transport back (IaCompilerFeed) only from inside a call the transport made, or from a request
+' the server hands it, on that same thread.
+'
+' Time. Every call carries nowMs, the transport's time in the milliseconds of the server's
+' IaClock: the same clock, from any origin. The link uses only differences between two times,
+' never a time as such.
+'
+' Connections. conn is the transport's own number for a connection, not 0; it may be used again
+' once Closed has been called for it, and need not be the transport's internal index. The order of
+' the calls about one compiler is free: a compiler that dies has its connections Closed before
+' CompilerEnded, and one the IDE ends may have CompilerEnded first.
+'
+' Messages. A message is the payload of one WebSocket message, whole: the transport joins its
+' fragments and unmasks them.
+'
+'   From the IDE, FromIde is called once the transport has read the whole message. The transport
+'   may send it on a little later: tblaunch's relay holds some messages of the language channel
+'   back for a few milliseconds (its split and its fold hold), and calls FromIde when it read
+'   them, not when it sent them.
+'
+'   From the compiler, FromCompiler is called before the message is sent to the IDE, and says
+'   whether to send it now (0) or to hold it (a handle). A held message is held whole, every
+'   fragment of it; control frames (ping, pong) may pass it. The transport keeps its bytes and
+'   sends them when the link calls IaCompilerFeed.Release with that handle. Only the held message
+'   waits: what the compiler sends after it goes on.
+'
+'   A message longer than the transport passes whole (tblaunch's relay streams one over 16 MB) is
+'   told by Skipped instead, with its length, and is never held.
+'
+'   When a connection with a held message closes, from either end, the transport drops the held
+'   message and passes the close on: the IDE never sees that message. The link forgets it when it
+'   is told Closed.
+'
+' What the link makes of the messages (the compile rounds, the tap, the edit versions, SPEC.md
+' sections 5.8, 5.9 and 6) comes from IaCodec, the channels' decoder, which the link does not use
+' yet. Until then the link keeps the compilers, the connections and their counts, and holds by
+' channel.
+
+Module IaCompiler
+    ' The compiler's channels: root, then the order of the Initialize reply's ports.
+    Public Enum IaChannel
+        iaChRoot = 0
+        iaChFs = 1
+        iaChDebugger = 2
+        iaChLanguage = 3
+        iaChFormImage = 4
+        iaChLiveBackup = 5
+    End Enum
+
+    Public Const IaChannelCount As Long = 6
+
+    ' The channel's name, as SPEC.md writes it.
+    Public Function IaChannelName(ByVal channel As IaChannel) As String
+        Select Case channel
+            Case iaChRoot
+                Return "root"
+            Case iaChFs
+                Return "fs"
+            Case iaChDebugger
+                Return "debugger"
+            Case iaChLanguage
+                Return "language"
+            Case iaChFormImage
+                Return "formImage"
+            Case iaChLiveBackup
+                Return "liveBackup"
+        End Select
+        Return ""
+    End Function
+
+    ' The channel of a name, or -1.
+    Public Function IaChannelOf(ByVal name As String) As Long
+        Dim c As Long
+        For c = 0 To IaChannelCount - 1
+            If IaChannelName(c) = name Then Return c
+        Next
+        Return -1
+    End Function
+End Module
+
+Class IaCompilerFeed
+    ' Whether the transport can hold a message from the compiler on this channel before the IDE
+    ' sees it.
+    Public Function CanHold(ByVal channel As IaChannel) As Boolean
+    End Function
+
+    ' Sends the IDE the message FromCompiler was answered this handle for, now. Called once per
+    ' handle, never for a connection that has closed.
+    Public Sub Release(ByVal handle As Long)
+    End Sub
+End Class
+
+[COMCreatable(False)]
+Class IaCompilerLink
+    Private mFeed As IaCompilerFeed
+    Private mServer As IaServer
+
+    ' The compilers, by "p<pid>": Array(pid, isMain, startedMs, endedMs, requested, why).
+    Private mCompilers As Collection
+    ' The order they started in, as pids.
+    Private mOrder As Collection
+    ' The connections open, by "c<conn>": IaLinkConn.
+    Private mConns As Collection
+
+    ' The holds asked for and not yet used, per channel.
+    Private mHoldCount(0 To IaChannelCount - 1) As Long
+    ' The messages held, in order: Array(handle, conn).
+    Private mHeld As Collection
+    Private mNextHandle As Long
+
+    Public Sub New(ByVal feed As IaCompilerFeed)
+        Set mFeed = feed
+        Set mCompilers = New Collection
+        Set mOrder = New Collection
+        Set mConns = New Collection
+        Set mHeld = New Collection
+    End Sub
+
+    ' Where the link's events go. Set it to Nothing when the connection ends.
+    Public Property Set Server(ByVal s As IaServer)
+        Set mServer = s
+    End Property
+
+    ' ---- what the transport tells -------------------------------------------------------------
+
+    ' A compiler process started. pid is 0 for a compiler the client provides, whose process the
+    ' IDE does not know. isMain is false for a compiler the IDE starts beside its main one.
+    Public Sub CompilerStarted(ByVal nowMs As Double, ByVal pid As Long, ByVal isMain As Boolean)
+        Dim k As String = "p" & pid
+        If Has(mCompilers, k) Then
+            If Not IsEnded(mCompilers(k)) Then Err.Raise 5, "IaCompilerLink.CompilerStarted", "the compiler " & pid & " has started already"
+            mCompilers.Remove k
+            RemovePid pid
+        End If
+        mCompilers.Add Array(pid, isMain, nowMs, -1#, False, ""), k
+        mOrder.Add pid
+    End Sub
+
+    ' A compiler process ended. requested is true when the IDE ended it (a restart, a change of
+    ' target, its exit), false when it ended on its own. why is the transport's account, for the
+    ' log.
+    Public Sub CompilerEnded(ByVal nowMs As Double, ByVal pid As Long, ByVal requested As Boolean, ByVal why As String)
+        Dim k As String = "p" & pid
+        If Not Has(mCompilers, k) Then Err.Raise 5, "IaCompilerLink.CompilerEnded", "no compiler " & pid & " has started"
+        Dim c As Variant = mCompilers(k)
+        If IsEnded(c) Then Exit Sub
+        c(3) = nowMs
+        c(4) = requested
+        c(5) = why
+        mCompilers.Remove k
+        mCompilers.Add c, k
+    End Sub
+
+    ' A connection of the IDE to a compiler's channel opened. conn is the transport's number for
+    ' it, not 0, and not one of a connection still open.
+    Public Sub Opened(ByVal nowMs As Double, ByVal conn As Long, ByVal pid As Long, ByVal channel As IaChannel)
+        If conn = 0 Then Err.Raise 5, "IaCompilerLink.Opened", "a connection's number must not be 0"
+        If channel < 0 Or channel >= IaChannelCount Then Err.Raise 5, "IaCompilerLink.Opened", "no channel " & channel
+        If Has(mConns, "c" & conn) Then Err.Raise 5, "IaCompilerLink.Opened", "the connection " & conn & " is open already"
+        If Not Has(mCompilers, "p" & pid) Then Err.Raise 5, "IaCompilerLink.Opened", "no compiler " & pid & " has started"
+        Dim x As New IaLinkConn
+        x.Conn = conn
+        x.Pid = pid
+        x.Channel = channel
+        x.OpenedMs = nowMs
+        mConns.Add x, "c" & conn
+    End Sub
+
+    ' The connection closed, from either end. Its held messages are gone.
+    Public Sub Closed(ByVal nowMs As Double, ByVal conn As Long)
+        Conn_ conn, "IaCompilerLink.Closed"
+        mConns.Remove "c" & conn
+        Dim i As Long
+        Dim h As Variant
+        For i = mHeld.Count To 1 Step -1
+            h = mHeld(i)
+            If h(1) = conn Then mHeld.Remove i
+        Next
+    End Sub
+
+    ' A whole message from the IDE to the compiler, read by the transport; it may be sent on a
+    ' little later.
+    Public Sub FromIde(ByVal nowMs As Double, ByVal conn As Long, ByRef bytes() As Byte, ByVal count As Long)
+        Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.FromIde")
+        x.FromIde = x.FromIde + 1
+        x.LastMs = nowMs
+    End Sub
+
+    ' A whole message from the compiler to the IDE, not sent yet. 0: send it now. Any other value
+    ' is a handle: hold it until Release is called with it.
+    Public Function FromCompiler(ByVal nowMs As Double, ByVal conn As Long, ByRef bytes() As Byte, ByVal count As Long) As Long
+        Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.FromCompiler")
+        x.FromCompiler = x.FromCompiler + 1
+        x.LastMs = nowMs
+        If mHoldCount(x.Channel) <= 0 Then Return 0
+        If Not mFeed.CanHold(x.Channel) Then Return 0
+        mHoldCount(x.Channel) = mHoldCount(x.Channel) - 1
+        mNextHandle = mNextHandle + 1
+        mHeld.Add Array(mNextHandle, conn)
+        x.Held = x.Held + 1
+        Return mNextHandle
+    End Function
+
+    ' A message the transport passed without handing it over whole: only its length is known.
+    Public Sub Skipped(ByVal nowMs As Double, ByVal conn As Long, ByVal fromIde As Boolean, ByVal length As LongLong)
+        Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.Skipped")
+        x.Skipped = x.Skipped + 1
+        x.LastMs = nowMs
+    End Sub
+
+    ' ---- holding (test.holdResponse) ----------------------------------------------------------
+
+    ' Holds the next count messages from the compiler on channel. False when the transport cannot
+    ' hold there.
+    Public Function HoldNext(ByVal channel As IaChannel, ByVal count As Long) As Boolean
+        If channel < 0 Or channel >= IaChannelCount Then Err.Raise 5, "IaCompilerLink.HoldNext", "no channel " & channel
+        If Not mFeed.CanHold(channel) Then Return False
+        mHoldCount(channel) = mHoldCount(channel) + count
+        Return True
+    End Function
+
+    ' The messages held now.
+    Public Property Get HeldCount() As Long
+        Return mHeld.Count
+    End Property
+
+    ' Lets every held message go, in the order they came, and forgets the holds not used.
+    ' Returns how many went.
+    Public Function ReleaseAll() As Long
+        Dim c As Long
+        For c = 0 To IaChannelCount - 1
+            mHoldCount(c) = 0
+        Next
+        Dim n As Long
+        Dim h As Variant
+        Do While mHeld.Count > 0
+            h = mHeld(1)
+            mHeld.Remove 1
+            If Has(mConns, "c" & h(1)) Then
+                mConns("c" & h(1)).Held = mConns("c" & h(1)).Held - 1
+                mFeed.Release h(0)
+                n = n + 1
+            End If
+        Loop
+        Return n
+    End Function
+
+    ' ---- what the link knows ------------------------------------------------------------------
+
+    ' The newest main compiler that has not ended, or 0 with found false.
+    Public Function MainPid(ByRef found As Boolean) As Long
+        found = False
+        Dim i As Long
+        Dim c As Variant
+        For i = mOrder.Count To 1 Step -1
+            c = mCompilers("p" & mOrder(i))
+            If c(1) And Not IsEnded(c) Then
+                found = True
+                Return c(0)
+            End If
+        Next
+        Return 0
+    End Function
+
+    ' Whether the compiler has started and not ended.
+    Public Function Running(ByVal pid As Long) As Boolean
+        If Not Has(mCompilers, "p" & pid) Then Return False
+        Return Not IsEnded(mCompilers("p" & pid))
+    End Function
+
+    ' The compilers the link has been told of, oldest first, as an array of
+    ' {pid, main, running, requested?, why?}.
+    Public Function Compilers() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim p As Variant
+        Dim c As Variant
+        Dim o As IaValue
+        For Each p In mOrder
+            c = mCompilers("p" & p)
+            Set o = IaJson.NewObject()
+            o.SetMember "pid", IaJson.NewInt(c(0))
+            o.SetMember "main", IaJson.NewBool(c(1))
+            o.SetMember "running", IaJson.NewBool(Not IsEnded(c))
+            If IsEnded(c) Then
+                o.SetMember "requested", IaJson.NewBool(c(4))
+                o.SetMember "why", IaJson.NewString(c(5))
+            End If
+            a.AddItem o
+        Next
+        Return a
+    End Function
+
+    ' The connections open, in the order they opened, as an array of
+    ' {conn, pid, channel, fromIde, fromCompiler, skipped, held}.
+    Public Function Connections() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim x As IaLinkConn
+        Dim o As IaValue
+        For Each x In mConns
+            Set o = IaJson.NewObject()
+            o.SetMember "conn", IaJson.NewInt(x.Conn)
+            o.SetMember "pid", IaJson.NewInt(x.Pid)
+            o.SetMember "channel", IaJson.NewString(IaChannelName(x.Channel))
+            o.SetMember "fromIde", IaJson.NewInt(x.FromIde)
+            o.SetMember "fromCompiler", IaJson.NewInt(x.FromCompiler)
+            o.SetMember "skipped", IaJson.NewInt(x.Skipped)
+            o.SetMember "held", IaJson.NewInt(x.Held)
+            a.AddItem o
+        Next
+        Return a
+    End Function
+
+    ' ---- helpers ------------------------------------------------------------------------------
+
+    Private Function Conn_(ByVal conn As Long, ByVal where As String) As IaLinkConn
+        If Not Has(mConns, "c" & conn) Then Err.Raise 5, where, "no connection " & conn & " is open"
+        Return mConns("c" & conn)
+    End Function
+
+    Private Function IsEnded(ByVal c As Variant) As Boolean
+        Return c(3) >= 0
+    End Function
+
+    Private Sub RemovePid(ByVal pid As Long)
+        Dim i As Long
+        For i = mOrder.Count To 1 Step -1
+            If mOrder(i) = pid Then mOrder.Remove i
+        Next
+    End Sub
+
+    Private Function Has(ByVal col As Collection, ByVal key As String) As Boolean
+        On Error Resume Next
+        If IsObject(col(key)) Then
+        End If
+        Has = (Err.Number = 0)
+        Err.Clear
+    End Function
+End Class
+
+' One connection the link knows of.
+[COMCreatable(False)]
+Class IaLinkConn
+    Public Conn As Long
+    Public Pid As Long
+    Public Channel As IaChannel
+    Public OpenedMs As Double
+    Public LastMs As Double
+    Public FromIde As Long
+    Public FromCompiler As Long
+    Public Skipped As Long
+    Public Held As Long
+End Class

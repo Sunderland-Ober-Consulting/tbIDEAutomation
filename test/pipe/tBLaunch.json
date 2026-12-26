@@ -37,6 +37,18 @@
       "Sources/Library/IaRegistry.twin"
     ],
     [
+      "../../src/tbIDEAutomation/Sources/IaLibrary.twin",
+      "Sources/Library/IaLibrary.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaCompiler.twin",
+      "Sources/Library/IaCompiler.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaCodec.twin",
+      "Sources/Library/IaCodec.twin"
+    ],
+    [
       "../unit/Sources/Fakes.twin",
       "Sources/Unit/Fakes.twin"
     ],

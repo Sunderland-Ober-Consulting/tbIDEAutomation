@@ -157,6 +157,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   new requirement of the suite); the patch version goes up for fixes, and for wording of the
   specification that changes no behaviour.
 - **`1.0.0` is the release of stage 6**, when the specification is published and goes to Wayne.
+- **The library says its version** in `src/tbIDEAutomation/Sources/IaLibrary.twin`
+  (`IaLibraryVersion`, with the package's `Settings` in step). Between tags it names the version
+  the next tag is to carry, so that a program compiling the sources in can check what it has. A tag
+  goes only on a commit where the two agree with the tag's name.
 - **A tag is a bare version, such as `0.1.0`**, with no `v`, as tbLauncher's `57.1.1` is, so that
   a pin reads the same in every repository. It is an annotated tag, so that it has a date and a
   one-line message.

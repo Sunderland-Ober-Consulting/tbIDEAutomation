@@ -1,0 +1,245 @@
+' IaCodec: requests, replies and pushes of root and fs, the JSON of language and debugger, the
+' encoders, and messages that do not parse.
+
+[TestFixture]
+Module CodecTests
+    Private mNone() As Byte
+
+    Private Function U8(ByVal s As String) As Byte()
+        Return IaUtf8.Encode(s)
+    End Function
+
+    ' Little-endian i32s, then the UTF-8 of tail.
+    Private Function Server(ByVal id As Long, ByVal code As Long, Optional ByVal tail As String = "", Optional ByVal i32s As Variant) As Byte()
+        Dim parts As New Collection
+        parts.Add id
+        parts.Add code
+        Dim x As Variant
+        If IsArray(i32s) Then
+            For Each x In i32s
+                parts.Add CLng(x)
+            Next
+        End If
+        Dim t() As Byte = U8(tail)
+        Dim nt As Long = IaCodec.ByteCount(t)
+        Dim out() As Byte
+        ReDim out(parts.Count * 4 + nt - 1)
+        Dim k As Long
+        Dim v As Long
+        For Each x In parts
+            v = x
+            out(k) = v And &HFF&
+            out(k + 1) = (v And &HFF00&) \ &H100&
+            out(k + 2) = (v And &HFF0000) \ &H10000
+            out(k + 3) = ((v And &HFF000000) \ &H1000000) And &HFF&
+            k = k + 4
+        Next
+        Dim i As Long
+        For i = 0 To nt - 1
+            out(k + i) = t(i)
+        Next
+        Return out
+    End Function
+
+    Private Function Decoder(ByVal channel As IaChannel) As IaCodecDecoder
+        Dim d As New IaCodecDecoder
+        d.Init channel
+        Return d
+    End Function
+
+    Private Function FieldText(ByVal item As IaCodecItem, ByVal name As String) As String
+        Dim f As IaCodecField = item.FieldByName(name)
+        If f Is Nothing Then Return "(none)"
+        Select Case f.Kind
+            Case iaFkInt
+                Return CStr(f.IntValue)
+            Case iaFkText
+                Return f.TextValue
+            Case iaFkJson, iaFkJsonOpt
+                If f.JsonDoc Is Nothing Then Return "(empty)"
+                Return IaJson.Serialize(f.JsonDoc)
+        End Select
+        Return "(bytes " & IaCodec.ByteCount(f.Bytes) & ")"
+    End Function
+
+    [TestCase]
+    Public Sub Root_ARequestHasItsOpcodesNameAndFields()
+        Dim a() As Byte = U8("key")
+        Dim b() As Byte = U8("{""x"":1}")
+        Dim frame() As Byte = IaCodec.BuildRequest(0, 7, iaShIJAB, 3, 4, a, b)
+        Dim d As IaCodecDecoder = Decoder(iaChRoot)
+        Assert.Strict.AreEqual 1&, d.Decode(frame, True)
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.AreEqual CLng(iaCkRequest), it.Kind
+        Assert.Strict.AreEqual "Initialize", it.Name
+        Assert.Strict.AreEqual 7&, it.RequestId
+        Assert.Strict.AreEqual "3", FieldText(it, "i")
+        Assert.Strict.AreEqual "4", FieldText(it, "j")
+        Assert.Strict.AreEqual "key", FieldText(it, "a")
+        Assert.Strict.AreEqual "{""x"":1}", FieldText(it, "b")
+        ' The encoder gives the same bytes back.
+        Dim again() As Byte = IaCodec.EncodeItem(it)
+        Assert.Strict.AreEqual IaBase64.Encode(frame, IaCodec.ByteCount(frame)), IaBase64.Encode(again, IaCodec.ByteCount(again))
+    End Sub
+
+    [TestCase]
+    Public Sub Root_AReplyIsMatchedToItsRequest()
+        Dim d As IaCodecDecoder = Decoder(iaChRoot)
+        Dim body() As Byte = U8("1")
+        d.Decode IaCodec.BuildRequest(22, 5, iaShI32Raw, 9, 0, mNone, body), True
+        Assert.Strict.AreEqual 1&, d.Decode(Server(5, 0, "", Array(4242)), False)
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.AreEqual CLng(iaCkReply), it.Kind
+        Assert.Strict.AreEqual "PreInitialize", it.Name
+        Assert.Strict.AreEqual 22&, it.Op
+        Assert.Strict.AreEqual "4242", FieldText(it, "pid")
+        ' A reply to no request the decoder saw has no name.
+        d.Decode Server(99, 0), False
+        Assert.Strict.AreEqual "", d.ItemAt(0).Name
+        Assert.Strict.AreEqual -1&, d.ItemAt(0).Op
+    End Sub
+
+    [TestCase]
+    Public Sub Root_APushHasItsTypesNameAndFields()
+        Dim d As IaCodecDecoder = Decoder(iaChRoot)
+        d.Decode Server(-1, 250, "ABCD-key", Array(1)), False
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.AreEqual CLng(iaCkPush), it.Kind
+        Assert.Strict.AreEqual "KeyValidationResult", it.Name
+        Assert.Strict.AreEqual "1", FieldText(it, "result")
+        Assert.Strict.AreEqual "ABCD-key", FieldText(it, "key")
+        d.Decode Server(-1, 236, ""), False
+        Assert.Strict.AreEqual "BuildCompleted", d.ItemAt(0).Name
+    End Sub
+
+    [TestCase]
+    Public Sub Fs_APushCarriesItsVersionAndPath()
+        Dim d As IaCodecDecoder = Decoder(iaChFs)
+        ' version 5 as an i64 (two i32s), flags 0, then the path
+        d.Decode Server(-1, 255, "Sources\Module1.twin", Array(5, 0, 0)), False
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.AreEqual "FileCreated", it.Name
+        Assert.Strict.AreEqual "5", FieldText(it, "version")
+        Assert.Strict.AreEqual "0", FieldText(it, "flags")
+        Assert.Strict.AreEqual "Sources\Module1.twin", FieldText(it, "path")
+    End Sub
+
+    [TestCase]
+    Public Sub Fs_TheTreeReplyIsJson()
+        Dim d As IaCodecDecoder = Decoder(iaChFs)
+        d.Decode IaCodec.BuildRequest(0, 1, iaShNone, 0, 0, mNone, mNone), True
+        Assert.Strict.AreEqual "DownloadFolderStructure", d.ItemAt(0).Name
+        d.Decode Server(1, 0, "{""name"":""root""}", Array(3, 0)), False
+        Assert.Strict.AreEqual "3", FieldText(d.ItemAt(0), "version")
+        Assert.Strict.AreEqual "{""name"":""root""}", FieldText(d.ItemAt(0), "tree")
+    End Sub
+
+    [TestCase]
+    Public Sub Binary_AShortOrBrokenMessageIsUnparsed()
+        Dim d As IaCodecDecoder = Decoder(iaChRoot)
+        Dim b() As Byte = U8("abc")
+        Assert.Strict.AreEqual 1&, d.Decode(b, True)
+        Assert.Strict.AreEqual CLng(iaCkUnparsed), d.ItemAt(0).Kind
+        Assert.Strict.IsTrue Len(d.ItemAt(0).ErrorText) > 0
+        Assert.Strict.AreEqual 1&, d.Decode(b, False)
+        Assert.Strict.AreEqual CLng(iaCkUnparsed), d.ItemAt(0).Kind
+        ' Initialize's body must be JSON.
+        Dim a() As Byte = U8("k")
+        Dim bad() As Byte = U8("not json")
+        d.Decode IaCodec.BuildRequest(0, 1, iaShIJAB, 0, 0, a, bad), True
+        Assert.Strict.AreEqual CLng(iaCkUnparsed), d.ItemAt(0).Kind
+    End Sub
+
+    [TestCase]
+    Public Sub QueueJob_ChangesItsLayoutAtBeta1045()
+        Dim a() As Byte = U8("job")
+        Dim b() As Byte = U8("x")
+        Assert.Strict.AreEqual CLng(iaShIJAB), IaCodec.OpShape(iaChRoot, 30)
+        IaCodec.SetBeta 1045
+        Assert.Strict.AreEqual CLng(iaShSeqIJKAB), IaCodec.OpShape(iaChRoot, 30)
+        IaCodec.SetBeta 0
+        Assert.Strict.AreEqual "QueueJob", IaCodec.OpName(iaChRoot, 30)
+        Assert.Strict.AreEqual "", IaCodec.OpName(iaChRoot, 200)
+        Assert.Strict.AreEqual "", IaCodec.OpName(iaChLanguage, 0)
+    End Sub
+
+    [TestCase]
+    Public Sub Language_RequestsNotificationsAndResponses()
+        Dim d As IaCodecDecoder = Decoder(iaChLanguage)
+        d.Decode U8("{""jsonrpc"":""2.0"",""id"":3,""method"":""textDocument/hover""}"), True
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.AreEqual CLng(iaCkJson), it.Kind
+        Assert.Strict.AreEqual "req", it.JsonKindName
+        Assert.Strict.AreEqual "textDocument/hover", it.Name
+        Assert.Strict.AreEqual "3", it.IdText
+        d.Decode U8("{""jsonrpc"":""2.0"",""method"":""textDocument/publishDiagnostics"",""params"":{}}"), False
+        Assert.Strict.AreEqual "notify", d.ItemAt(0).JsonKindName
+        Assert.Strict.AreEqual "-", d.ItemAt(0).IdText
+        d.Decode U8("{""jsonrpc"":""2.0"",""id"":3,""result"":null}"), False
+        Assert.Strict.AreEqual "resp", d.ItemAt(0).JsonKindName
+        d.Decode U8("{""jsonrpc"":""2.0"",""id"":4,""method"":""workspace/configuration""}"), False
+        Assert.Strict.AreEqual "srvreq", d.ItemAt(0).JsonKindName
+    End Sub
+
+    [TestCase]
+    Public Sub Language_ADidChangeV2CarriesTheTextAfterItsJson()
+        Dim doc As IaValue = IaJson.Parse("{""method"":""textDocument/didChangeV2"",""params"":{""contentChanges"":""""}}")
+        Dim frame() As Byte = IaCodec.BuildDidChangeV2(doc, "Sub Main()" & vbLf & "End Sub " & ChrW(&H2014) & " " & ChrW(&HFC))
+        Dim d As IaCodecDecoder = Decoder(iaChLanguage)
+        Assert.Strict.AreEqual 1&, d.Decode(frame, True)
+        Dim it As IaCodecItem = d.ItemAt(0)
+        Assert.Strict.IsTrue it.HasAppended
+        Assert.Strict.AreEqual "Sub Main()" & vbLf & "End Sub " & ChrW(&H2014) & " " & ChrW(&HFC), it.Appended
+        Assert.Strict.AreEqual "textDocument/didChangeV2", it.Name
+        Dim again() As Byte = IaCodec.EncodeItem(it)
+        Assert.Strict.AreEqual IaUtf8.DecodeAll(frame), IaUtf8.DecodeAll(again)
+        Dim bad() As Byte = U8(":99,{}")
+        d.Decode bad, True
+        Assert.Strict.AreEqual CLng(iaCkUnparsed), d.ItemAt(0).Kind
+    End Sub
+
+    [TestCase]
+    Public Sub Debugger_ABatchGivesAnItemForEachEntry()
+        Dim one As String = "{""type"":""event"",""event"":""compilationStarted""}"
+        Dim two As String = "{""type"":""response"",""command"":""doBuild"",""request_seq"":12}"
+        Dim b1() As Byte = U8(one)
+        Dim b2() As Byte = U8(two)
+        Dim n1 As Long = IaCodec.ByteCount(b1)
+        Dim n2 As Long = IaCodec.ByteCount(b2)
+        ' 0xFFEAEAEA, then length and JSON, twice.
+        Dim head() As Byte = Server(&HFFEAEAEA, n1)
+        Dim frame() As Byte
+        ReDim frame(8 + n1 + 4 + n2 - 1)
+        Dim i As Long
+        For i = 0 To 7
+            frame(i) = head(i)
+        Next
+        For i = 0 To n1 - 1
+            frame(8 + i) = b1(i)
+        Next
+        Dim mid4() As Byte = Server(n2, 0)
+        For i = 0 To 3
+            frame(8 + n1 + i) = mid4(i)
+        Next
+        For i = 0 To n2 - 1
+            frame(12 + n1 + i) = b2(i)
+        Next
+        Dim d As IaCodecDecoder = Decoder(iaChDebugger)
+        Assert.Strict.AreEqual 2&, d.Decode(frame, False)
+        Assert.Strict.AreEqual "event", d.ItemAt(0).JsonKindName
+        Assert.Strict.AreEqual "compilationStarted", d.ItemAt(0).Name
+        Assert.Strict.AreEqual "resp", d.ItemAt(1).JsonKindName
+        Assert.Strict.AreEqual "doBuild", d.ItemAt(1).Name
+        Assert.Strict.AreEqual "12", d.ItemAt(1).IdText
+        d.Decode U8("{""type"":""request"",""command"":""doBuild"",""seq"":12}"), True
+        Assert.Strict.AreEqual "req", d.ItemAt(0).JsonKindName
+        Assert.Strict.AreEqual "12", d.ItemAt(0).IdText
+    End Sub
+
+    [TestCase]
+    Public Sub FormImageAndLiveBackup_AreNotDecoded()
+        Dim b() As Byte = U8("anything")
+        Assert.Strict.AreEqual 0&, Decoder(iaChFormImage).Decode(b, False)
+        Assert.Strict.AreEqual 0&, Decoder(iaChLiveBackup).Decode(b, True)
+    End Sub
+End Module

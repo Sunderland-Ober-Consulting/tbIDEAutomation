@@ -1,0 +1,201 @@
+' IaCompilerLink: the compilers and connections a transport tells it of, the contract's checks,
+' and holding messages from the compiler (spec/DESIGN.md section 12; SPEC.md section 5.17).
+
+' A transport that holds on the channels it is told to, and records what it is asked to release.
+Class FakeCompilerFeed
+    Implements IaCompilerFeed
+
+    Public Released As New Collection
+    Private mHolds(0 To 5) As Boolean
+
+    Public Sub HoldOn(ByVal channel As IaChannel)
+        mHolds(channel) = True
+    End Sub
+
+    Private Function IaCompilerFeed_CanHold(ByVal channel As IaChannel) As Boolean
+        Return mHolds(channel)
+    End Function
+
+    Private Sub IaCompilerFeed_Release(ByVal handle As Long)
+        Released.Add handle
+    End Sub
+End Class
+
+[TestFixture]
+Module CompilerTests
+    Private mNone() As Byte
+
+    Private Function Bytes(ByVal s As String) As Byte()
+        Return IaUtf8.Encode(s)
+    End Function
+
+    Private Function Link(ByRef feed As FakeCompilerFeed) As IaCompilerLink
+        Set feed = New FakeCompilerFeed
+        Return New IaCompilerLink(feed)
+    End Function
+
+    [TestCase]
+    Public Sub Channels_HaveTheirNames()
+        Assert.Strict.AreEqual "root", IaChannelName(iaChRoot)
+        Assert.Strict.AreEqual "liveBackup", IaChannelName(iaChLiveBackup)
+        Assert.Strict.AreEqual 3&, IaChannelOf("language")
+        Assert.Strict.AreEqual -1&, IaChannelOf("Language")
+    End Sub
+
+    [TestCase]
+    Public Sub Compilers_AreKeptInTheOrderTheyStarted()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        Dim found As Boolean
+        l.MainPid found
+        Assert.Strict.IsFalse found
+        l.CompilerStarted 10, 100, True
+        l.CompilerStarted 11, 200, False
+        Assert.Strict.AreEqual 100&, l.MainPid(found)
+        Assert.Strict.IsTrue found
+        l.CompilerStarted 12, 300, True
+        Assert.Strict.AreEqual 300&, l.MainPid(found)
+        l.CompilerEnded 13, 300, False, "it exited after its last connection closed"
+        Assert.Strict.AreEqual 100&, l.MainPid(found)
+        Assert.Strict.IsFalse l.Running(300)
+        Assert.Strict.IsTrue l.Running(200)
+        Assert.Strict.AreEqual "[{""pid"":100,""main"":true,""running"":true},{""pid"":200,""main"":false,""running"":true}," & _
+            "{""pid"":300,""main"":true,""running"":false,""requested"":false,""why"":""it exited after its last connection closed""}]", _
+            IaJson.Serialize(l.Compilers())
+        ' A pid the system gives again is a new compiler.
+        l.CompilerStarted 14, 300, True
+        Assert.Strict.IsTrue l.Running(300)
+        Assert.Strict.AreEqual 300&, l.MainPid(found)
+    End Sub
+
+    [TestCase]
+    Public Sub Connections_CountTheirMessages()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        l.CompilerStarted 0, 100, True
+        l.Opened 1, 7, 100, iaChRoot
+        l.Opened 1, 8, 100, iaChLanguage
+        l.FromIde 2, 7, Bytes("a"), 1
+        Assert.Strict.AreEqual 0&, l.FromCompiler(3, 7, Bytes("b"), 1)
+        l.FromCompiler 3, 7, Bytes("c"), 1
+        l.Skipped 4, 8, True, 100000
+        Assert.Strict.AreEqual "[{""conn"":7,""pid"":100,""channel"":""root"",""fromIde"":1,""fromCompiler"":2,""skipped"":0,""held"":0}," & _
+            "{""conn"":8,""pid"":100,""channel"":""language"",""fromIde"":0,""fromCompiler"":0,""skipped"":1,""held"":0}]", _
+            IaJson.Serialize(l.Connections())
+        l.Closed 5, 7
+        Assert.Strict.AreEqual 1&, l.Connections().Count
+        ' A number is the transport's to use again once its connection has closed.
+        l.Opened 6, 7, 100, iaChFs
+        Assert.Strict.AreEqual 2&, l.Connections().Count
+    End Sub
+
+    [TestCase]
+    Public Sub Contract_ABrokenCallRaises()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        Dim raised As Long
+        On Error Resume Next
+        l.Opened 0, 1, 100, iaChRoot      ' no such compiler
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.CompilerStarted 0, 100, True
+        l.CompilerStarted 0, 100, True    ' started already
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.Opened 0, 0, 100, iaChRoot      ' conn 0
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.Opened 0, 1, 100, 6             ' no channel 6
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.Opened 0, 1, 100, iaChRoot
+        l.Opened 0, 1, 100, iaChFs        ' open already
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.FromIde 0, 2, mNone, 0          ' no such connection
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        l.CompilerEnded 0, 999, False, "" ' no such compiler
+        If Err.Number <> 0 Then raised = raised + 1
+        Err.Clear
+        On Error GoTo 0
+        Assert.Strict.AreEqual 7&, raised
+    End Sub
+
+    [TestCase]
+    Public Sub Order_OfClosesAndEndsIsFree()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        ' A compiler that died: its connections close first.
+        l.CompilerStarted 0, 100, True
+        l.Opened 0, 1, 100, iaChRoot
+        l.Closed 1, 1
+        l.CompilerEnded 2, 100, False, "exited after its last connection closed"
+        ' One the IDE ended: it ends first, and its connections close after.
+        l.CompilerStarted 3, 200, True
+        l.Opened 3, 2, 200, iaChRoot
+        l.CompilerEnded 4, 200, True, "the page ended it"
+        l.FromCompiler 5, 2, mNone, 0
+        l.Closed 6, 2
+        Assert.Strict.AreEqual 0&, l.Connections().Count
+        Assert.Strict.IsFalse l.Running(200)
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_TakesTheNextMessagesOfItsChannel()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        feed.HoldOn iaChLanguage
+        l.CompilerStarted 0, 100, True
+        l.Opened 0, 1, 100, iaChFs
+        l.Opened 0, 2, 100, iaChLanguage
+        Assert.Strict.IsTrue l.HoldNext(iaChLanguage, 2)
+        Assert.Strict.AreEqual 0&, l.FromCompiler(1, 1, Bytes("fs"), 2)
+        Dim h1 As Long = l.FromCompiler(1, 2, Bytes("one"), 3)
+        Dim h2 As Long = l.FromCompiler(1, 2, Bytes("two"), 3)
+        Assert.Strict.AreEqual 0&, l.FromCompiler(1, 2, Bytes("three"), 5)
+        Assert.Strict.IsTrue h1 <> 0
+        Assert.Strict.IsTrue h2 <> 0 And h2 <> h1
+        Assert.Strict.AreEqual 2&, l.HeldCount
+        Assert.Strict.AreEqual 2&, l.ReleaseAll()
+        Assert.Strict.AreEqual 2&, feed.Released.Count
+        Assert.Strict.AreEqual h1, CLng(feed.Released(1))
+        Assert.Strict.AreEqual h2, CLng(feed.Released(2))
+        Assert.Strict.AreEqual 0&, l.HeldCount
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_IsRefusedWhereTheTransportCannotHold()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        feed.HoldOn iaChLanguage
+        Assert.Strict.IsFalse l.HoldNext(iaChRoot, 1)
+        l.CompilerStarted 0, 100, True
+        l.Opened 0, 1, 100, iaChRoot
+        Assert.Strict.AreEqual 0&, l.FromCompiler(1, 1, Bytes("x"), 1)
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_OfAConnectionThatClosesIsForgotten()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Link(feed)
+        feed.HoldOn iaChLanguage
+        l.CompilerStarted 0, 100, True
+        l.Opened 0, 1, 100, iaChLanguage
+        l.Opened 0, 2, 100, iaChLanguage
+        l.HoldNext iaChLanguage, 5
+        l.FromCompiler 1, 1, Bytes("a"), 1
+        Dim kept As Long = l.FromCompiler(1, 2, Bytes("b"), 1)
+        l.Closed 2, 1
+        Assert.Strict.AreEqual 1&, l.HeldCount
+        Assert.Strict.AreEqual 1&, l.ReleaseAll()
+        Assert.Strict.AreEqual kept, CLng(feed.Released(1))
+        ' The holds not used went with the release.
+        Assert.Strict.AreEqual 0&, l.FromCompiler(3, 2, Bytes("c"), 1)
+    End Sub
+
+    [TestCase]
+    Public Sub Version_IsTheLibrarysOwn()
+        Assert.Strict.AreEqual CStr(IaLibraryMajor) & "." & CStr(IaLibraryMinor) & "." & CStr(IaLibraryPatch), IaLibraryVersion
+    End Sub
+End Module

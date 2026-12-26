@@ -55,6 +55,8 @@ Module IaPipeWorker
     Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
     Private Declare PtrSafe Function CreateThread Lib "kernel32" (ByVal lpThreadAttributes As LongPtr, ByVal dwStackSize As LongPtr, ByVal lpStartAddress As LongPtr, ByVal lpParameter As LongPtr, ByVal dwCreationFlags As Long, ByRef lpThreadId As Long) As LongPtr
     Private Declare PtrSafe Function GetTickCount Lib "kernel32" () As Long
+    Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function PostMessageW Lib "user32" (ByVal hWnd As LongPtr, ByVal msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
 
     ' ---- what the worker calls, resolved on the UI thread -------------------------------------
     Private Delegate Function PwIoProc (ByVal h As LongPtr, ByVal buf As LongPtr, ByVal n As Long, ByVal done As LongPtr, ByVal ov As LongPtr) As Long
@@ -68,6 +70,7 @@ Module IaPipeWorker
     Private Delegate Function PwFreeProc (ByVal heap As LongPtr, ByVal flags As Long, ByVal p As LongPtr) As Long
     Private Delegate Sub PwPtrSub (ByVal p As LongPtr)
     Private Delegate Sub PwMoveProc (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+    Private Delegate Function PwPostProc (ByVal hWnd As LongPtr, ByVal msg As Long, ByVal wParam As LongPtr, ByVal lParam As LongPtr) As Long
 
     Private R_Read As PwIoProc
     Private R_Write As PwIoProc
@@ -87,6 +90,7 @@ Module IaPipeWorker
     Private R_Enter As PwPtrSub
     Private R_Leave As PwPtrSub
     Private R_Move As PwMoveProc
+    Private R_Post As PwPostProc
     Private mResolved As Boolean
 
     ' ---- sizes and codes ---------------------------------------------------------------------
@@ -150,6 +154,11 @@ Module IaPipeWorker
     Private wState(0 To SLOTS - 1) As LongPtr      ' the ide view's members without braces, UTF-8
     Private wStateLen(0 To SLOTS - 1) As Long
     Private wPending(0 To SLOTS - 1) As Long
+    ' The window the worker posts a message to when blocks wait for the UI thread, and whether
+    ' that message is posted and not yet followed by IaPwWoken (IaPipeHost.WakeWith).
+    Private wWakeHwnd(0 To SLOTS - 1) As LongPtr
+    Private wWakeMsg(0 To SLOTS - 1) As Long
+    Private wWakePosted(0 To SLOTS - 1) As Long
     Private rLine(0 To SLOTS * RECS - 1) As Long
     Private rState(0 To SLOTS * RECS - 1) As Long
     Private rDeadline(0 To SLOTS * RECS - 1) As Long
@@ -231,6 +240,7 @@ Module IaPipeWorker
         R_Enter = CType(Of PwPtrSub)(GetProcAddress(k, "EnterCriticalSection"))
         R_Leave = CType(Of PwPtrSub)(GetProcAddress(k, "LeaveCriticalSection"))
         R_Move = CType(Of PwMoveProc)(GetProcAddress(k, "RtlMoveMemory"))
+        R_Post = CType(Of PwPostProc)(GetProcAddress(LoadLibraryW(StrPtr("user32.dll")), "PostMessageW"))
         mHeap = GetProcessHeap()
         mPtr = LenB(Of LongPtr)
         Dim parts As Variant = Array("{""id"":", ",""result"":{""responsive"":", "true", "false", _
@@ -285,6 +295,9 @@ Module IaPipeWorker
         wState(s) = 0
         wStateLen(s) = 0
         wPending(s) = 0
+        wWakeHwnd(s) = 0
+        wWakeMsg(s) = 0
+        wWakePosted(s) = 0
         wConfigured(s) = 0
         wLastPump(s) = GetTickCount()
         wGen(s) = 0
@@ -373,6 +386,33 @@ Module IaPipeWorker
     Public Function IaPwInEvent(ByVal s As Long) As LongPtr
         Return wEvIn(s)
     End Function
+
+    ' From now on the worker posts msg to hWnd when blocks wait for the UI thread, once until
+    ' IaPwWoken; hWnd 0 stops it. Posts at once when blocks wait already.
+    Public Sub IaPwWakeWith(ByVal s As Long, ByVal hWnd As LongPtr, ByVal msg As Long)
+        EnterCriticalSection wCs(s)
+        wWakeHwnd(s) = hWnd
+        wWakeMsg(s) = msg
+        wWakePosted(s) = 0
+        If hWnd <> 0 And wInHead(s) <> 0 Then
+            wWakePosted(s) = 1
+            PostMessageW hWnd, msg, 0, 0
+        End If
+        LeaveCriticalSection wCs(s)
+    End Sub
+
+    ' The UI thread has taken what it will take for now: a message is posted again when blocks
+    ' are still waiting, and else the worker posts the next one.
+    Public Sub IaPwWoken(ByVal s As Long)
+        EnterCriticalSection wCs(s)
+        If wWakeHwnd(s) <> 0 And wInHead(s) <> 0 Then
+            wWakePosted(s) = 1
+            PostMessageW wWakeHwnd(s), wWakeMsg(s), 0, 0
+        Else
+            wWakePosted(s) = 0
+        End If
+        LeaveCriticalSection wCs(s)
+    End Sub
 
     ' The UI thread is in its loop: ide.get is answered responsive for a second.
     Public Sub IaPwAlive(ByVal s As Long, ByVal configured As Boolean)
@@ -761,6 +801,10 @@ Module IaPipeWorker
         wInTail(s) = node
         wInBytes(s) = wInBytes(s) + n
         R_SetEvent wEvIn(s)
+        If wWakeHwnd(s) <> 0 And wWakePosted(s) = 0 Then
+            wWakePosted(s) = 1
+            R_Post wWakeHwnd(s), wWakeMsg(s), 0, 0
+        End If
         R_Leave wCs(s)
     End Sub
 
@@ -1158,8 +1202,8 @@ Class IaPipeHost
     Private Const SE_KERNEL_OBJECT As Long = 6
     Private Const DACL_SECURITY_INFORMATION As Long = 4
     Private Const READ_BYTES As Long = 65536
-    ' What Pump takes in one call at most, so that the host's loop gets its turn (SPEC.md
-    ' section 7, rule 5).
+    ' What Pump takes in one call at most, by default, so that the host's loop gets its turn
+    ' (SPEC.md section 7, rule 5).
     Private Const SLICE_MS As Long = 50
 
     Private mServer As IaServer
@@ -1171,10 +1215,14 @@ Class IaPipeHost
     Private mClientWaitMs As Long
     Private mPublished As String
     Private mVisitors As Long
+    Private mWakeHwnd As LongPtr
+    Private mWakeMsg As Long
+    Private mSliceMs As Long
 
     Public Sub New()
         mSlot = -1
         mClientWaitMs = 20000
+        mSliceMs = SLICE_MS
     End Sub
 
     Private Sub Class_Terminate()
@@ -1201,6 +1249,18 @@ Class IaPipeHost
         mClientWaitMs = value
     End Property
 
+    ' The most work one Pump does, in milliseconds: 50 by default, at least 1. A host whose loop
+    ' also serves sockets that should not wait long (tblaunch's relay) sets it lower; Pump then
+    ' leaves the rest for its next call, and posts the wake message again (WakeWith).
+    Public Property Get SliceMs() As Long
+        Return mSliceMs
+    End Property
+
+    Public Property Let SliceMs(ByVal value As Long)
+        If value < 1 Or value > SLICE_MS Then Err.Raise 5, "IaPipeHost.SliceMs", "the slice must be from 1 to " & SLICE_MS & " ms"
+        mSliceMs = value
+    End Property
+
     Public Property Get State() As IaPipeState
         Return mState
     End Property
@@ -1209,6 +1269,16 @@ Class IaPipeHost
     Public Property Get Visitors() As Long
         Return mVisitors
     End Property
+
+    ' Has the pipe's thread post msg to hWnd (wParam and lParam 0) when something waits for Pump,
+    ' for a host whose loop is a window's: one message, and the next only after Pump has run.
+    ' Pump posts it again itself when it leaves something for later. hWnd 0 stops it. Call it
+    ' before Open or after; the host still calls Pump at least once a second (see Pump).
+    Public Sub WakeWith(ByVal hWnd As LongPtr, ByVal msg As Long)
+        mWakeHwnd = hWnd
+        mWakeMsg = msg
+        If mSlot >= 0 Then IaPipeWorker.IaPwWakeWith mSlot, hWnd, msg
+    End Sub
 
     ' Set while what the client sent waits for Pump: for a host that waits in
     ' MsgWaitForMultipleObjects.
@@ -1266,6 +1336,7 @@ Class IaPipeHost
             Return False
         End If
         mSlot = slot
+        If mWakeHwnd <> 0 Then IaPipeWorker.IaPwWakeWith mSlot, mWakeHwnd, mWakeMsg
         Return True
     End Function
 
@@ -1286,8 +1357,10 @@ Class IaPipeHost
 
     ' Takes what the pipe's thread has handed over: the client's arrival, what it sent, its
     ' going; then the server's timeouts, and publishes the ide view for the thread. Waits up to
-    ' waitMs for something to arrive first. The host calls it from its loop, often: a second
-    ' without a call makes ide.get answer responsive false.
+    ' waitMs for something to arrive first. The host calls it on each wake (ReadEvent set, or
+    ' the message of WakeWith) and, between wakes, at least once a second, from a timer of 250 ms
+    ' or so: a second without a call makes ide.get answer responsive false. It takes at most
+    ' SliceMs of work (SPEC.md section 7, rule 5) and leaves the rest for its next call.
     Public Function Pump(Optional ByVal waitMs As Long = 0) As IaPipeState
         If mSlot < 0 Then Return mState
         If mState = iaPipeEnded Or mState = iaPipeNoClient Then Return mState
@@ -1297,7 +1370,7 @@ Class IaPipeHost
         Dim data() As Byte
         Dim count As Long
         Dim gen As Long
-        Do While GetTickCount() - started < SLICE_MS
+        Do While GetTickCount() - started < mSliceMs
             If Not IaPipeWorker.IaPwTake(mSlot, kind, data, count, gen) Then Exit Do
             Select Case kind
                 Case IaPipeWorker.IaPwInOpen
@@ -1336,6 +1409,7 @@ Class IaPipeHost
             End If
         End If
         If mSlot >= 0 And Not mServer Is Nothing Then IaPipeWorker.IaPwAlive mSlot, mServer.Configured
+        If mSlot >= 0 Then IaPipeWorker.IaPwWoken mSlot
         If mState = iaPipeEnded Or mState = iaPipeNoClient Then
             IaPipeWorker.IaPwStop mSlot
             mSlot = -1
