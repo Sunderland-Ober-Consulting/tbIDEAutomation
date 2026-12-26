@@ -112,6 +112,26 @@ documentation repository's `ide-automation` branch, where the design was done.
   documentation repository do: a repository can hold a submodule only of its own object format,
   and history can be fetched from any of them directly.
 
+## Versions and tags
+
+- **The repository's version follows semantic versioning, and is not the protocol's version.**
+  The protocol's version is in `spec/SPEC.md` and changes only when the protocol does. The
+  repository's version covers what other projects take from here: the library's interface, the
+  backend interface, and the conformance suite. Each tag's message names the protocol version it
+  carries, so that `0.1.0` is not read as protocol 0.1.
+- **0.x promises no stability**, while the specification is unpublished. In 0.x, the minor version
+  goes up for anything a consumer has to adapt to (a changed call, a changed backend interface, a
+  new requirement of the suite); the patch version goes up for fixes, and for wording of the
+  specification that changes no behaviour.
+- **`1.0.0` is the release of stage 6**, when the specification is published and goes to Wayne.
+- **A tag is a bare version, such as `0.1.0`**, with no `v`, as tbLauncher's `57.1.1` is, so that
+  a pin reads the same in every repository. It is an annotated tag, so that it has a date and a
+  one-line message.
+- **A tag goes on a commit of `main`, and is pushed with that commit or after it.** Nothing refers
+  to a tag until it is on `origin`.
+- **The owner decides.** A session proposes a version when a change calls for one, and tags only on
+  the owner's word. Pushing a tag is the owner's, as pushing a commit is.
+
 ## Stages
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
