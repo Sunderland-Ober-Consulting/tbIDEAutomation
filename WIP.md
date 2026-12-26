@@ -166,8 +166,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   one-line message.
 - **A tag goes on a commit of `main`, and is pushed with that commit or after it.** Nothing refers
   to a tag until it is on `origin`.
-- **The owner decides.** A session proposes a version when a change calls for one, and tags only on
-  the owner's word. Pushing a tag is the owner's, as pushing a commit is.
+- **The session tags; the owner pushes** (owner, 2026-12-26). A session puts the tag on each
+  commit whose version (`IaLibrary.twin` and `Settings`) is one no tag has yet, as soon as the
+  commit is made, and says so. Pushing tags and branches to `origin` is the owner's, as pushing a
+  commit is.
 
 ## Stages
 
