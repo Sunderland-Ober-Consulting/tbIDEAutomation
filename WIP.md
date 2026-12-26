@@ -114,7 +114,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   is in `LOCAL.md`, which git ignores and `CLAUDE.md` also imports. A checkout's path never goes
   into a committed file.
 - **tbLauncher is a submodule at `ext/tbLauncher`**, from its GitHub origin, pinned at its tag
-  `57.1.1`. A new checkout runs `git submodule update --init`. The pin is always a tag the owner
+  `58.0`. A new checkout runs `git submodule update --init`. The pin is always a tag the owner
   names, never a branch, so that a build here names the tblaunch it used. The submodule is
   read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
   here on the owner's word.
@@ -161,7 +161,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   (`IaLibraryVersion`, with the package's `Settings` in step). Between tags it names the version
   the next tag is to carry, so that a program compiling the sources in can check what it has. A tag
   goes only on a commit where the two agree with the tag's name.
-- **A tag is a bare version, such as `0.1.0`**, with no `v`, as tbLauncher's `57.1.1` is, so that
+- **A tag is a bare version, such as `0.1.0`**, with no `v`, as tbLauncher's `58.0` is, so that
   a pin reads the same in every repository. It is an annotated tag, so that it has a date and a
   one-line message.
 - **A tag goes on a commit of `main`, and is pushed with that commit or after it.** Nothing refers

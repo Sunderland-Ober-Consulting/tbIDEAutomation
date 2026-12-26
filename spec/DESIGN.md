@@ -1065,7 +1065,14 @@ only after `Pump` has run. Between wakes the host still calls `Pump` at least on
 timer of 250 ms or so, because a second without a call makes `ide.get` answer `responsive: false`.
 `Pump` takes at most `SliceMs` of work per call (SPEC.md section 7, rule 5), 50 ms unless the host
 sets it lower, and posts the message again when it leaves work for later. tblaunch's loop also
-serves the relay's sockets, so it sets 10 to 15 ms. No timer under 100 ms is needed.
+serves the relay's sockets, so it sets 10 to 15 ms. The pipe needs no timer under 100 ms.
+
+`IaCompilerLink` needs one while a compile waits for its settle. It says when it wants
+`Tick` next (`DueMs`): every 5 ms while a compile waits, at once while the transport has bytes
+from the compiler unread, and never otherwise. Each check asks the transport two questions
+through `IaCompilerFeed`: whether every thread of the compiler is waiting (`IdleState`, which
+`IaCompilerIdle` answers from the pid), and how many bytes it holds unread (`Unread`). The
+rule is tblaunch's settle, ported unchanged (`IaSettle.twin`).
 
 The library's sources are at `src/tbIDEAutomation/Sources` in a checkout, and `IaLibrary.twin`
 there holds the library's version (`IaLibraryVersion`), apart from the protocol's version.

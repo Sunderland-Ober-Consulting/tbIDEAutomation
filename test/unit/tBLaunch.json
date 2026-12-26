@@ -47,6 +47,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaCodec.twin",
       "Sources/Library/IaCodec.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaSettle.twin",
+      "Sources/Library/IaSettle.twin"
     ]
   ]
 }

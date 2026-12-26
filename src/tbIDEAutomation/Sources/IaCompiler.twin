@@ -46,10 +46,30 @@
 '   message and passes the close on: the IDE never sees that message. The link forgets it when it
 '   is told Closed.
 '
-' What the link makes of the messages (the compile rounds, the tap, the edit versions, SPEC.md
-' sections 5.8, 5.9 and 6) comes from IaCodec, the channels' decoder, which the link does not use
-' yet. Until then the link keeps the compilers, the connections and their counts, and holds by
-' channel.
+' Decoding. Each connection of root, fs, debugger and language has an IaCodecDecoder; formImage
+' and liveBackup are counted, not decoded. An error in the link's own handling of a message is
+' counted on its connection, and after five a connection is not decoded any more: nothing of it
+' reaches the transport, which only the contract's checks above raise to.
+'
+' The compile rounds (SPEC.md section 5.9). The link follows the newest main compiler, and feeds
+' an IaCompileRule (IaSettle.twin) from its traffic: fs DownloadFolderStructure's reply,
+' debugger compilationStarted, language textDocument/publishDiagnostics. A round begins with the
+' first compilationStarted after the last settle (compile.started), is done when every source has
+' published, and ends when it settles (compile.ended, with the rows as they are then, since the
+' compiler can publish a file again after the round is done). The settle is checked in Tick,
+' which the host calls at DueMs: every 5 ms while a round waits for it, asking the transport
+' IdleState and Unread. seq counts the rounds of one compiler process from 1. A round of a
+' compiler that ends, or whose connections have all closed, does not end; a round whose
+' connections open again goes on to its settle. The events are raised before the IDE sees the
+' message, since FromCompiler comes first.
+'
+' Holding (SPEC.md section 5.17). HoldMethod holds the next answers of a method (the opcode's
+' name on root and fs, the request's method on language, the command on debugger), raising
+' test.responseHeld; HoldNext holds the next messages of a channel, whatever they are. A held
+' message is still decoded at once: the rounds count it when it comes, not when it is released.
+'
+' Not yet: the tap (compiler.request and compiler.response), the edit versions and
+' language.pending (SPEC.md section 5.8), compiler.licence and compiler.services.
 
 Module IaCompiler
     ' The compiler's channels: root, then the order of the Initialize reply's ports.
@@ -103,10 +123,27 @@ Class IaCompilerFeed
     ' handle, never for a connection that has closed.
     Public Sub Release(ByVal handle As Long)
     End Sub
+
+    ' Whether every thread of the compiler is waiting, now. A transport that knows the pid
+    ' answers IaCompilerIdle.IdleState(pid); one that does not (pid 0, a compiler the client
+    ' provides) answers iaIdleUnknown, and the settle falls back on its quiet time.
+    Public Function IdleState(ByVal pid As Long) As IaIdleState
+        Return iaIdleUnknown
+    End Function
+
+    ' How many bytes the compiler has sent on its connections that the transport has received and
+    ' not yet given the link: in its sockets' buffers, or read and not yet whole. A transport
+    ' that cannot tell answers 0.
+    Public Function Unread(ByVal pid As Long) As Long
+    End Function
 End Class
 
 [COMCreatable(False)]
 Class IaCompilerLink
+    Private Const MAX_FAILURES As Long = 5      ' decode failures on a connection before it is not decoded any more
+    Private Const MAX_REQUESTS As Long = 10000  ' language requests waiting for their answer, per connection
+    Private Const MAX_KEPT As Long = 4096       ' publishes kept after a settle, for the next round
+
     Private mFeed As IaCompilerFeed
     Private mServer As IaServer
 
@@ -119,9 +156,26 @@ Class IaCompilerLink
 
     ' The holds asked for and not yet used, per channel.
     Private mHoldCount(0 To IaChannelCount - 1) As Long
+    ' The holds by method not yet used: IaLinkHold.
+    Private mMethodHolds As Collection
     ' The messages held, in order: Array(handle, conn).
     Private mHeld As Collection
     Private mNextHandle As Long
+
+    ' The compile rounds, of the compiler followed: the newest main one.
+    Private mFollowing As Boolean
+    Private mFollow As Long
+    Private mRule As IaCompileRule
+    Private mTree As IaValue
+    Private mSeq As Long
+    Private mInRound As Boolean
+    Private mSettled As Boolean
+    Private mRoundMs As Double
+    Private mKept As Collection         ' Array(uri, params): publishes read since the settle
+    Private mDueMs As Double            ' when Tick checks the settle next; -1 when it need not
+    Private mLast As IaValue            ' {seq, counts, ms} of the latest compile.ended, or Nothing
+    Private mLastEndedMs As Double
+    Private mLastHow As IaSettleState
 
     Public Sub New(ByVal feed As IaCompilerFeed)
         Set mFeed = feed
@@ -129,6 +183,11 @@ Class IaCompilerLink
         Set mOrder = New Collection
         Set mConns = New Collection
         Set mHeld = New Collection
+        Set mMethodHolds = New Collection
+        Set mRule = New IaCompileRule
+        Set mKept = New Collection
+        mDueMs = -1
+        mLastEndedMs = -1
     End Sub
 
     ' Where the link's events go. Set it to Nothing when the connection ends.
@@ -139,7 +198,8 @@ Class IaCompilerLink
     ' ---- what the transport tells -------------------------------------------------------------
 
     ' A compiler process started. pid is 0 for a compiler the client provides, whose process the
-    ' IDE does not know. isMain is false for a compiler the IDE starts beside its main one.
+    ' IDE does not know. isMain is false for a compiler the IDE starts beside its main one. A
+    ' main compiler is followed from now on: its rounds are the compile events.
     Public Sub CompilerStarted(ByVal nowMs As Double, ByVal pid As Long, ByVal isMain As Boolean)
         Dim k As String = "p" & pid
         If Has(mCompilers, k) Then
@@ -149,11 +209,12 @@ Class IaCompilerLink
         End If
         mCompilers.Add Array(pid, isMain, nowMs, -1#, False, ""), k
         mOrder.Add pid
+        If isMain Then Follow pid
     End Sub
 
     ' A compiler process ended. requested is true when the IDE ended it (a restart, a change of
     ' target, its exit), false when it ended on its own. why is the transport's account, for the
-    ' log.
+    ' log. A round of the followed compiler that has not ended never does.
     Public Sub CompilerEnded(ByVal nowMs As Double, ByVal pid As Long, ByVal requested As Boolean, ByVal why As String)
         Dim k As String = "p" & pid
         If Not Has(mCompilers, k) Then Err.Raise 5, "IaCompilerLink.CompilerEnded", "no compiler " & pid & " has started"
@@ -164,6 +225,11 @@ Class IaCompilerLink
         c(5) = why
         mCompilers.Remove k
         mCompilers.Add c, k
+        If mFollowing And pid = mFollow Then
+            mFollowing = False
+            mInRound = False
+            mDueMs = -1
+        End If
     End Sub
 
     ' A connection of the IDE to a compiler's channel opened. conn is the transport's number for
@@ -178,7 +244,14 @@ Class IaCompilerLink
         x.Pid = pid
         x.Channel = channel
         x.OpenedMs = nowMs
+        Set x.Requests = New Collection
+        If channel <> iaChFormImage And channel <> iaChLiveBackup Then
+            Set x.Decoder = New IaCodecDecoder
+            x.Decoder.Init channel
+        End If
         mConns.Add x, "c" & conn
+        ' a round that was done and lost its connections goes on to its settle
+        If Followed(pid) And mDueMs < 0 And mRule.Done And Not mSettled And mInRound Then mDueMs = nowMs
     End Sub
 
     ' The connection closed, from either end. Its held messages are gone.
@@ -199,6 +272,19 @@ Class IaCompilerLink
         Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.FromIde")
         x.FromIde = x.FromIde + 1
         x.LastMs = nowMs
+        Dim n As Long = Decode(x, bytes, count, True)
+        If n = 0 Then Exit Sub
+        Dim i As Long
+        Dim it As IaCodecItem
+        On Error GoTo Failed
+        For i = 0 To n - 1
+            Set it = x.Decoder.ItemAt(i)
+            If it.Channel = iaChLanguage And it.Kind = iaCkJson And it.JsonKindName = "req" Then NoteRequest x, it
+        Next
+        x.Decoder.Clear
+        Exit Sub
+    Failed:
+        Failure x
     End Sub
 
     ' A whole message from the compiler to the IDE, not sent yet. 0: send it now. Any other value
@@ -207,13 +293,51 @@ Class IaCompilerLink
         Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.FromCompiler")
         x.FromCompiler = x.FromCompiler + 1
         x.LastMs = nowMs
-        If mHoldCount(x.Channel) <= 0 Then Return 0
-        If Not mFeed.CanHold(x.Channel) Then Return 0
-        mHoldCount(x.Channel) = mHoldCount(x.Channel) - 1
+        Dim hold As Boolean
+        Dim heldId As IaValue
+        Dim heldMethod As String
+        Dim n As Long = Decode(x, bytes, count, False)
+        If n > 0 Then
+            Dim i As Long
+            Dim it As IaCodecItem
+            Dim method As String
+            Dim isAnswer As Boolean
+            On Error GoTo Failed
+            For i = 0 To n - 1
+                Set it = x.Decoder.ItemAt(i)
+                method = AnswerMethod(x, it, isAnswer)
+                If isAnswer And Not hold Then
+                    If TakeMethodHold(x.Channel, method) Then
+                        hold = True
+                        Set heldId = AnswerId(it)
+                        heldMethod = method
+                    End If
+                End If
+                If Followed(x.Pid) Then OnItem nowMs, it
+            Next
+            x.Decoder.Clear
+            On Error GoTo 0
+        End If
+    Decided:
+        If Not hold Then
+            If mHoldCount(x.Channel) <= 0 Then Return 0
+            If Not mFeed.CanHold(x.Channel) Then Return 0
+            mHoldCount(x.Channel) = mHoldCount(x.Channel) - 1
+        End If
         mNextHandle = mNextHandle + 1
         mHeld.Add Array(mNextHandle, conn)
         x.Held = x.Held + 1
+        If Len(heldMethod) > 0 Then
+            Dim p As IaValue = IaJson.NewObject()
+            p.SetMember "channel", IaJson.NewString(IaChannelName(x.Channel))
+            p.SetMember "id", heldId
+            p.SetMember "method", IaJson.NewString(heldMethod)
+            Emit "test.responseHeld", p
+        End If
         Return mNextHandle
+    Failed:
+        Failure x
+        Resume Decided
     End Function
 
     ' A message the transport passed without handing it over whole: only its length is known.
@@ -221,6 +345,40 @@ Class IaCompilerLink
         Dim x As IaLinkConn = Conn_(conn, "IaCompilerLink.Skipped")
         x.Skipped = x.Skipped + 1
         x.LastMs = nowMs
+    End Sub
+
+    ' ---- the settle ---------------------------------------------------------------------------
+
+    ' When the link wants Tick next, in the clock's milliseconds; -1 when it does not. While a
+    ' compile waits for its settle that is every iaSettleCheckMs, and at once while the
+    ' transport has bytes unread.
+    Public Property Get DueMs() As Double
+        Return mDueMs
+    End Property
+
+    ' Checks the settle when it is due. The host calls it at DueMs or later, on the thread that
+    ' calls the rest of the link.
+    Public Sub Tick(ByVal nowMs As Double)
+        If mDueMs < 0 Or nowMs < mDueMs Then Exit Sub
+        If Not mFollowing Or mSettled Or Not mInRound Or Not mRule.Done Then
+            mDueMs = -1
+            Exit Sub
+        End If
+        ' a compiler whose connections have all closed does not settle until one opens again
+        If OpenCount(mFollow) = 0 Then
+            mDueMs = -1
+            Exit Sub
+        End If
+        ' the compiler's state first, then what is unread: what an idle compiler sent is in the
+        ' transport by then
+        Dim idle As IaIdleState = mFeed.IdleState(mFollow)
+        Dim unread As Long = mFeed.Unread(mFollow)
+        Dim st As IaSettleState = mRule.SettleNow(nowMs, idle, unread)
+        If st = iaSettleWait Then
+            If unread > 0 Then mDueMs = nowMs + 1 Else mDueMs = nowMs + iaSettleCheckMs
+            Exit Sub
+        End If
+        Settle nowMs, st
     End Sub
 
     ' ---- holding (test.holdResponse) ----------------------------------------------------------
@@ -231,6 +389,29 @@ Class IaCompilerLink
         If channel < 0 Or channel >= IaChannelCount Then Err.Raise 5, "IaCompilerLink.HoldNext", "no channel " & channel
         If Not mFeed.CanHold(channel) Then Return False
         mHoldCount(channel) = mHoldCount(channel) + count
+        Return True
+    End Function
+
+    ' Holds the next count answers of method from the compiler on channel (test.holdResponse),
+    ' each raising test.responseHeld. method is the opcode's name on root and fs (ProjectBuild,
+    ' DownloadFolderStructure), the request's method on language, and its command on debugger.
+    ' False when the transport cannot hold there.
+    Public Function HoldMethod(ByVal channel As IaChannel, ByVal method As String, ByVal count As Long) As Boolean
+        If channel < 0 Or channel >= IaChannelCount Then Err.Raise 5, "IaCompilerLink.HoldMethod", "no channel " & channel
+        If count < 1 Then Err.Raise 5, "IaCompilerLink.HoldMethod", "count must be 1 or more"
+        If Not mFeed.CanHold(channel) Then Return False
+        Dim h As IaLinkHold
+        For Each h In mMethodHolds
+            If h.Channel = channel And h.Method = method Then
+                h.Remaining = h.Remaining + count
+                Return True
+            End If
+        Next
+        Set h = New IaLinkHold
+        h.Channel = channel
+        h.Method = method
+        h.Remaining = count
+        mMethodHolds.Add h
         Return True
     End Function
 
@@ -246,6 +427,7 @@ Class IaCompilerLink
         For c = 0 To IaChannelCount - 1
             mHoldCount(c) = 0
         Next
+        Set mMethodHolds = New Collection
         Dim n As Long
         Dim h As Variant
         Do While mHeld.Count > 0
@@ -282,6 +464,38 @@ Class IaCompilerLink
         If Not Has(mCompilers, "p" & pid) Then Return False
         Return Not IsEnded(mCompilers("p" & pid))
     End Function
+
+    ' Whether a compile of the followed compiler has started and not ended (the compiler idle
+    ' condition's "no compile is in flight").
+    Public Property Get Compiling() As Boolean
+        Return mFollowing And mInRound
+    End Property
+
+    ' The sequence number of the followed compiler's latest compile, 0 before its first.
+    Public Property Get Seq() As Long
+        Return mSeq
+    End Property
+
+    ' {seq, counts, ms} of the latest compile.ended, for compiler.get's lastCompile; Nothing
+    ' before the first.
+    Public Function LastCompile() As IaValue
+        Return mLast
+    End Function
+
+    ' The clock's time of the latest compile.ended, or -1.
+    Public Property Get LastEndedMs() As Double
+        Return mLastEndedMs
+    End Property
+
+    ' How the latest compile settled: iaSettleIdle, iaSettleQuiet or iaSettleLimit, for a log.
+    Public Property Get LastSettle() As IaSettleState
+        Return mLastHow
+    End Property
+
+    ' The rule of the followed compiler, for a log (PendingText) or a test.
+    Public Property Get Rule() As IaCompileRule
+        Return mRule
+    End Property
 
     ' The compilers the link has been told of, oldest first, as an array of
     ' {pid, main, running, requested?, why?}.
@@ -325,6 +539,342 @@ Class IaCompilerLink
         Return a
     End Function
 
+    ' ---- decoding -----------------------------------------------------------------------------
+
+    ' Decodes a message on its connection; the number of items, 0 when it is not decoded. An
+    ' error in the link's own code is counted, and a connection with MAX_FAILURES of them is not
+    ' decoded any more: the transport never sees it.
+    Private Function Decode(ByVal x As IaLinkConn, ByRef bytes() As Byte, ByVal count As Long, ByVal fromIde As Boolean) As Long
+        If x.Decoder Is Nothing Then Return 0
+        On Error GoTo Failed
+        If count = IaCodec.ByteCount(bytes) Then Return x.Decoder.Decode(bytes, fromIde)
+        Dim part() As Byte = IaCodec.Slice(bytes, 0, count)
+        Return x.Decoder.Decode(part, fromIde)
+    Failed:
+        Failure x
+        Return 0
+    End Function
+
+    Private Sub Failure(ByVal x As IaLinkConn)
+        Err.Clear
+        x.Failures = x.Failures + 1
+        If x.Decoder Is Nothing Then Exit Sub
+        x.Decoder.Clear
+        If x.Failures >= MAX_FAILURES Then Set x.Decoder = Nothing
+    End Sub
+
+    ' A language request from the IDE: its answer carries only its id.
+    Private Sub NoteRequest(ByVal x As IaLinkConn, ByVal it As IaCodecItem)
+        Dim k As String = "i" & it.IdText
+        If Has(x.Requests, k) Then x.Requests.Remove k
+        If x.Requests.Count >= MAX_REQUESTS Then x.Requests.Remove 1
+        x.Requests.Add it.Name, k
+    End Sub
+
+    ' The method an item from the compiler answers, with isAnswer true; "" and false for an item
+    ' that answers nothing (a push, an event, a notification, a request of the compiler's).
+    Private Function AnswerMethod(ByVal x As IaLinkConn, ByVal it As IaCodecItem, ByRef isAnswer As Boolean) As String
+        isAnswer = False
+        If it.Kind = iaCkReply Then
+            isAnswer = True
+            Return it.Name
+        End If
+        If it.Kind <> iaCkJson Or it.JsonKindName <> "resp" Then Return ""
+        isAnswer = True
+        If it.Channel = iaChDebugger Then Return it.Name
+        Dim k As String = "i" & it.IdText
+        If Not Has(x.Requests, k) Then Return ""
+        Dim m As String = x.Requests(k)
+        x.Requests.Remove k
+        Return m
+    End Function
+
+    Private Function AnswerId(ByVal it As IaCodecItem) As IaValue
+        If it.Kind = iaCkReply Then Return IaJson.NewInt(it.RequestId)
+        If it.IdText = "-" Or Len(it.IdText) = 0 Then Return IaJson.NewNull()
+        Dim v As IaValue
+        Dim why As String
+        If IaJson.TryParse(it.IdText, v, why) Then Return v
+        Return IaJson.NewString(it.IdText)
+    End Function
+
+    Private Function TakeMethodHold(ByVal channel As IaChannel, ByVal method As String) As Boolean
+        If Len(method) = 0 Or mMethodHolds.Count = 0 Then Return False
+        Dim i As Long
+        Dim h As IaLinkHold
+        For i = 1 To mMethodHolds.Count
+            Set h = mMethodHolds(i)
+            If h.Channel = channel And h.Method = method Then
+                If Not mFeed.CanHold(channel) Then Return False
+                h.Remaining = h.Remaining - 1
+                If h.Remaining <= 0 Then mMethodHolds.Remove i
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    ' ---- the rounds ---------------------------------------------------------------------------
+
+    Private Function Followed(ByVal pid As Long) As Boolean
+        Return mFollowing And pid = mFollow
+    End Function
+
+    Private Sub Follow(ByVal pid As Long)
+        mFollowing = True
+        mFollow = pid
+        mRule.Clear
+        Set mTree = Nothing
+        mSeq = 0
+        mInRound = False
+        mSettled = False
+        Set mKept = New Collection
+        mDueMs = -1
+    End Sub
+
+    ' An item from the followed compiler.
+    Private Sub OnItem(ByVal nowMs As Double, ByVal it As IaCodecItem)
+        If it.FromClient Then Exit Sub
+        Select Case it.Channel
+            Case iaChFs
+                If it.Kind = iaCkReply And it.Op = 0 And it.Code = 0 Then OnTree nowMs, it
+            Case iaChDebugger
+                If it.Kind = iaCkJson And it.JsonKindName = "event" And it.Name = "compilationStarted" Then
+                    Dim idText As String = "null"
+                    Dim body As IaValue = it.JsonDoc.Member("body")
+                    If Not body Is Nothing Then
+                        If body.Kind = iaObject Then
+                            Dim cid As IaValue = body.Member("compileId")
+                            If Not cid Is Nothing Then idText = IaJson.Serialize(cid)
+                        End If
+                    End If
+                    OnStarted nowMs, idText
+                End If
+            Case iaChLanguage
+                If it.Kind = iaCkJson And it.JsonKindName = "notify" And it.Name = "textDocument/publishDiagnostics" Then
+                    Dim p As IaValue = it.JsonDoc.Member("params")
+                    If p Is Nothing Then Exit Sub
+                    If p.Kind <> iaObject Then Exit Sub
+                    Dim u As IaValue = p.Member("uri")
+                    If u Is Nothing Then Exit Sub
+                    If u.Kind <> iaString Then Exit Sub
+                    OnPublished nowMs, u.StrValue, p
+                End If
+        End Select
+    End Sub
+
+    ' fs DownloadFolderStructure's reply: an i64 version, then the tree as JSON, which the codec
+    ' gives as the field "tree".
+    Private Sub OnTree(ByVal nowMs As Double, ByVal it As IaCodecItem)
+        Dim f As IaCodecField = it.FieldByName("tree")
+        If f Is Nothing Then Exit Sub
+        Dim tree As IaValue = f.JsonDoc
+        If tree Is Nothing Then Exit Sub
+        If tree.Kind <> iaObject Then Exit Sub
+        Set mTree = tree.Member("entries")
+        mRule.ReadTree mTree
+        Check nowMs
+    End Sub
+
+    Private Sub OnStarted(ByVal nowMs As Double, ByVal idText As String)
+        If mSettled Then
+            ' a new compile: the rule starts afresh, with the tree and what was published since
+            ' the settle (a quick compile's publishes can be read before its start)
+            mSettled = False
+            mRule.Clear
+            If Not mTree Is Nothing Then mRule.ReadTree mTree
+            mRule.NoteStarted idText
+            Dim k As Variant
+            For Each k In mKept
+                mRule.NotePublished nowMs, k(0), k(1)
+            Next
+            Set mKept = New Collection
+            BeginRound nowMs
+        Else
+            ' a start while the round waits for its settle belongs to it
+            mRule.NoteStarted idText
+            If Not mInRound Then BeginRound nowMs
+        End If
+        Check nowMs
+    End Sub
+
+    Private Sub BeginRound(ByVal nowMs As Double)
+        mSeq = mSeq + 1
+        mInRound = True
+        mRoundMs = nowMs
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "seq", IaJson.NewInt(mSeq)
+        p.SetMember "pid", PidValue(mFollow)
+        Emit "compile.started", p
+    End Sub
+
+    Private Sub OnPublished(ByVal nowMs As Double, ByVal uri As String, ByVal params As IaValue)
+        ' a publish after the settle is kept for the next round
+        If mSettled Then Keep uri, params
+        mRule.NotePublished nowMs, uri, params
+        Check nowMs
+    End Sub
+
+    Private Sub Keep(ByVal uri As String, ByVal params As IaValue)
+        Dim i As Long
+        Dim k As Variant
+        For i = 1 To mKept.Count
+            k = mKept(i)
+            If k(0) = uri Then
+                mKept.Remove i
+                Exit For
+            End If
+        Next
+        If mKept.Count >= MAX_KEPT Then mKept.Remove 1
+        mKept.Add Array(uri, params)
+    End Sub
+
+    ' After each event: once the compile is done, the settle is checked at the next Tick.
+    Private Sub Check(ByVal nowMs As Double)
+        If Not mInRound Then Exit Sub
+        If mRule.CheckDone(nowMs) Then mDueMs = nowMs
+    End Sub
+
+    Private Sub Settle(ByVal nowMs As Double, ByVal how As IaSettleState)
+        mSettled = True
+        mInRound = False
+        mDueMs = -1
+        mLastHow = how
+        Set mKept = New Collection
+        Dim counts As IaValue
+        Dim list As IaValue = Rows(counts)
+        Dim files As IaValue = IaJson.NewArray()
+        Dim u As Variant
+        For Each u In mRule.Sources
+            files.AddItem IaJson.NewString(PathOf(u))
+        Next
+        Dim ms As Double = nowMs - mRoundMs
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "seq", IaJson.NewInt(mSeq)
+        p.SetMember "pid", PidValue(mFollow)
+        p.SetMember "counts", counts
+        p.SetMember "rows", list
+        p.SetMember "ms", IaJson.NewInt(CLngLng(ms))
+        p.SetMember "files", files
+        Set mLast = IaJson.NewObject()
+        mLast.SetMember "seq", IaJson.NewInt(mSeq)
+        mLast.SetMember "counts", counts
+        mLast.SetMember "ms", IaJson.NewInt(CLngLng(ms))
+        mLastEndedMs = nowMs
+        Emit "compile.ended", p
+    End Sub
+
+    ' The problems of the files the IDE has a node for, in the order of their first publish, and
+    ' their counts by severity.
+    Private Function Rows(ByRef counts As IaValue) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim n(1 To 4) As Long
+        Dim u As Variant
+        Dim ds As IaValue
+        Dim i As Long
+        Dim row As IaValue
+        Dim sev As Long
+        For Each u In mRule.Published
+            If mRule.IsKnownFile(u) Then
+                Set ds = mRule.ParamsOf(u).Member("diagnostics")
+                If Not ds Is Nothing Then
+                    If ds.Kind = iaArray Then
+                        For i = 0 To ds.Count - 1
+                            Set row = Problem(ds.ItemAt(i), PathOf(u), sev)
+                            If Not row Is Nothing Then
+                                a.AddItem row
+                                n(sev) = n(sev) + 1
+                            End If
+                        Next
+                    End If
+                End If
+            End If
+        Next
+        Set counts = IaJson.NewObject()
+        counts.SetMember "errors", IaJson.NewInt(n(1))
+        counts.SetMember "warnings", IaJson.NewInt(n(2))
+        counts.SetMember "infos", IaJson.NewInt(n(3))
+        counts.SetMember "hints", IaJson.NewInt(n(4))
+        Return a
+    End Function
+
+    ' One diagnostic as a Problem: line and column from 1, as the IDE shows them; a severity the
+    ' diagnostic leaves out is an error, as LSP's client takes it.
+    Private Function Problem(ByVal d As IaValue, ByVal file As String, ByRef sev As Long) As IaValue
+        If d.Kind <> iaObject Then Return Nothing
+        sev = 1
+        Dim v As IaValue = d.Member("severity")
+        If Not v Is Nothing Then
+            If v.Kind = iaNumber And v.IsInteger Then
+                If v.IntValue >= 1 And v.IntValue <= 4 Then sev = CLng(v.IntValue)
+            End If
+        End If
+        Dim code As String
+        Set v = d.Member("code")
+        If Not v Is Nothing Then
+            If v.Kind = iaString Or v.Kind = iaNumber Then code = v.StrValue
+        End If
+        Dim msg As String
+        Set v = d.Member("message")
+        If Not v Is Nothing Then
+            If v.Kind = iaString Then msg = v.StrValue
+        End If
+        Dim ln As LongLong
+        Dim col As LongLong
+        Dim r As IaValue = d.Member("range")
+        If Not r Is Nothing Then
+            If r.Kind = iaObject Then
+                Dim s As IaValue = r.Member("start")
+                If Not s Is Nothing Then
+                    If s.Kind = iaObject Then
+                        ln = IntOf(s.Member("line"))
+                        col = IntOf(s.Member("character"))
+                    End If
+                End If
+            End If
+        End If
+        Dim o As IaValue = IaJson.NewObject()
+        o.SetMember "severity", IaJson.NewInt(sev)
+        o.SetMember "code", IaJson.NewString(code)
+        o.SetMember "message", IaJson.NewString(msg)
+        o.SetMember "file", IaJson.NewString(file)
+        o.SetMember "line", IaJson.NewInt(ln + 1)
+        o.SetMember "column", IaJson.NewInt(col + 1)
+        Return o
+    End Function
+
+    Private Function IntOf(ByVal v As IaValue) As LongLong
+        If v Is Nothing Then Return 0
+        If v.Kind <> iaNumber Or Not v.IsInteger Then Return 0
+        Return v.IntValue
+    End Function
+
+    ' A file's path in the project, as the IDE's tree names it: the URI without "twinbasic:".
+    Private Function PathOf(ByVal uri As String) As String
+        If LCase$(Left$(uri, 10)) = "twinbasic:" Then Return Mid$(uri, 11)
+        Return uri
+    End Function
+
+    ' A pid as the events carry it: null for a compiler the client provides.
+    Private Function PidValue(ByVal pid As Long) As IaValue
+        If pid = 0 Then Return IaJson.NewNull()
+        Return IaJson.NewInt(pid)
+    End Function
+
+    Private Function OpenCount(ByVal pid As Long) As Long
+        Dim x As IaLinkConn
+        Dim n As Long
+        For Each x In mConns
+            If x.Pid = pid Then n = n + 1
+        Next
+        Return n
+    End Function
+
+    Private Sub Emit(ByVal name As String, ByVal params As IaValue)
+        If mServer Is Nothing Then Exit Sub
+        mServer.Emit name, params
+    End Sub
+
     ' ---- helpers ------------------------------------------------------------------------------
 
     Private Function Conn_(ByVal conn As Long, ByVal where As String) As IaLinkConn
@@ -364,4 +914,15 @@ Class IaLinkConn
     Public FromCompiler As Long
     Public Skipped As Long
     Public Held As Long
+    Public Failures As Long
+    Public Decoder As IaCodecDecoder   ' Nothing on formImage and liveBackup, and after MAX_FAILURES
+    Public Requests As Collection      ' language: the method of each request not yet answered, by "i" & its id
+End Class
+
+' A hold by method (test.holdResponse).
+[COMCreatable(False)]
+Class IaLinkHold
+    Public Channel As IaChannel
+    Public Method As String
+    Public Remaining As Long
 End Class

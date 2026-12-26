@@ -55,6 +55,10 @@
     [
       "../unit/Sources/Kit.twin",
       "Sources/Unit/Kit.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaSettle.twin",
+      "Sources/Library/IaSettle.twin"
     ]
   ]
 }

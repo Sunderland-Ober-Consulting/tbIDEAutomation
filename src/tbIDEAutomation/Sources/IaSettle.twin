@@ -1,0 +1,408 @@
+' IaSettle.twin: when a compile is over (SPEC.md sections 5.9 and 6; spec/DESIGN.md section 7).
+'
+'   IaCompileRule    the compile-done rule and its settle, for one compiler: fed the project's
+'                    tree, each compilationStarted and each publishDiagnostics, it says when every
+'                    source has published, and then when the compile has settled
+'   IaCompilerIdle   whether every thread of a process is waiting, as Windows says now: what a
+'                    transport answers IaCompilerFeed.IdleState with when it knows the pid
+'
+' Ported from tblaunch's CompileDone.twin and CompilerIdle.twin (tbLauncher, tag 58.0), which
+' the owner wrote from the compiler's traffic and the measurements in tbLauncher's NOTES.md. The
+' rule is unchanged; the port keeps its state in an object, takes the time from its caller (the
+' milliseconds of the server's IaClock) and leaves out the spin rule, which is tblaunch's
+' liveness check and needs the compiler's CPU time.
+'
+' The rule, in short. A compile is done when every source file of the project (the .twin, .bas
+' and .cls files of fs DownloadFolderStructure's tree, outside References and Packages) has
+' published its diagnostics since the latest compilationStarted. After that the compiler may
+' still publish a file again, when it instantiates a generic, and no message says the compile is
+' over. So the compile settles once every thread of the compiler is waiting and nothing it sent
+' is unread; when Windows gives no answer, after iaSettleQuietMs with no publish; and in any case
+' iaSettleLimitMs after it was done. The files keep their latest diagnostics from one compile to
+' the next, as the IDE's problems panel does.
+
+Module IaSettle
+    ' What IaCompilerFeed.IdleState answers.
+    Public Enum IaIdleState
+        iaIdleNo = 0
+        iaIdleYes = 1
+        iaIdleUnknown = -1
+    End Enum
+
+    ' What IaCompileRule.SettleNow answers: not yet; settled because the compiler is idle and
+    ' nothing is unread; by the quiet time, Windows having given no answer; by the limit.
+    Public Enum IaSettleState
+        iaSettleWait = 0
+        iaSettleIdle = 1
+        iaSettleQuiet = 2
+        iaSettleLimit = 3
+    End Enum
+
+    Public Const iaSettleQuietMs As Long = 150
+    Public Const iaSettleCheckMs As Long = 5
+    Public Const iaSettleLimitMs As Long = 10000
+End Module
+
+[COMCreatable(False)]
+Class IaCompileRule
+    Private mSrc As Collection          ' the source files' URIs, keyed by themselves
+    Private mFiles As Collection        ' every file of the tree
+    Private mSrcOrder As Collection     ' the sources in the tree's order
+    Private mPubUri As Collection       ' the files that published, in the order of their first publish
+    Private mPub As Collection          ' by URI: Array(params As IaValue, fresh As Boolean)
+    Private mStarts As Collection       ' the compileIds of the starts, as JSON text
+    Private mHaveTree As Boolean
+    Private mHaveCompile As Boolean
+    Private mDone As Boolean
+    Private mDoneMs As Double
+    Private mLateMs As Double
+    Private mLateCount As Long
+
+    Public Sub New()
+        Clear
+    End Sub
+
+    ' Forgets every event: the state a compile starts from.
+    Public Sub Clear()
+        Set mSrc = New Collection
+        Set mFiles = New Collection
+        Set mSrcOrder = New Collection
+        Set mPubUri = New Collection
+        Set mPub = New Collection
+        Set mStarts = New Collection
+        mHaveTree = False
+        mHaveCompile = False
+        mDone = False
+        mDoneMs = 0
+        mLateMs = 0
+        mLateCount = 0
+    End Sub
+
+    ' ---- the events ---------------------------------------------------------------------------
+
+    ' The tree's "entries" (fs DownloadFolderStructure's reply).
+    Public Sub ReadTree(ByVal entries As IaValue)
+        Dim i As Long
+        If Not entries Is Nothing Then
+            If entries.Kind = iaArray Then
+                For i = 0 To entries.Count - 1
+                    Walk entries.ItemAt(i), "", False
+                Next
+            End If
+        End If
+        mHaveTree = True
+    End Sub
+
+    Private Sub Walk(ByVal e As IaValue, ByVal parentPath As String, ByVal excluded As Boolean)
+        If e.Kind <> iaObject Then Exit Sub
+        Dim nm As String
+        Dim v As IaValue = e.Member("name")
+        If Not v Is Nothing Then
+            If v.Kind = iaString Then nm = v.StrValue
+        End If
+        Dim q As String = parentPath & "/" & nm
+        Dim excl As Boolean = excluded
+        Dim sp As IaValue = e.Member("specialItemId")
+        If Not sp Is Nothing Then
+            If sp.Kind = iaNumber And sp.IsInteger Then
+                ' 1 is References, 7 is Packages
+                If sp.IntValue = 1 Or sp.IntValue = 7 Then excl = True
+            End If
+        End If
+        Dim kids As IaValue = e.Member("entries")
+        If Not kids Is Nothing Then
+            If kids.Kind = iaArray Or kids.Kind = iaObject Then
+                Dim i As Long
+                If kids.Kind = iaArray Then
+                    For i = 0 To kids.Count - 1
+                        Walk kids.ItemAt(i), q, excl
+                    Next
+                End If
+                Exit Sub
+            End If
+        End If
+        Dim uri As String = "twinbasic:" & q
+        AddKey mFiles, uri
+        If Not excl And IsSourceName(nm) Then
+            If AddKey(mSrc, uri) Then mSrcOrder.Add uri
+        End If
+    End Sub
+
+    Private Function IsSourceName(ByVal name As String) As Boolean
+        Dim n As String = LCase$(name)
+        Return Right$(n, 5) = ".twin" Or Right$(n, 4) = ".bas" Or Right$(n, 4) = ".cls"
+    End Function
+
+    ' A compilationStarted; idText is its compileId as JSON ("null" when it has none).
+    Public Sub NoteStarted(ByVal idText As String)
+        mStarts.Add idText
+        ' A start read after the compile is done does not undo it: the events travel on different
+        ' channels, and a compile's own start can be read after its publishes.
+        If mDone Then Exit Sub
+        ' A compiler's first two compiles (id 0 when the debugger channel attaches, id 1 at
+        ' StartCompiler) are one: one set of publishes follows the pair.
+        Dim same As Boolean
+        If mStarts.Count >= 2 Then
+            If IdNumber(mStarts(mStarts.Count - 1)) = 0 And IdNumber(idText) = 1 Then same = True
+        End If
+        If mHaveCompile And Not same Then
+            Dim u As Variant
+            Dim p As Variant
+            For Each u In mPubUri
+                p = mPub(KeyOf(u))
+                p(1) = False
+                mPub.Remove KeyOf(u)
+                mPub.Add p, KeyOf(u)
+            Next
+        End If
+        mHaveCompile = True
+        mDone = False
+    End Sub
+
+    ' The number of a compileId as its JSON text gives it (hex digits, quoted or not); -1 when it
+    ' is not one.
+    Private Function IdNumber(ByVal idText As String) As Long
+        Dim s As String = idText
+        If Len(s) >= 2 And Left$(s, 1) = """" And Right$(s, 1) = """" Then s = Mid$(s, 2, Len(s) - 2)
+        If Len(s) = 0 Or Len(s) > 8 Then Return -1
+        If Len(s) = 8 And Left$(s, 1) <> "0" Then Return -1
+        Dim n As Long
+        Dim i As Long
+        Dim d As Long
+        For i = 1 To Len(s)
+            d = InStr("0123456789abcdef", LCase$(Mid$(s, i, 1))) - 1
+            If d < 0 Then Return -1
+            n = n * 16 + d
+        Next
+        Return n
+    End Function
+
+    ' A textDocument/publishDiagnostics: params is its params object, kept as the file's latest.
+    Public Sub NotePublished(ByVal nowMs As Double, ByVal uri As String, ByVal params As IaValue)
+        If mDone Then
+            mLateMs = nowMs
+            mLateCount = mLateCount + 1
+        End If
+        If AddKey(mPub, uri, Array(params, True)) Then
+            mPubUri.Add uri
+        Else
+            mPub.Remove KeyOf(uri)
+            mPub.Add Array(params, True), KeyOf(uri)
+        End If
+    End Sub
+
+    ' True once, when the compile has just become done.
+    Public Function CheckDone(ByVal nowMs As Double) As Boolean
+        If Not mHaveCompile Or mDone Or Not mHaveTree Or mSrc.Count = 0 Then Return False
+        Dim u As Variant
+        For Each u In mSrcOrder
+            If Not IsFresh(u) Then Return False
+        Next
+        mDone = True
+        mDoneMs = nowMs
+        Return True
+    End Function
+
+    ' Whether the done compile is settled now, given the compiler's state (asked first) and then
+    ' the bytes it sent that are not read yet.
+    Public Function SettleNow(ByVal nowMs As Double, ByVal idle As IaIdleState, ByVal unread As Long) As IaSettleState
+        If Not mDone Then Return iaSettleWait
+        If unread = 0 Then
+            If idle = iaIdleYes Then Return iaSettleIdle
+            If idle = iaIdleUnknown Then
+                Dim last As Double = mDoneMs
+                If mLateMs > last Then last = mLateMs
+                If nowMs - last >= iaSettleQuietMs Then Return iaSettleQuiet
+            End If
+        End If
+        If nowMs - mDoneMs >= iaSettleLimitMs Then Return iaSettleLimit
+        Return iaSettleWait
+    End Function
+
+    ' ---- what the rule holds ------------------------------------------------------------------
+
+    Public Property Get Done() As Boolean
+        Return mDone
+    End Property
+
+    Public Property Get HaveTree() As Boolean
+        Return mHaveTree
+    End Property
+
+    Public Property Get HaveCompile() As Boolean
+        Return mHaveCompile
+    End Property
+
+    Public Property Get LateCount() As Long
+        Return mLateCount
+    End Property
+
+    ' The sources, in the tree's order.
+    Public Property Get Sources() As Collection
+        Return mSrcOrder
+    End Property
+
+    Public Function IsSource(ByVal uri As String) As Boolean
+        Return HasKey(mSrc, uri)
+    End Function
+
+    ' Whether the IDE has a node for the file: the tree knows it (any file, before the tree).
+    Public Function IsKnownFile(ByVal uri As String) As Boolean
+        If Not mHaveTree Then Return True
+        Return HasKey(mFiles, uri)
+    End Function
+
+    ' The files that published, in the order of their first publish, earlier compiles' too.
+    Public Property Get Published() As Collection
+        Return mPubUri
+    End Property
+
+    ' A file's latest params, or Nothing.
+    Public Function ParamsOf(ByVal uri As String) As IaValue
+        If Not HasKey(mPub, uri) Then Return Nothing
+        Dim p As Variant = mPub(KeyOf(uri))
+        Return p(0)
+    End Function
+
+    ' Whether the file has published since the latest compilationStarted.
+    Public Function IsFresh(ByVal uri As String) As Boolean
+        If Not HasKey(mPub, uri) Then Return False
+        Dim p As Variant = mPub(KeyOf(uri))
+        Return p(1)
+    End Function
+
+    ' What a compile not done is waiting for.
+    Public Function PendingText() As String
+        Dim m As String = "latest compilationStarted "
+        If mStarts.Count > 0 Then m = m & mStarts(mStarts.Count) Else m = m & "none"
+        If Not mHaveTree Then Return m & ", no tree"
+        m = m & ", " & mSrc.Count & " source file(s)"
+        Dim u As Variant
+        Dim missing As String
+        If mHaveCompile Then
+            For Each u In mSrcOrder
+                If Not IsFresh(u) Then missing = missing & " " & u
+            Next
+        End If
+        If Len(missing) > 0 Then m = m & ", unpublished:" & missing
+        Return m
+    End Function
+
+    ' ---- helpers ------------------------------------------------------------------------------
+
+    ' Adds item under key, unless the key is there; true when it was added. A Collection's keys
+    ' ignore case, and URIs do not, so the key is the URI's UTF-16 code units in hex.
+    Private Function AddKey(ByVal col As Collection, ByVal key As String, Optional ByVal item As Variant) As Boolean
+        Dim k As String = KeyOf(key)
+        If HasRaw(col, k) Then Return False
+        If IsMissing(item) Then col.Add key, k Else col.Add item, k
+        Return True
+    End Function
+
+    Private Function HasKey(ByVal col As Collection, ByVal key As String) As Boolean
+        Return HasRaw(col, KeyOf(key))
+    End Function
+
+    Private Function HasRaw(ByVal col As Collection, ByVal k As String) As Boolean
+        On Error Resume Next
+        If IsObject(col(k)) Then
+        End If
+        HasRaw = (Err.Number = 0)
+        Err.Clear
+    End Function
+
+    Private Function KeyOf(ByVal s As String) As String
+        Dim b As New IaBuf
+        Dim i As Long
+        For i = 1 To Len(s)
+            b.Append Right$("000" & Hex$(AscW(Mid$(s, i, 1)) And &HFFFF&), 4)
+        Next
+        Return "k" & b.Value()
+    End Function
+End Class
+
+Module IaCompilerIdle
+    Private Declare PtrSafe Function NtQuerySystemInformation Lib "ntdll" (ByVal infoClass As Long, ByVal buffer As LongPtr, ByVal length As Long, ByRef returnLength As Long) As Long
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+    Private Const SPI_CLASS As Long = 5
+    Private Const STATUS_INFO_LENGTH_MISMATCH As Long = &HC0000004
+    Private Const THREAD_WAITING As Long = 5
+    Private Const FIRST_SIZE As Long = 524288
+    Private Const MAX_TRIES As Long = 5
+
+    ' The layout of SYSTEM_PROCESS_INFORMATION and SYSTEM_THREAD_INFORMATION for the caller's
+    ' pointer size: under WOW64 the answer comes in the 32-bit layout for every process.
+    #If Win64 Then
+        Private Const PID_OFF As Long = 80
+        Private Const SPI_SIZE As Long = 256
+        Private Const STI_SIZE As Long = 80
+        Private Const STATE_OFF As Long = 68
+    #Else
+        Private Const PID_OFF As Long = 68
+        Private Const SPI_SIZE As Long = 184
+        Private Const STI_SIZE As Long = 64
+        Private Const STATE_OFF As Long = 52
+    #End If
+
+    Private mBuf() As Byte
+    Private mSize As Long
+    Private mThreads As Long
+    Private mBusy As Long
+
+    ' iaIdleYes when every thread of pid is waiting, or the process has ended; iaIdleNo when one
+    ' is not; iaIdleUnknown for pid 0, or when Windows gives no answer. One query of the whole
+    ' system's processes: 6 to 10 ms on a busy machine, and no handle to the process.
+    Public Function IdleState(ByVal pid As Long) As IaIdleState
+        mThreads = 0
+        mBusy = 0
+        If pid = 0 Then Return iaIdleUnknown
+        If mSize = 0 Then
+            mSize = FIRST_SIZE
+            ReDim mBuf(mSize - 1)
+        End If
+        Dim status As Long
+        Dim need As Long
+        Dim tries As Long
+        Do
+            status = NtQuerySystemInformation(SPI_CLASS, VarPtr(mBuf(0)), mSize, need)
+            If status <> STATUS_INFO_LENGTH_MISMATCH Then Exit Do
+            tries = tries + 1
+            If tries >= MAX_TRIES Then Exit Do
+            mSize = need + 65536
+            ReDim mBuf(mSize - 1)
+        Loop
+        If status <> 0 Then Return iaIdleUnknown
+        Dim off As Long
+        Dim nextOff As Long
+        Dim n As Long
+        Dim i As Long
+        Do
+            nextOff = I32(off)
+            If I32(off + PID_OFF) = pid Then
+                n = I32(off + 4)
+                mThreads = n
+                For i = 0 To n - 1
+                    If I32(off + SPI_SIZE + i * STI_SIZE + STATE_OFF) <> THREAD_WAITING Then mBusy = mBusy + 1
+                Next
+                If mBusy = 0 Then Return iaIdleYes
+                Return iaIdleNo
+            End If
+            If nextOff = 0 Then Exit Do
+            off = off + nextOff
+        Loop
+        ' not in the answer: it has ended, and sends nothing more
+        Return iaIdleYes
+    End Function
+
+    ' The latest IdleState's counts, for a log.
+    Public Function IdleText() As String
+        Return mBusy & " of " & mThreads & " thread(s) not waiting"
+    End Function
+
+    Private Function I32(ByVal off As Long) As Long
+        Dim v As Long
+        RtlMoveMemory VarPtr(v), VarPtr(mBuf(off)), 4
+        Return v
+    End Function
+End Module

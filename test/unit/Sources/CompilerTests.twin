@@ -19,6 +19,20 @@ Class FakeCompilerFeed
     Private Sub IaCompilerFeed_Release(ByVal handle As Long)
         Released.Add handle
     End Sub
+
+    ' What the settle is told of the compiler.
+    Public Idle As IaIdleState = iaIdleYes
+    Public UnreadBytes As Long
+    Public IdleAsked As Long
+
+    Private Function IaCompilerFeed_IdleState(ByVal pid As Long) As IaIdleState
+        IdleAsked = IdleAsked + 1
+        Return Idle
+    End Function
+
+    Private Function IaCompilerFeed_Unread(ByVal pid As Long) As Long
+        Return UnreadBytes
+    End Function
 End Class
 
 [TestFixture]
@@ -192,6 +206,281 @@ Module CompilerTests
         Assert.Strict.AreEqual kept, CLng(feed.Released(1))
         ' The holds not used went with the release.
         Assert.Strict.AreEqual 0&, l.FromCompiler(3, 2, Bytes("c"), 1)
+    End Sub
+
+    ' ---- the compile rounds and holding by method ---------------------------------------------
+
+    ' Little-endian i32s, then the UTF-8 of tail: a message of root or fs from the compiler.
+    Private Function Server(ByVal id As Long, ByVal code As Long, ByVal tail As String, ParamArray i32s() As Variant) As Byte()
+        Dim parts As New Collection
+        parts.Add id
+        parts.Add code
+        Dim x As Variant
+        For Each x In i32s
+            parts.Add CLng(x)
+        Next
+        Dim t() As Byte = Bytes(tail)
+        Dim nt As Long = IaCodec.ByteCount(t)
+        Dim out() As Byte
+        ReDim out(parts.Count * 4 + nt - 1)
+        Dim k As Long
+        Dim v As Long
+        For Each x In parts
+            v = x
+            out(k) = v And &HFF&
+            out(k + 1) = (v And &HFF00&) \ &H100&
+            out(k + 2) = (v And &HFF0000) \ &H10000
+            out(k + 3) = ((v And &HFF000000) \ &H1000000) And &HFF&
+            k = k + 4
+        Next
+        Dim i As Long
+        For i = 0 To nt - 1
+            out(k + i) = t(i)
+        Next
+        Return out
+    End Function
+
+    ' A link following compiler 100, with fs (1), debugger (2) and language (3) open, whose events
+    ' go to Kit's server, subscribed to compile.* and test.*.
+    Private Function Linked(ByRef feed As FakeCompilerFeed) As IaCompilerLink
+        Kit.Begin
+        Kit.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""compile.*"",""test.*""]}}"
+        Set feed = New FakeCompilerFeed
+        Dim l As IaCompilerLink = New IaCompilerLink(feed)
+        Set l.Server = Kit.Server
+        l.CompilerStarted 0, 100, True
+        l.Opened 0, 1, 100, iaChFs
+        l.Opened 0, 2, 100, iaChDebugger
+        l.Opened 0, 3, 100, iaChLanguage
+        Return l
+    End Function
+
+    Private Sub Ide(ByVal l As IaCompilerLink, ByVal nowMs As Double, ByVal conn As Long, ByRef b() As Byte)
+        l.FromIde nowMs, conn, b, IaCodec.ByteCount(b)
+    End Sub
+
+    Private Function Comp(ByVal l As IaCompilerLink, ByVal nowMs As Double, ByVal conn As Long, ByRef b() As Byte) As Long
+        Return l.FromCompiler(nowMs, conn, b, IaCodec.ByteCount(b))
+    End Function
+
+    ' The IDE asks for the tree, and the compiler answers: two sources, a text file, and a package's
+    ' source, which is not the project's.
+    Private Sub SendTree(ByVal l As IaCompilerLink, ByVal nowMs As Double)
+        Ide l, nowMs, 1, IaCodec.BuildRequest(0, 9, iaShNone, 0, 0, mNone, mNone)
+        Comp l, nowMs, 1, Server(9, 0, "{""entries"":[{""name"":""Sources"",""entries"":[{""name"":""A.twin""},{""name"":""B.bas""},{""name"":""Readme.txt""}]}," & _
+            "{""name"":""Packages"",""specialItemId"":7,""entries"":[{""name"":""P.twin""}]}]}", 0, 0)
+    End Sub
+
+    Private Sub Started(ByVal l As IaCompilerLink, ByVal nowMs As Double, ByVal id As String)
+        Comp l, nowMs, 2, Bytes("{""seq"":1,""type"":""event"",""event"":""compilationStarted"",""body"":{""compileId"":""" & id & """}}")
+    End Sub
+
+    Private Sub Publish(ByVal l As IaCompilerLink, ByVal nowMs As Double, ByVal path As String, Optional ByVal diagnostics As String = "[]")
+        Comp l, nowMs, 3, Bytes("{""jsonrpc"":""2.0"",""method"":""textDocument/publishDiagnostics"",""params"":{""uri"":""twinbasic:" & path & """,""diagnostics"":" & diagnostics & "}}")
+    End Sub
+
+    ' The params of the latest event of that name, serialized; "" when there is none.
+    Private Function LastEvent(ByVal name As String) As String
+        Dim i As Long
+        Dim line As String
+        For i = Kit.Sink.Count To 1 Step -1
+            line = Kit.Sink.Line(i)
+            If Kit.Field(line, "event") = """" & name & """" Then Return Kit.Field(line, "params")
+        Next
+        Return ""
+    End Function
+
+    Private Function EventCount(ByVal name As String) As Long
+        Dim i As Long
+        Dim n As Long
+        For i = 1 To Kit.Sink.Count
+            If Kit.Field(Kit.Sink.Line(i), "event") = """" & name & """" Then n = n + 1
+        Next
+        Return n
+    End Function
+
+    [TestCase]
+    Public Sub Round_EndsWhenEverySourcePublishedAndTheCompilerIsIdle()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        feed.Idle = iaIdleNo
+        SendTree l, 10
+        Started l, 20, "00000000"
+        Assert.Strict.AreEqual "{""seq"":1,""pid"":100}", LastEvent("compile.started")
+        Assert.Strict.IsTrue l.Compiling
+        Publish l, 25, "/Sources/A.twin", "[{""range"":{""start"":{""line"":2,""character"":4},""end"":{""line"":2,""character"":6}},""severity"":1,""code"":""E1"",""message"":""bad""}]"
+        Assert.Strict.AreEqual -1#, l.DueMs
+        ' the package's file and the text file are not waited for; a file the tree does not have
+        ' gives no row
+        Publish l, 26, "/Packages/P.twin"
+        Publish l, 27, "/Nowhere.twin", "[{""severity"":2,""message"":""not a node""}]"
+        Publish l, 30, "/Sources/B.bas"
+        Assert.Strict.IsTrue l.Rule.Done
+        Assert.Strict.AreEqual 30#, l.DueMs
+        ' busy: checked again every 5 ms
+        l.Tick 30
+        Assert.Strict.AreEqual 35#, l.DueMs
+        Assert.Strict.AreEqual "", LastEvent("compile.ended")
+        ' a late publish while it waits is the round's
+        Publish l, 33, "/Sources/B.bas", "[{""severity"":3,""code"":7,""message"":""late""}]"
+        l.Tick 34
+        Assert.Strict.AreEqual 1&, feed.IdleAsked
+        feed.Idle = iaIdleYes
+        feed.UnreadBytes = 12
+        l.Tick 35
+        Assert.Strict.AreEqual 36#, l.DueMs
+        feed.UnreadBytes = 0
+        l.Tick 36
+        Assert.Strict.AreEqual -1#, l.DueMs
+        Assert.Strict.IsFalse l.Compiling
+        Assert.Strict.AreEqual "{""seq"":1,""pid"":100,""counts"":{""errors"":1,""warnings"":0,""infos"":1,""hints"":0}," & _
+            """rows"":[{""severity"":1,""code"":""E1"",""message"":""bad"",""file"":""/Sources/A.twin"",""line"":3,""column"":5}," & _
+            "{""severity"":3,""code"":""7"",""message"":""late"",""file"":""/Sources/B.bas"",""line"":1,""column"":1}]," & _
+            """ms"":16,""files"":[""/Sources/A.twin"",""/Sources/B.bas""]}", LastEvent("compile.ended")
+        Assert.Strict.AreEqual "{""seq"":1,""counts"":{""errors"":1,""warnings"":0,""infos"":1,""hints"":0},""ms"":16}", IaJson.Serialize(l.LastCompile())
+        Assert.Strict.AreEqual 36#, l.LastEndedMs
+        Assert.Strict.AreEqual CLng(iaSettleIdle), CLng(l.LastSettle)
+    End Sub
+
+    [TestCase]
+    Public Sub Round_TheFirstTwoCompilesAreOne()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        SendTree l, 0
+        Started l, 1, "00000000"
+        Publish l, 2, "/Sources/A.twin"
+        Started l, 3, "00000001"
+        Publish l, 4, "/Sources/B.bas"
+        Assert.Strict.IsTrue l.Rule.Done
+        l.Tick 4
+        Assert.Strict.AreEqual 1&, EventCount("compile.started")
+        Assert.Strict.AreEqual 1&, EventCount("compile.ended")
+        ' A later start is a new round, which waits for every source afresh; a publish read
+        ' after the settle and before the start is the new round's.
+        Publish l, 10, "/Sources/A.twin"
+        Started l, 11, "00000002"
+        Assert.Strict.AreEqual "{""seq"":2,""pid"":100}", LastEvent("compile.started")
+        Assert.Strict.IsFalse l.Rule.Done
+        Publish l, 12, "/Sources/B.bas"
+        Assert.Strict.IsTrue l.Rule.Done
+        l.Tick 12
+        Assert.Strict.AreEqual "2", Kit.Field(LastEvent("compile.ended"), "seq")
+        Assert.Strict.AreEqual "1", Kit.Field(LastEvent("compile.ended"), "ms")
+    End Sub
+
+    [TestCase]
+    Public Sub Round_SettlesByQuietTimeWhenWindowsCannotSay()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        feed.Idle = iaIdleUnknown
+        SendTree l, 0
+        Started l, 0, "00000000"
+        Publish l, 0, "/Sources/A.twin"
+        Publish l, 100, "/Sources/B.bas"
+        l.Tick 100
+        Publish l, 200, "/Sources/B.bas"
+        l.Tick 300
+        Assert.Strict.AreEqual "", LastEvent("compile.ended")
+        l.Tick 350
+        Assert.Strict.AreEqual "1", Kit.Field(LastEvent("compile.ended"), "seq")
+        Assert.Strict.AreEqual CLng(iaSettleQuiet), CLng(l.LastSettle)
+    End Sub
+
+    [TestCase]
+    Public Sub Round_SettlesByItsLimitWhenTheCompilerNeverRests()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        feed.Idle = iaIdleNo
+        SendTree l, 0
+        Started l, 0, "00000000"
+        Publish l, 0, "/Sources/A.twin"
+        Publish l, 0, "/Sources/B.bas"
+        l.Tick 9999
+        Assert.Strict.AreEqual "", LastEvent("compile.ended")
+        l.Tick 10004
+        Assert.Strict.AreEqual CLng(iaSettleLimit), CLng(l.LastSettle)
+    End Sub
+
+    [TestCase]
+    Public Sub Round_OfACompilerThatEndsNeverEnds()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        SendTree l, 0
+        Started l, 0, "00000000"
+        Publish l, 0, "/Sources/A.twin"
+        Publish l, 0, "/Sources/B.bas"
+        ' its connections close: no settle until one opens again
+        l.Closed 1, 1
+        l.Closed 1, 2
+        l.Closed 1, 3
+        l.Tick 5
+        Assert.Strict.AreEqual -1#, l.DueMs
+        l.Opened 6, 4, 100, iaChRoot
+        Assert.Strict.AreEqual 6#, l.DueMs
+        l.CompilerEnded 7, 100, False, "it crashed"
+        l.Tick 8
+        Assert.Strict.AreEqual 0&, EventCount("compile.ended")
+        Assert.Strict.IsFalse l.Compiling
+        ' the next main compiler starts its own count
+        l.CompilerStarted 9, 200, True
+        l.Opened 9, 5, 200, iaChDebugger
+        Comp l, 10, 5, Bytes("{""seq"":1,""type"":""event"",""event"":""compilationStarted"",""body"":{""compileId"":""00000000""}}")
+        Assert.Strict.AreEqual "{""seq"":1,""pid"":200}", LastEvent("compile.started")
+    End Sub
+
+    [TestCase]
+    Public Sub Round_AnAdditionalCompilerIsNotFollowed()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        l.CompilerStarted 1, 300, False
+        l.Opened 1, 9, 300, iaChDebugger
+        Comp l, 2, 9, Bytes("{""seq"":1,""type"":""event"",""event"":""compilationStarted"",""body"":{""compileId"":""00000000""}}")
+        Assert.Strict.AreEqual 0&, EventCount("compile.started")
+        Assert.Strict.IsFalse l.Compiling
+    End Sub
+
+    [TestCase]
+    Public Sub HoldMethod_HoldsTheAnswersOfThatMethod()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        feed.HoldOn iaChLanguage
+        feed.HoldOn iaChFs
+        Assert.Strict.IsTrue l.HoldMethod(iaChLanguage, "textDocument/hover", 1)
+        Assert.Strict.IsTrue l.HoldMethod(iaChFs, "DownloadFolderStructure", 1)
+        Assert.Strict.IsFalse l.HoldMethod(iaChDebugger, "threads", 1)
+        Ide l, 1, 3, Bytes("{""jsonrpc"":""2.0"",""id"":4,""method"":""textDocument/completion"",""params"":{}}")
+        Ide l, 1, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""method"":""textDocument/hover"",""params"":{}}")
+        ' a notification and another method's answer pass
+        Publish l, 2, "/Sources/A.twin"
+        Assert.Strict.AreEqual 0&, Comp(l, 2, 3, Bytes("{""jsonrpc"":""2.0"",""id"":4,""result"":[]}"))
+        Dim h As Long = Comp(l, 3, 3, Bytes("{""jsonrpc"":""2.0"",""id"":5,""result"":null}"))
+        Assert.Strict.IsTrue h <> 0
+        Assert.Strict.AreEqual "{""channel"":""language"",""id"":5,""method"":""textDocument/hover""}", LastEvent("test.responseHeld")
+        ' the hold was for one answer
+        Ide l, 4, 3, Bytes("{""jsonrpc"":""2.0"",""id"":6,""method"":""textDocument/hover"",""params"":{}}")
+        Assert.Strict.AreEqual 0&, Comp(l, 5, 3, Bytes("{""jsonrpc"":""2.0"",""id"":6,""result"":null}"))
+        ' on fs, by the opcode's name; the round still sees the tree
+        Ide l, 6, 1, IaCodec.BuildRequest(0, 9, iaShNone, 0, 0, mNone, mNone)
+        Dim h2 As Long = Comp(l, 6, 1, Server(9, 0, "{""entries"":[]}", 0, 0))
+        Assert.Strict.IsTrue h2 <> 0 And h2 <> h
+        Assert.Strict.AreEqual "{""channel"":""fs"",""id"":9,""method"":""DownloadFolderStructure""}", LastEvent("test.responseHeld")
+        Assert.Strict.IsTrue l.Rule.HaveTree
+        Assert.Strict.AreEqual 2&, l.HeldCount
+        Assert.Strict.AreEqual 2&, l.ReleaseAll()
+        Assert.Strict.AreEqual h, CLng(feed.Released(1))
+        Assert.Strict.AreEqual h2, CLng(feed.Released(2))
+    End Sub
+
+    [TestCase]
+    Public Sub Decode_AMessageThatDoesNotParseChangesNothing()
+        Dim feed As FakeCompilerFeed
+        Dim l As IaCompilerLink = Linked(feed)
+        Assert.Strict.AreEqual 0&, Comp(l, 1, 2, Bytes("{not json"))
+        Assert.Strict.AreEqual 0&, Comp(l, 1, 1, Bytes("abc"))
+        ' a count shorter than the array: only that much is the message
+        Dim b() As Byte = Bytes("{""seq"":1,""type"":""event"",""event"":""compilationStarted"",""body"":{}}GARBAGE")
+        l.FromCompiler 2, 2, b, IaCodec.ByteCount(b) - 7
+        Assert.Strict.AreEqual "{""seq"":1,""pid"":100}", LastEvent("compile.started")
     End Sub
 
     [TestCase]
