@@ -1,0 +1,325 @@
+' IaRegistry: the tree's checks and canonical form, names without regard to case, passThrough,
+' registry.read, registry.write and registry.changed through a server (SPEC.md sections 3.2,
+' 3.3 and 5.1), and IaBase64.
+
+' A source of passThrough keys that holds a tree, and counts what it was asked for.
+Class FakeRegistrySource
+    Implements IaRegistrySource
+
+    Public Tree As IaValue
+    Public Asked As New Collection
+
+    Private Function IaRegistrySource_ReadKey(ByVal path As String) As IaValue
+        Asked.Add path
+        Dim k As IaValue = Tree
+        Dim p As Variant
+        Dim i As Long
+        For Each p In Split(path, "\")
+            i = IaRegTree.IndexOfName(k, CStr(p), True)
+            If i < 0 Then Return Nothing
+            Set k = k.ItemAt(i)
+        Next
+        Return k
+    End Function
+End Class
+
+' A backend whose configure and registry.* go to an IaRegistry.
+Class RegistryBackend
+    Implements IaIdeBackend
+
+    Public Registry As New IaRegistry
+    Public Source As New FakeRegistrySource
+    Public Defaults As Variant
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Return IaJson.NewObject()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Registry.AddCapabilities a
+        Return a
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        If c.Method = "configure" Then
+            Dim member As String
+            Dim why As String
+            If Not Registry.Configure(c.Params, Defaults, Source, member, why) Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "member", IaJson.NewString(member)
+                c.Fail IaWire.ErrInvalidParams, why, d
+                Exit Sub
+            End If
+            Dim r As IaValue = IaJson.NewObject()
+            Dim applied As IaValue = IaJson.NewArray()
+            If Registry.Active Then applied.AddItem IaJson.NewString("registry")
+            r.SetMember "applied", applied
+            c.Respond r
+            Exit Sub
+        End If
+        If Not Registry.Serve(c) Then c.Fail IaWire.ErrUnsupported, "not served"
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Return IaJson.NewObject()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Set Registry.Server = Nothing
+    End Sub
+End Class
+
+[TestFixture]
+Module RegistryTests
+    Private Const HK As String = "HKEY_CURRENT_USER\Software\VB and VBA Program Settings\twinBASIC_IDE"
+
+    Private mBackend As RegistryBackend
+    Private mSink As FakeOutput
+    Private mServer As IaServer
+
+    ' A registry configured with params, or the failure's member and why.
+    Private Function Configured(ByVal params As String, Optional ByRef member As String, Optional ByRef why As String, _
+            Optional ByVal source As IaRegistrySource = Nothing, Optional ByVal defaults As Variant) As IaRegistry
+        Dim r As New IaRegistry
+        If source Is Nothing Then Set source = New FakeRegistrySource
+        If r.Configure(IaJson.Parse(params), defaults, source, member, why) Then Return r
+        Return Nothing
+    End Function
+
+    Private Function Refusal(ByVal params As String) As String
+        Dim member As String
+        Dim why As String
+        If Not Configured(params, member, why) Is Nothing Then Return "(taken)"
+        Return member
+    End Function
+
+    Private Function TreeOf(ByVal r As IaRegistry, Optional ByVal path As String = "") As String
+        Dim v As IaValue = r.Read(path)
+        If v Is Nothing Then Return "(none)"
+        Return IaJson.Serialize(v)
+    End Function
+
+    ' A started, configured and ready server over a RegistryBackend.
+    Private Sub Begin(ByVal configure As String)
+        Set mBackend = New RegistryBackend
+        Set mBackend.Source.Tree = IaJson.Parse("{}")
+        Set mSink = New FakeOutput
+        Set mServer = New IaServer(mBackend, mSink, New FakeClock)
+        Set mBackend.Registry.Server = mServer
+        mServer.Start
+        mServer.ReceiveLine "{""id"":0,""method"":""configure"",""params"":" & configure & "}"
+        mServer.SignalReady
+    End Sub
+
+    Private Function Send(ByVal line As String) As String
+        mServer.ReceiveLine line
+        Return mSink.LastLine
+    End Function
+
+    [TestCase]
+    Public Sub Tree_IsHeldCanonical()
+        Dim r As IaRegistry = Configured("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""Software"":{"""":{" & _
+            """a"":""x"",""b"":{""type"":""REG_SZ"",""data"":""y""},""c"":{""type"":""REG_QWORD"",""data"":""007""}," & _
+            """d"":{""type"":""REG_DWORD"",""data"":4294967295},""e"":{""type"":""REG_MULTI_SZ"",""data"":[""p"",""q""]}," & _
+            """f"":{""type"":""REG_BINARY"",""data"":""AAEC""},""g"":{""type"":""REG_EXPAND_SZ"",""data"":""%TEMP%""}}}}}}}")
+        Assert.Strict.IsTrue r.Active
+        Assert.Strict.AreEqual "{"""":{},""HKEY_CURRENT_USER"":{"""":{},""Software"":{"""":{""a"":""x"",""b"":""y""," & _
+            """c"":{""type"":""REG_QWORD"",""data"":""7""},""d"":{""type"":""REG_DWORD"",""data"":4294967295}," & _
+            """e"":{""type"":""REG_MULTI_SZ"",""data"":[""p"",""q""]},""f"":{""type"":""REG_BINARY"",""data"":""AAEC""}," & _
+            """g"":{""type"":""REG_EXPAND_SZ"",""data"":""%TEMP%""}}}}}", TreeOf(r)
+    End Sub
+
+    [TestCase]
+    Public Sub Tree_RefusesWhatSection33Refuses()
+        Const P As String = "{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{"""":{""v"":"
+        Const Q As String = "}}}}}"
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_NONE"",""data"":""""}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_DWORD"",""data"":4294967296}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_DWORD"",""data"":-1}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_DWORD"",""data"":1.5}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_QWORD"",""data"":""18446744073709551616""}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_QWORD"",""data"":12}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_QWORD"",""data"":""-1""}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_BINARY"",""data"":""AAE""}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_MULTI_SZ"",""data"":[1]}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "{""type"":""REG_SZ"",""data"":""x"",""extra"":1}" & Q)
+        Assert.Strict.AreEqual "registry.tree", Refusal(P & "7" & Q)
+        Assert.Strict.AreEqual "(taken)", Refusal(P & "{""type"":""REG_QWORD"",""data"":""18446744073709551615""}" & Q)
+    End Sub
+
+    [TestCase]
+    Public Sub Tree_RefusesNamesThatDifferOnlyInCase()
+        Assert.Strict.AreEqual "registry.tree", Refusal("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""Software"":{},""SOFTWARE"":{}}}}}")
+        Assert.Strict.AreEqual "registry.tree", Refusal("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{"""":{""Name"":""a"",""NAME"":""b""}}}}}")
+        Assert.Strict.AreEqual "registry.tree", Refusal("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""a\\b"":{}}}}}")
+        Assert.Strict.AreEqual "registry.tree", Refusal("{""registry"":{""tree"":[]}}")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_ChecksItsOtherMembers()
+        Assert.Strict.AreEqual "registry", Refusal("{""registry"":true}")
+        Assert.Strict.AreEqual "registry.trees", Refusal("{""registry"":{""trees"":{}}}")
+        Assert.Strict.AreEqual "registry.passThrough", Refusal("{""registry"":{""passThrough"":""HKEY_CURRENT_USER""}}")
+        Assert.Strict.AreEqual "registry.passThrough", Refusal("{""registry"":{""passThrough"":[""HKEY_CURRENT_USER\\\\x""]}}")
+        Assert.Strict.AreEqual "licence", Refusal("{""licence"":""maybe""}")
+        Assert.Strict.AreEqual "(taken)", Refusal("{""licence"":""none""}")
+    End Sub
+
+    [TestCase]
+    Public Sub NoRegistryMember_LeavesTheRegistryInactive()
+        Dim r As IaRegistry = Configured("{}")
+        Assert.Strict.IsFalse r.Active
+        Begin "{}"
+        Assert.Strict.AreEqual "refused", Kit.ErrorCode(Send("{""id"":1,""method"":""registry.read""}"))
+    End Sub
+
+    [TestCase]
+    Public Sub Names_CompareWithoutRegardToCase_AndKeepTheirCase()
+        Dim r As IaRegistry = Configured("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""Software"":{"""":{""Name"":""x""}}}}}}")
+        Dim s As String
+        Assert.Strict.IsTrue r.GetString("hkey_current_user\SOFTWARE", "NAME", s)
+        Assert.Strict.AreEqual "x", s
+        Dim why As String
+        Assert.Strict.IsTrue r.SetValue("HKEY_CURRENT_USER\software", "name", IaJson.NewString("y"), why)
+        Assert.Strict.AreEqual "{"""":{""Name"":""y""}}", TreeOf(r, "HKEY_CURRENT_USER\Software")
+        Assert.Strict.IsTrue r.SetValue("HKEY_CURRENT_USER\software\New", "", IaJson.NewString("d"), why)
+        Assert.Strict.AreEqual "[""Software""]", IaJson.Serialize(r.SubKeyNames("HKEY_CURRENT_USER"))
+        Assert.Strict.AreEqual "[""New""]", IaJson.Serialize(r.SubKeyNames("HKEY_CURRENT_USER\Software"))
+        Assert.Strict.AreEqual "[""""]", IaJson.Serialize(r.ValueNames("HKEY_CURRENT_USER\Software\NEW"))
+    End Sub
+
+    [TestCase]
+    Public Sub Values_AreSetDeletedAndTheirKeysDeleted()
+        Dim r As IaRegistry = Configured("{""registry"":{}}")
+        Dim why As String
+        Assert.Strict.IsFalse r.KeyExists(HK)
+        Assert.Strict.IsTrue r.SetValue(HK & "\Editor", "Font", IaJson.NewString("Consolas"), why)
+        Assert.Strict.IsTrue r.KeyExists(HK)
+        Assert.Strict.IsFalse r.SetValue(HK, "n", IaJson.Parse("{""type"":""REG_LINK"",""data"":""""}"), why)
+        Assert.Strict.IsFalse r.SetValue(HK & "\\x", "n", IaJson.NewString(""), why)
+        Assert.Strict.IsTrue r.SetValue(HK & "\Editor", "Font", IaJson.NewNull(), why)
+        Assert.Strict.IsTrue r.GetValue(HK & "\Editor", "Font") Is Nothing
+        Assert.Strict.IsTrue r.KeyExists(HK & "\Editor")
+        Assert.Strict.IsTrue r.DeleteKey(HK)
+        Assert.Strict.IsFalse r.KeyExists(HK)
+        Assert.Strict.IsTrue r.KeyExists("HKEY_CURRENT_USER\Software\VB and VBA Program Settings")
+        Assert.Strict.IsFalse r.DeleteKey(HK)
+        Assert.Strict.IsTrue r.Read(HK) Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub Read_IsACopy()
+        Dim r As IaRegistry = Configured("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{"""":{""a"":""x""}}}}}")
+        Dim v As IaValue = r.Read("HKEY_CURRENT_USER")
+        v.Member("").SetMember "a", IaJson.NewString("changed")
+        Dim s As String
+        r.GetString "HKEY_CURRENT_USER", "a", s
+        Assert.Strict.AreEqual "x", s
+    End Sub
+
+    [TestCase]
+    Public Sub PassThrough_FillsWhatTheTreeLacks()
+        Dim src As New FakeRegistrySource
+        Set src.Tree = IaJson.Parse("{""HKEY_CURRENT_USER"":{""Lic"":{"""":{""key"":""real""}},""Other"":{"""":{""o"":""real""}}}}")
+        Dim r As IaRegistry = Configured("{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""OTHER"":{"""":{""o"":""tree""}}}}," & _
+            """passThrough"":[""HKEY_CURRENT_USER\\Lic"",""HKEY_CURRENT_USER\\Other"",""HKEY_CURRENT_USER\\Absent""]}}", , , src)
+        Dim s As String
+        Assert.Strict.IsTrue r.GetString("HKEY_CURRENT_USER\Lic", "key", s)
+        Assert.Strict.AreEqual "real", s
+        Assert.Strict.IsTrue r.GetString("HKEY_CURRENT_USER\Other", "o", s)
+        Assert.Strict.AreEqual "tree", s
+        Assert.Strict.IsFalse r.KeyExists("HKEY_CURRENT_USER\Absent")
+        Assert.Strict.AreEqual 2&, src.Asked.Count
+        Dim why As String
+        r.SetValue "HKEY_CURRENT_USER\Lic", "key", IaJson.NewString("written"), why
+        Assert.Strict.AreEqual "{"""":{""key"":""real""}}", IaJson.Serialize(src.Tree.Member("HKEY_CURRENT_USER").Member("Lic"))
+    End Sub
+
+    [TestCase]
+    Public Sub PassThrough_DefaultsToTheIdesList_AndLicenceNoneEmptiesIt()
+        Dim src As New FakeRegistrySource
+        Set src.Tree = IaJson.Parse("{""HKEY_CURRENT_USER"":{""Lic"":{"""":{""key"":""real""}}}}")
+        Dim r As IaRegistry = Configured("{""registry"":{}}", , , src, Array("HKEY_CURRENT_USER\Lic"))
+        Assert.Strict.IsTrue r.KeyExists("HKEY_CURRENT_USER\Lic")
+        Set r = Configured("{""registry"":{""passThrough"":[]}}", , , src, Array("HKEY_CURRENT_USER\Lic"))
+        Assert.Strict.IsFalse r.KeyExists("HKEY_CURRENT_USER\Lic")
+        Set r = Configured("{""licence"":""none"",""registry"":{""passThrough"":[""HKEY_CURRENT_USER\\Lic""]}}", , , src)
+        Assert.Strict.IsFalse r.KeyExists("HKEY_CURRENT_USER\Lic")
+        Assert.Strict.AreEqual 1&, src.Asked.Count
+    End Sub
+
+    [TestCase]
+    Public Sub RegistryRead_GivesTheTreeOrAKey()
+        Begin "{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""S"":{"""":{""a"":""x""}}}}}}"
+        Assert.Strict.AreEqual "{""id"":0,""result"":{""applied"":[""registry""]}}", mSink.Line(2)
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""tree"":{"""":{""a"":""x""}}}}", _
+            Send("{""id"":1,""method"":""registry.read"",""params"":{""key"":""hkey_current_user\\s""}}")
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""tree"":{"""":{}}}}", _
+            Send("{""id"":2,""method"":""registry.read"",""params"":{""key"":""HKEY_CURRENT_USER\\Absent""}}")
+        Assert.Strict.AreEqual """key""", Kit.Field(Send("{""id"":3,""method"":""registry.read"",""params"":{""key"":5}}"), "error.data.member")
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""tree"":{"""":{},""HKEY_CURRENT_USER"":{"""":{},""S"":{"""":{""a"":""x""}}}}}}", _
+            Send("{""id"":4,""method"":""registry.read""}")
+    End Sub
+
+    [TestCase]
+    Public Sub RegistryWrite_ChecksItsMembers()
+        Begin "{""registry"":{}}"
+        Assert.Strict.AreEqual """key""", Kit.Field(Send("{""id"":1,""method"":""registry.write"",""params"":{""name"":""n"",""value"":""v""}}"), "error.data.member")
+        Assert.Strict.AreEqual """name""", Kit.Field(Send("{""id"":2,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER"",""value"":""v""}}"), "error.data.member")
+        Assert.Strict.AreEqual """value""", Kit.Field(Send("{""id"":3,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER"",""name"":""n""}}"), "error.data.member")
+        Assert.Strict.AreEqual """value""", Kit.Field(Send("{""id"":4,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER"",""name"":""n"",""value"":{""type"":""REG_NONE"",""data"":""""}}}"), "error.data.member")
+        Assert.Strict.AreEqual "{""id"":5,""result"":{}}", Send("{""id"":5,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER"",""name"":""n"",""value"":""v""}}")
+    End Sub
+
+    [TestCase]
+    Public Sub RegistryChanged_ReportsEachChange()
+        Begin "{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""K"":{"""":{""a"":""x""},""Sub"":{"""":{""b"":""y""}}}}}}}"
+        Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""registry.changed""]}}"
+        Dim before As Long = mSink.Count
+        ' The same value again changes nothing.
+        Send "{""id"":2,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER\\k"",""name"":""A"",""value"":""x""}}"
+        Assert.Strict.AreEqual before + 1, mSink.Count
+        Send "{""id"":3,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER\\k"",""name"":""A"",""value"":{""type"":""REG_DWORD"",""data"":1}}}"
+        Assert.Strict.AreEqual """registry.changed""", Kit.Field(mSink.Line(mSink.Count - 1), "event")
+        Assert.Strict.AreEqual "{""key"":""HKEY_CURRENT_USER\\K"",""name"":""a"",""value"":{""type"":""REG_DWORD"",""data"":1}}", _
+            Kit.Field(mSink.Line(mSink.Count - 1), "params")
+        ' The IDE's own writes are reported too, and a deleted key reports each value it held.
+        before = mSink.Count
+        Assert.Strict.IsTrue mBackend.Registry.DeleteKey("HKEY_CURRENT_USER\K")
+        Assert.Strict.AreEqual before + 2, mSink.Count
+        Assert.Strict.AreEqual "{""key"":""HKEY_CURRENT_USER\\K"",""name"":""a"",""value"":null}", Kit.Field(mSink.Line(before + 1), "params")
+        Assert.Strict.AreEqual "{""key"":""HKEY_CURRENT_USER\\K\\Sub"",""name"":""b"",""value"":null}", Kit.Field(mSink.Line(before + 2), "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Base64_RoundTripsAndIsStrict()
+        Dim b() As Byte
+        Dim n As Long
+        Dim s As Variant
+        For Each s In Array("", "AA==", "AAE=", "AAEC", "/+8A", "SGVsbG8sIHdvcmxkIQ==")
+            Assert.Strict.IsTrue IaBase64.TryDecode(CStr(s), b, n), CStr(s)
+            Assert.Strict.AreEqual CStr(s), IaBase64.Encode(b, n)
+        Next
+        Assert.Strict.IsTrue IaBase64.TryDecode("SGVsbG8=", b, n)
+        Assert.Strict.AreEqual 5&, n
+        Assert.Strict.AreEqual 111&, CLng(b(4))
+        For Each s In Array("A", "AA=", "AB==", "AAF=", "A=AA", "AA AA", "====", "AA-_")
+            Assert.Strict.IsFalse IaBase64.TryDecode(CStr(s), b, n), CStr(s)
+        Next
+    End Sub
+
+    [TestCase]
+    Public Sub WinRegistry_ReadsARealKey()
+        Dim src As IaRegistrySource = New IaWinRegistry
+        Dim k As IaValue = src.ReadKey("HKEY_CURRENT_USER\Control Panel\International")
+        Assert.Strict.IsFalse k Is Nothing
+        Assert.Strict.AreEqual CLng(iaString), CLng(k.Member("").Member("LocaleName").Kind)
+        Assert.Strict.IsTrue IaRegTree.IndexOfName(k, "geo", True) >= 0
+        Assert.Strict.IsTrue src.ReadKey("HKEY_CURRENT_USER\Control Panel\No Such Key 7f3a") Is Nothing
+        Assert.Strict.IsTrue src.ReadKey("HKEY_NOWHERE\x") Is Nothing
+        Dim why As String
+        Dim norm As IaValue
+        Assert.Strict.IsTrue IaRegTree.NormalizeKey(k, "International", norm, why), why
+    End Sub
+End Module

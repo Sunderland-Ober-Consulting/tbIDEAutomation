@@ -33,6 +33,10 @@
       "Sources/Library/IaPipe.twin"
     ],
     [
+      "../../src/tbIDEAutomation/Sources/IaRegistry.twin",
+      "Sources/Library/IaRegistry.twin"
+    ],
+    [
       "../unit/Sources/Fakes.twin",
       "Sources/Unit/Fakes.twin"
     ],

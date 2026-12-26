@@ -999,8 +999,10 @@ already says.
 
 **The backends, and where they live.** The WebView backend is not an adapter. It is the
 WebView2 host: the WebView2, `hostAppObject`, the page server and the page readers, which is
-tblaunch's IDE mode today. The relay stays in tblaunch's front end, because `tblaunch serve` uses
-it too; in IDE mode it is the `ICompilerFeed`. The other arrangement, a backend that calls back
+tblaunch's IDE mode today. The relay stays in tblaunch's front end, where IDE mode uses it, and
+in IDE mode it is the `ICompilerFeed`. `tblaunch serve` does not use the relay: it is a compiler
+client of its own, so there `CompilerLink` would be fed from hooks at that client's send and
+receive, as in "Who feeds CompilerLink" above. The other arrangement, a backend that calls back
 into a host interface tblaunch implements, needs two interfaces kept in step, with the page
 knowledge split across them; the split does not take it. **The tbLauncher repository carries the
 front end and every backend** (owner, 2026-12-26), so that the move adds no repository; how it

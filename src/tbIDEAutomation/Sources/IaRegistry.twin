@@ -1,0 +1,982 @@
+' IaRegistry.twin: the registry tree a client gives in configure (SPEC.md sections 3.2 and 3.3).
+'
+'   IaRegistry         the tree, for the connection's life: configure's registry and licence
+'                      members, the IDE's own reads and writes, registry.read, registry.write and
+'                      registry.changed
+'   IaRegistrySource   where a passThrough key is read from: the real registry, or a test's tree
+'   IaWinRegistry      IaRegistrySource over the real registry; it only reads
+'   IaRegTree          names, key paths, and the checks that make a tree canonical
+'   IaBase64           a REG_BINARY's data
+'
+' A tree is held canonical: every key has its "" member, holding its values; a REG_SZ is a plain
+' string; every other value is {type, data}; a REG_QWORD's digits have no leading zero; a
+' REG_BINARY's base64 is padded. Names compare as the registry's do, ordinally and without regard
+' to case (CompareStringOrdinal), and never by the locale. A name keeps the case it was first
+' written with.
+'
+' A passThrough key is read once, when configure is taken, and put into the tree where the tree
+' lacks that key. From then on it is part of the tree: registry.read returns it, and a write to it
+' goes into the tree. Nothing here writes the real registry.
+
+Class IaRegistrySource
+    ' The key at path (backslashes, from the hive down) as a RegistryKey, with its subkeys;
+    ' Nothing when there is no such key.
+    Public Function ReadKey(ByVal path As String) As IaValue
+    End Function
+End Class
+
+Module IaRegTree
+    Private Declare PtrSafe Function CompareStringOrdinal Lib "kernel32" (ByVal a As LongPtr, ByVal na As Long, _
+        ByVal b As LongPtr, ByVal nb As Long, ByVal ignoreCase As Long) As Long
+    Private Const CSTR_EQUAL As Long = 2
+    Private Const QwordMax As String = "18446744073709551615"
+
+    ' Whether two names are the same name to the registry.
+    Public Function SameName(ByVal a As String, ByVal b As String) As Boolean
+        If Len(a) <> Len(b) Then Return False
+        If Len(a) = 0 Then Return True
+        Return CompareStringOrdinal(StrPtr(a), Len(a), StrPtr(b), Len(b), 1) = CSTR_EQUAL
+    End Function
+
+    ' The index of the member of obj with this name, or -1. skipValues leaves out a key's ""
+    ' member, so that a subkey is looked for among the subkeys alone.
+    Public Function IndexOfName(ByVal obj As IaValue, ByVal name As String, ByVal skipValues As Boolean) As Long
+        Dim i As Long
+        For i = 0 To obj.Count - 1
+            If skipValues And Len(obj.KeyAt(i)) = 0 Then
+            ElseIf SameName(obj.KeyAt(i), name) Then
+                Return i
+            End If
+        Next
+        Return -1
+    End Function
+
+    ' A key with no subkey and no value.
+    Public Function NewKey() As IaValue
+        Dim k As IaValue = IaJson.NewObject()
+        k.SetMember "", IaJson.NewObject()
+        Return k
+    End Function
+
+    ' A value of a type other than REG_SZ.
+    Public Function TypedValue(ByVal typeName As String, ByVal data As IaValue) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "type", IaJson.NewString(typeName)
+        v.SetMember "data", data
+        Return v
+    End Function
+
+    ' The type of a canonical value.
+    Public Function ValueType(ByVal v As IaValue) As String
+        If v.Kind = iaString Then Return "REG_SZ"
+        Return v.Member("type").StrValue
+    End Function
+
+    ' A key path, "HKEY_CURRENT_USER\Software\...", split into its names. Returns false, with
+    ' why, for an empty path or an empty name in it.
+    Public Function SplitKeyPath(ByVal path As String, ByRef parts() As String, ByRef why As String) As Boolean
+        If Len(path) = 0 Then
+            why = "a key path must not be empty"
+            Return False
+        End If
+        parts = Split(path, "\")
+        Dim i As Long
+        For i = 0 To UBound(parts)
+            If Len(parts(i)) = 0 Then
+                why = "the key path """ & path & """ has an empty name in it"
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' v as a canonical RegistryKey in result. Returns false, with why, for anything SPEC.md
+    ' section 3.3 refuses. where names v in why.
+    Public Function NormalizeKey(ByVal v As IaValue, ByVal where As String, ByRef result As IaValue, ByRef why As String) As Boolean
+        If v Is Nothing Then
+            why = where & " is missing"
+            Return False
+        End If
+        If v.Kind <> iaObject Then
+            why = where & " must be an object"
+            Return False
+        End If
+        Dim k As IaValue = NewKey()
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long
+        Dim j As Long
+        Dim name As String
+        Dim given As IaValue
+        Dim nv As IaValue
+        Dim child As IaValue
+        For i = 0 To v.Count - 1
+            name = v.KeyAt(i)
+            If Len(name) = 0 Then
+                Set given = v.ItemAt(i)
+                If given.Kind <> iaObject Then
+                    why = where & ": the """" member must be an object of values"
+                    Return False
+                End If
+                For j = 0 To given.Count - 1
+                    If IndexOfName(vals, given.KeyAt(j), False) >= 0 Then
+                        why = where & " has two values whose names differ only in case: """ & given.KeyAt(j) & """"
+                        Return False
+                    End If
+                    If Not NormalizeValue(given.ItemAt(j), nv, why) Then
+                        why = where & ", value """ & given.KeyAt(j) & """: " & why
+                        Return False
+                    End If
+                    vals.SetMember given.KeyAt(j), nv
+                Next
+            Else
+                If InStr(name, "\") > 0 Then
+                    why = where & ": the key name """ & name & """ has a backslash in it"
+                    Return False
+                End If
+                If IndexOfName(k, name, True) >= 0 Then
+                    why = where & " has two keys whose names differ only in case: """ & name & """"
+                    Return False
+                End If
+                If Not NormalizeKey(v.ItemAt(i), where & "\" & name, child, why) Then Return False
+                k.SetMember name, child
+            End If
+        Next
+        Set result = k
+        Return True
+    End Function
+
+    ' v as a canonical RegistryValue in result. Returns false, with why, for a type SPEC.md
+    ' section 3.3 refuses or data that does not fit the type.
+    Public Function NormalizeValue(ByVal v As IaValue, ByRef result As IaValue, ByRef why As String) As Boolean
+        If v Is Nothing Then
+            why = "the value is missing"
+            Return False
+        End If
+        If v.Kind = iaString Then
+            Set result = IaJson.NewString(v.StrValue)
+            Return True
+        End If
+        If v.Kind <> iaObject Then
+            why = "a value must be a string or {type, data}"
+            Return False
+        End If
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.KeyAt(i) <> "type" And v.KeyAt(i) <> "data" Then
+                why = "a value has no member """ & v.KeyAt(i) & """"
+                Return False
+            End If
+        Next
+        Dim t As IaValue = v.Member("type")
+        Dim d As IaValue = v.Member("data")
+        If t Is Nothing Then
+            why = "the value's type is missing"
+            Return False
+        End If
+        If t.Kind <> iaString Then
+            why = "the value's type must be a string"
+            Return False
+        End If
+        If d Is Nothing Then
+            why = "the value's data is missing"
+            Return False
+        End If
+        Select Case t.StrValue
+            Case "REG_SZ", "REG_EXPAND_SZ"
+                If d.Kind <> iaString Then
+                    why = "a " & t.StrValue & "'s data must be a string"
+                    Return False
+                End If
+                If t.StrValue = "REG_SZ" Then
+                    Set result = IaJson.NewString(d.StrValue)
+                Else
+                    Set result = TypedValue(t.StrValue, IaJson.NewString(d.StrValue))
+                End If
+            Case "REG_DWORD"
+                If d.Kind <> iaNumber Then
+                    why = "a REG_DWORD's data must be an integer from 0 to 4294967295"
+                    Return False
+                End If
+                If Not d.IsInteger Then
+                    why = "a REG_DWORD's data must be an integer from 0 to 4294967295"
+                    Return False
+                End If
+                If d.IntValue < 0 Or d.IntValue > 4294967295^ Then
+                    why = "a REG_DWORD's data must be an integer from 0 to 4294967295"
+                    Return False
+                End If
+                Set result = TypedValue("REG_DWORD", IaJson.NewInt(d.IntValue))
+            Case "REG_QWORD"
+                Dim digits As String
+                If d.Kind <> iaString Then
+                    why = "a REG_QWORD's data must be a string of decimal digits"
+                    Return False
+                End If
+                If Not QwordDigits(d.StrValue, digits) Then
+                    why = "a REG_QWORD's data must be a string of decimal digits from 0 to " & QwordMax
+                    Return False
+                End If
+                Set result = TypedValue("REG_QWORD", IaJson.NewString(digits))
+            Case "REG_BINARY"
+                Dim bytes() As Byte
+                Dim n As Long
+                If d.Kind <> iaString Then
+                    why = "a REG_BINARY's data must be a base64 string"
+                    Return False
+                End If
+                If Not IaBase64.TryDecode(d.StrValue, bytes, n) Then
+                    why = "a REG_BINARY's data is not base64"
+                    Return False
+                End If
+                Set result = TypedValue("REG_BINARY", IaJson.NewString(IaBase64.Encode(bytes, n)))
+            Case "REG_MULTI_SZ"
+                If d.Kind <> iaArray Then
+                    why = "a REG_MULTI_SZ's data must be an array of strings"
+                    Return False
+                End If
+                Dim a As IaValue = IaJson.NewArray()
+                For i = 0 To d.Count - 1
+                    If d.ItemAt(i).Kind <> iaString Then
+                        why = "a REG_MULTI_SZ's data must be an array of strings"
+                        Return False
+                    End If
+                    a.AddItem IaJson.NewString(d.ItemAt(i).StrValue)
+                Next
+                Set result = TypedValue("REG_MULTI_SZ", a)
+            Case Else
+                why = "the protocol does not take the type " & t.StrValue
+                Return False
+        End Select
+        Return True
+    End Function
+
+    ' The digits of s without leading zeros, when s is decimal digits of at most 64 bits.
+    Private Function QwordDigits(ByVal s As String, ByRef digits As String) As Boolean
+        If Len(s) = 0 Then Return False
+        Dim i As Long
+        Dim c As Long
+        For i = 1 To Len(s)
+            c = AscW(Mid$(s, i, 1))
+            If c < 48 Or c > 57 Then Return False
+        Next
+        i = 1
+        Do While i < Len(s) And Mid$(s, i, 1) = "0"
+            i = i + 1
+        Loop
+        digits = Mid$(s, i)
+        If Len(digits) > Len(QwordMax) Then Return False
+        If Len(digits) = Len(QwordMax) And digits > QwordMax Then Return False
+        Return True
+    End Function
+End Module
+
+Module IaBase64
+    Private Const Alphabet As String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    ' The first count bytes of b, from b(0), as padded base64.
+    Public Function Encode(ByRef b() As Byte, ByVal count As Long) As String
+        If count <= 0 Then Return ""
+        Dim buf As New IaBuf
+        Dim i As Long
+        Dim n As Long
+        For i = 0 To count - 1 Step 3
+            n = CLng(b(i)) * 65536
+            If i + 1 < count Then n = n Or CLng(b(i + 1)) * 256
+            If i + 2 < count Then n = n Or CLng(b(i + 2))
+            buf.Append Mid$(Alphabet, (n \ 262144) + 1, 1)
+            buf.Append Mid$(Alphabet, ((n \ 4096) And 63) + 1, 1)
+            If i + 1 < count Then
+                buf.Append Mid$(Alphabet, ((n \ 64) And 63) + 1, 1)
+            Else
+                buf.Append "="
+            End If
+            If i + 2 < count Then
+                buf.Append Mid$(Alphabet, (n And 63) + 1, 1)
+            Else
+                buf.Append "="
+            End If
+        Next
+        Return buf.Value()
+    End Function
+
+    ' s decoded into b, count bytes from b(0). Strict: padded to a multiple of four, no white
+    ' space, no "=" but at the end, and no bits set that the padding drops, so that Encode gives
+    ' s back. An empty s is no bytes.
+    Public Function TryDecode(ByVal s As String, ByRef b() As Byte, ByRef count As Long) As Boolean
+        count = 0
+        Dim n As Long = Len(s)
+        If n = 0 Then Return True
+        If n Mod 4 <> 0 Then Return False
+        Dim pad As Long
+        If Right$(s, 2) = "==" Then
+            pad = 2
+        ElseIf Right$(s, 1) = "=" Then
+            pad = 1
+        End If
+        ReDim b((n \ 4) * 3 - 1)
+        Dim i As Long
+        Dim j As Long
+        Dim acc As Long
+        Dim d As Long
+        For i = 1 To n
+            If i > n - pad Then
+                d = 0
+            Else
+                d = Sextet(AscW(Mid$(s, i, 1)))
+                If d < 0 Then Return False
+            End If
+            acc = acc * 64 + d
+            If i Mod 4 = 0 Then
+                b(j) = (acc \ 65536) And 255
+                b(j + 1) = (acc \ 256) And 255
+                b(j + 2) = acc And 255
+                j = j + 3
+                acc = 0
+            End If
+        Next
+        If pad >= 1 Then
+            If b(j - 1) <> 0 Then Return False
+        End If
+        If pad = 2 Then
+            If b(j - 2) <> 0 Then Return False
+        End If
+        count = j - pad
+        Return True
+    End Function
+
+    Private Function Sextet(ByVal c As Long) As Long
+        Select Case c
+            Case 65 To 90
+                Return c - 65
+            Case 97 To 122
+                Return c - 71
+            Case 48 To 57
+                Return c + 4
+            Case 43
+                Return 62
+            Case 47
+                Return 63
+        End Select
+        Return -1
+    End Function
+End Module
+
+[COMCreatable(False)]
+Class IaRegistry
+    Private mActive As Boolean
+    Private mRoot As IaValue
+    Private mServer As IaServer
+
+    Public Sub New()
+        Set mRoot = IaRegTree.NewKey()
+    End Sub
+
+    ' Whether configure gave a registry member: the IDE then reads and writes this tree, and
+    ' never the real registry. When false the tree is empty and registry.* is refused.
+    Public Property Get Active() As Boolean
+        Return mActive
+    End Property
+
+    ' Where registry.changed goes. Set it to Nothing when the connection ends.
+    Public Property Set Server(ByVal s As IaServer)
+        Set mServer = s
+    End Property
+
+    ' Adds the capability token and the names the registry serves to a backend's capabilities.
+    Public Sub AddCapabilities(ByVal caps As IaValue)
+        Dim n As Variant
+        For Each n In Array("registry", "registry.read", "registry.write", "registry.changed")
+            caps.AddItem IaJson.NewString(n)
+        Next
+    End Sub
+
+    ' Takes configure's registry and licence members (SPEC.md section 3.2). On false, member
+    ' and why say what is wrong, and nothing has changed. defaultPassThrough is the IDE's own
+    ' list of key paths read from the real registry when the client gives none: an array of
+    ' strings, the licence's keys, or Empty. source reads those keys; Nothing is the real
+    ' registry.
+    Public Function Configure(ByVal params As IaValue, ByVal defaultPassThrough As Variant, _
+            ByVal source As IaRegistrySource, ByRef member As String, ByRef why As String) As Boolean
+        Dim licenceNone As Boolean
+        Dim lv As IaValue = params.Member("licence")
+        If Not lv Is Nothing Then
+            Dim lok As Boolean
+            If lv.Kind = iaString Then
+                If lv.StrValue = "registry" Then lok = True
+                If lv.StrValue = "none" Then
+                    lok = True
+                    licenceNone = True
+                End If
+            End If
+            If Not lok Then
+                member = "licence"
+                why = "licence must be ""registry"" or ""none"""
+                Return False
+            End If
+        End If
+
+        Dim r As IaValue = params.Member("registry")
+        If r Is Nothing Then
+            mActive = False
+            Set mRoot = IaRegTree.NewKey()
+            Return True
+        End If
+        If r.Kind <> iaObject Then
+            member = "registry"
+            why = "registry must be an object"
+            Return False
+        End If
+        Dim i As Long
+        For i = 0 To r.Count - 1
+            If r.KeyAt(i) <> "tree" And r.KeyAt(i) <> "passThrough" Then
+                member = "registry." & r.KeyAt(i)
+                why = "registry has no member " & r.KeyAt(i)
+                Return False
+            End If
+        Next
+
+        Dim tree As IaValue = IaRegTree.NewKey()
+        Dim t As IaValue = r.Member("tree")
+        If Not t Is Nothing Then
+            If Not IaRegTree.NormalizeKey(t, "tree", tree, why) Then
+                member = "registry.tree"
+                Return False
+            End If
+        End If
+
+        Dim paths As New Collection
+        Dim parts() As String
+        Dim p As IaValue = r.Member("passThrough")
+        Dim x As Variant
+        If p Is Nothing Then
+            If IsArray(defaultPassThrough) Then
+                For Each x In defaultPassThrough
+                    If Not IaRegTree.SplitKeyPath(CStr(x), parts, why) Then _
+                        Err.Raise 5, "IaRegistry.Configure", "the IDE's default passThrough: " & why
+                    paths.Add CStr(x)
+                Next
+            End If
+        Else
+            If p.Kind <> iaArray Then
+                member = "registry.passThrough"
+                why = "passThrough must be an array of key paths"
+                Return False
+            End If
+            For i = 0 To p.Count - 1
+                If p.ItemAt(i).Kind <> iaString Then
+                    member = "registry.passThrough"
+                    why = "passThrough must be an array of key paths"
+                    Return False
+                End If
+                If Not IaRegTree.SplitKeyPath(p.ItemAt(i).StrValue, parts, why) Then
+                    member = "registry.passThrough"
+                    Return False
+                End If
+                paths.Add p.ItemAt(i).StrValue
+            Next
+        End If
+        If licenceNone Then Set paths = New Collection
+
+        Dim real As IaValue
+        Dim norm As IaValue
+        Dim stored As String
+        For Each x In paths
+            IaRegTree.SplitKeyPath CStr(x), parts, why
+            If Find(tree, parts, stored) Is Nothing Then
+                If source Is Nothing Then Set source = New IaWinRegistry
+                Set real = source.ReadKey(CStr(x))
+                If Not real Is Nothing Then
+                    If Not IaRegTree.NormalizeKey(real, CStr(x), norm, why) Then _
+                        Err.Raise 5, "IaRegistry.Configure", "the registry source gave a key the protocol refuses: " & why
+                    Graft tree, parts, norm
+                End If
+            End If
+        Next
+
+        Set mRoot = tree
+        mActive = True
+        Return True
+    End Function
+
+    ' The key at path, or the whole tree for "", as a copy; Nothing when there is no such key.
+    Public Function Read(Optional ByVal path As String = "") As IaValue
+        If Len(path) = 0 Then Return Copy(mRoot)
+        Dim k As IaValue = KeyAt(path)
+        If k Is Nothing Then Return Nothing
+        Return Copy(k)
+    End Function
+
+    Public Function KeyExists(ByVal path As String) As Boolean
+        Return Not KeyAt(path) Is Nothing
+    End Function
+
+    ' The value name of the key at path ("" its default value), as a copy; Nothing when absent.
+    Public Function GetValue(ByVal path As String, ByVal name As String) As IaValue
+        Dim k As IaValue = KeyAt(path)
+        If k Is Nothing Then Return Nothing
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long = IaRegTree.IndexOfName(vals, name, False)
+        If i < 0 Then Return Nothing
+        Return Copy(vals.ItemAt(i))
+    End Function
+
+    ' A REG_SZ's or REG_EXPAND_SZ's text in s. False when the value is absent or of another type.
+    Public Function GetString(ByVal path As String, ByVal name As String, ByRef s As String) As Boolean
+        Dim v As IaValue = GetValue(path, name)
+        If v Is Nothing Then Return False
+        If v.Kind = iaString Then
+            s = v.StrValue
+            Return True
+        End If
+        If v.Member("type").StrValue <> "REG_EXPAND_SZ" Then Return False
+        s = v.Member("data").StrValue
+        Return True
+    End Function
+
+    ' Sets the value name of the key at path, making the key and those above it as needed.
+    ' value is a RegistryValue; Nothing or null deletes the value. Returns false, with why, for
+    ' a path or a value SPEC.md section 3.3 refuses. Raises registry.changed when the value
+    ' changed.
+    Public Function SetValue(ByVal path As String, ByVal name As String, ByVal value As IaValue, ByRef why As String) As Boolean
+        Dim parts() As String
+        If Not IaRegTree.SplitKeyPath(path, parts, why) Then Return False
+        Dim deleting As Boolean = value Is Nothing
+        If Not deleting Then deleting = value.Kind = iaNull
+        If deleting Then
+            DeleteValue path, name
+            Return True
+        End If
+        Dim nv As IaValue
+        If Not IaRegTree.NormalizeValue(value, nv, why) Then Return False
+        Dim stored As String
+        Dim k As IaValue = Walk(mRoot, parts, True, stored)
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long = IaRegTree.IndexOfName(vals, name, False)
+        If i >= 0 Then
+            If IaJson.Serialize(vals.ItemAt(i)) = IaJson.Serialize(nv) Then Return True
+            name = vals.KeyAt(i)
+        End If
+        vals.SetMember name, nv
+        Changed stored, name, nv
+        Return True
+    End Function
+
+    ' Sets a REG_SZ.
+    Public Sub SetString(ByVal path As String, ByVal name As String, ByVal s As String)
+        Dim why As String
+        If Not SetValue(path, name, IaJson.NewString(s), why) Then Err.Raise 5, "IaRegistry.SetString", why
+    End Sub
+
+    ' Deletes the value name of the key at path. Returns whether there was one.
+    Public Function DeleteValue(ByVal path As String, ByVal name As String) As Boolean
+        Dim parts() As String
+        Dim why As String
+        If Not IaRegTree.SplitKeyPath(path, parts, why) Then Err.Raise 5, "IaRegistry.DeleteValue", why
+        Dim stored As String
+        Dim k As IaValue = Walk(mRoot, parts, False, stored)
+        If k Is Nothing Then Return False
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long = IaRegTree.IndexOfName(vals, name, False)
+        If i < 0 Then Return False
+        Dim n As String = vals.KeyAt(i)
+        vals.RemoveAt i
+        Changed stored, n, Nothing
+        Return True
+    End Function
+
+    ' Deletes the key at path and everything under it, raising registry.changed with a null
+    ' value for each value it held. Returns whether there was such a key.
+    Public Function DeleteKey(ByVal path As String) As Boolean
+        Dim parts() As String
+        Dim why As String
+        If Not IaRegTree.SplitKeyPath(path, parts, why) Then Err.Raise 5, "IaRegistry.DeleteKey", why
+        Dim stored As String
+        Dim parent As IaValue = mRoot
+        If UBound(parts) > 0 Then
+            Dim up() As String
+            ReDim up(UBound(parts) - 1)
+            Dim i As Long
+            For i = 0 To UBound(up)
+                up(i) = parts(i)
+            Next
+            Set parent = Walk(mRoot, up, False, stored)
+            If parent Is Nothing Then Return False
+        End If
+        Dim at As Long = IaRegTree.IndexOfName(parent, parts(UBound(parts)), True)
+        If at < 0 Then Return False
+        Dim full As String = parent.KeyAt(at)
+        If Len(stored) > 0 Then full = stored & "\" & full
+        Dim gone As IaValue = parent.ItemAt(at)
+        parent.RemoveAt at
+        Vanished full, gone
+        Return True
+    End Function
+
+    ' The names of the subkeys of the key at path, as an array; empty when there is no such key.
+    Public Function SubKeyNames(ByVal path As String) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim k As IaValue = mRoot
+        If Len(path) > 0 Then Set k = KeyAt(path)
+        If k Is Nothing Then Return a
+        Dim i As Long
+        For i = 0 To k.Count - 1
+            If Len(k.KeyAt(i)) > 0 Then a.AddItem IaJson.NewString(k.KeyAt(i))
+        Next
+        Return a
+    End Function
+
+    ' The names of the values of the key at path, as an array; empty when there is no such key.
+    Public Function ValueNames(ByVal path As String) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim k As IaValue = KeyAt(path)
+        If k Is Nothing Then Return a
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long
+        For i = 0 To vals.Count - 1
+            a.AddItem IaJson.NewString(vals.KeyAt(i))
+        Next
+        Return a
+    End Function
+
+    ' Answers registry.read and registry.write (SPEC.md section 5.1). Returns false for any
+    ' other method, which it leaves unanswered.
+    Public Function Serve(ByVal c As IaCall) As Boolean
+        Select Case c.Method
+            Case "registry.read", "registry.write"
+            Case Else
+                Return False
+        End Select
+        If Not mActive Then
+            c.Fail IaWire.ErrRefused, "configure gave no registry tree: the IDE uses the real registry"
+            Return True
+        End If
+        Dim why As String
+        Dim parts() As String
+        Dim key As IaValue = c.Params.Member("key")
+        If c.Method = "registry.read" Then
+            Dim path As String
+            If Not key Is Nothing Then
+                If key.Kind <> iaString Then
+                    Invalid c, "key", "key must be a key path"
+                    Return True
+                End If
+                If Not IaRegTree.SplitKeyPath(key.StrValue, parts, why) Then
+                    Invalid c, "key", why
+                    Return True
+                End If
+                path = key.StrValue
+            End If
+            Dim tree As IaValue = Read(path)
+            If tree Is Nothing Then Set tree = IaRegTree.NewKey()
+            Dim r As IaValue = IaJson.NewObject()
+            r.SetMember "tree", tree
+            c.Respond r
+            Return True
+        End If
+
+        If key Is Nothing Then
+            Invalid c, "key", "key is missing"
+            Return True
+        End If
+        If key.Kind <> iaString Then
+            Invalid c, "key", "key must be a key path"
+            Return True
+        End If
+        If Not IaRegTree.SplitKeyPath(key.StrValue, parts, why) Then
+            Invalid c, "key", why
+            Return True
+        End If
+        Dim name As IaValue = c.Params.Member("name")
+        If name Is Nothing Then
+            Invalid c, "name", "name is missing"
+            Return True
+        End If
+        If name.Kind <> iaString Then
+            Invalid c, "name", "name must be a string"
+            Return True
+        End If
+        Dim value As IaValue = c.Params.Member("value")
+        If value Is Nothing Then
+            Invalid c, "value", "value is missing: null deletes the value"
+            Return True
+        End If
+        If Not SetValue(key.StrValue, name.StrValue, value, why) Then
+            Invalid c, "value", why
+            Return True
+        End If
+        c.Respond
+        Return True
+    End Function
+
+    Private Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    Private Function KeyAt(ByVal path As String) As IaValue
+        Dim parts() As String
+        Dim why As String
+        If Not IaRegTree.SplitKeyPath(path, parts, why) Then Err.Raise 5, "IaRegistry", why
+        Dim stored As String
+        Return Walk(mRoot, parts, False, stored)
+    End Function
+
+    ' The key at parts under root, or Nothing; with create, the keys missing on the way are
+    ' made. stored is the path in the case the tree holds.
+    Private Function Walk(ByVal root As IaValue, ByRef parts() As String, ByVal create As Boolean, ByRef stored As String) As IaValue
+        Dim k As IaValue = root
+        Dim i As Long
+        Dim at As Long
+        Dim child As IaValue
+        stored = ""
+        For i = 0 To UBound(parts)
+            at = IaRegTree.IndexOfName(k, parts(i), True)
+            If at >= 0 Then
+                If Len(stored) > 0 Then stored = stored & "\"
+                stored = stored & k.KeyAt(at)
+                Set k = k.ItemAt(at)
+            ElseIf create Then
+                Set child = IaRegTree.NewKey()
+                k.SetMember parts(i), child
+                If Len(stored) > 0 Then stored = stored & "\"
+                stored = stored & parts(i)
+                Set k = child
+            Else
+                Return Nothing
+            End If
+        Next
+        Return k
+    End Function
+
+    Private Function Find(ByVal root As IaValue, ByRef parts() As String, ByRef stored As String) As IaValue
+        Return Walk(root, parts, False, stored)
+    End Function
+
+    ' Puts key at parts under root, which lacks it.
+    Private Sub Graft(ByVal root As IaValue, ByRef parts() As String, ByVal key As IaValue)
+        Dim stored As String
+        Dim parent As IaValue = root
+        If UBound(parts) > 0 Then
+            Dim up() As String
+            ReDim up(UBound(parts) - 1)
+            Dim i As Long
+            For i = 0 To UBound(up)
+                up(i) = parts(i)
+            Next
+            Set parent = Walk(root, up, True, stored)
+        End If
+        parent.SetMember parts(UBound(parts)), key
+    End Sub
+
+    ' registry.changed for each value of a key that has gone, and of its subkeys.
+    Private Sub Vanished(ByVal path As String, ByVal k As IaValue)
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long
+        For i = 0 To vals.Count - 1
+            Changed path, vals.KeyAt(i), Nothing
+        Next
+        For i = 0 To k.Count - 1
+            If Len(k.KeyAt(i)) > 0 Then Vanished path & "\" & k.KeyAt(i), k.ItemAt(i)
+        Next
+    End Sub
+
+    Private Sub Changed(ByVal path As String, ByVal name As String, ByVal value As IaValue)
+        If mServer Is Nothing Then Exit Sub
+        If Not mServer.Subscribed("registry.changed") Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "key", IaJson.NewString(path)
+        p.SetMember "name", IaJson.NewString(name)
+        If value Is Nothing Then
+            p.SetMember "value", IaJson.NewNull()
+        Else
+            p.SetMember "value", Copy(value)
+        End If
+        mServer.Emit "registry.changed", p
+    End Sub
+
+    Private Function Copy(ByVal v As IaValue) As IaValue
+        Return IaJson.Parse(IaJson.Serialize(v))
+    End Function
+End Class
+
+[COMCreatable(False)]
+Class IaWinRegistry
+    Implements IaRegistrySource
+
+    Private Declare PtrSafe Function RegOpenKeyExW Lib "advapi32" (ByVal hKey As LongPtr, ByVal lpSubKey As LongPtr, _
+        ByVal ulOptions As Long, ByVal samDesired As Long, ByRef phkResult As LongPtr) As Long
+    Private Declare PtrSafe Function RegCloseKey Lib "advapi32" (ByVal hKey As LongPtr) As Long
+    Private Declare PtrSafe Function RegQueryInfoKeyW Lib "advapi32" (ByVal hKey As LongPtr, ByVal lpClass As LongPtr, _
+        ByVal lpcchClass As LongPtr, ByVal lpReserved As LongPtr, ByRef lpcSubKeys As Long, ByRef lpcbMaxSubKeyLen As Long, _
+        ByRef lpcbMaxClassLen As Long, ByRef lpcValues As Long, ByRef lpcbMaxValueNameLen As Long, _
+        ByRef lpcbMaxValueLen As Long, ByVal lpcbSecurityDescriptor As LongPtr, ByVal lpftLastWriteTime As LongPtr) As Long
+    Private Declare PtrSafe Function RegEnumValueW Lib "advapi32" (ByVal hKey As LongPtr, ByVal dwIndex As Long, _
+        ByVal lpValueName As LongPtr, ByRef lpcchValueName As Long, ByVal lpReserved As LongPtr, ByRef lpType As Long, _
+        ByVal lpData As LongPtr, ByRef lpcbData As Long) As Long
+    Private Declare PtrSafe Function RegEnumKeyExW Lib "advapi32" (ByVal hKey As LongPtr, ByVal dwIndex As Long, _
+        ByVal lpName As LongPtr, ByRef lpcchName As Long, ByVal lpReserved As LongPtr, ByVal lpClass As LongPtr, _
+        ByVal lpcchClass As LongPtr, ByVal lpftLastWriteTime As LongPtr) As Long
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal dst As LongPtr, ByVal src As LongPtr, ByVal n As LongPtr)
+
+    Private Const KEY_READ As Long = &H20019
+    Private Const ERROR_MORE_DATA As Long = 234
+    Private Const ERROR_NO_MORE_ITEMS As Long = 259
+    Private Const REG_SZ As Long = 1
+    Private Const REG_EXPAND_SZ As Long = 2
+    Private Const REG_BINARY As Long = 3
+    Private Const REG_DWORD As Long = 4
+    Private Const REG_MULTI_SZ As Long = 7
+    Private Const REG_QWORD As Long = 11
+    ' Deeper keys are left out; a passThrough key is a small one.
+    Private Const MaxDepth As Long = 32
+
+    Private Function IaRegistrySource_ReadKey(ByVal path As String) As IaValue
+        Dim parts() As String
+        Dim why As String
+        If Not IaRegTree.SplitKeyPath(path, parts, why) Then Return Nothing
+        Dim hive As LongPtr = HiveOf(parts(0))
+        If hive = 0 Then Return Nothing
+        If UBound(parts) = 0 Then Return ReadOpen(hive, 0)
+        Dim h As LongPtr
+        Dim subPath As String = Mid$(path, Len(parts(0)) + 2)
+        If RegOpenKeyExW(hive, StrPtr(subPath), 0, KEY_READ, h) <> 0 Then Return Nothing
+        Dim k As IaValue
+        On Error GoTo Failed
+        Set k = ReadOpen(h, 0)
+        RegCloseKey h
+        Return k
+    Failed:
+        Dim n As Long = Err.Number
+        Dim d As String = Err.Description
+        RegCloseKey h
+        Err.Raise n, "IaWinRegistry", d
+    End Function
+
+    ' The predefined keys, &H80000000 and up, sign-extended on win64 as the headers make them.
+    Private Function HiveOf(ByVal name As String) As LongPtr
+        If IaRegTree.SameName(name, "HKEY_CLASSES_ROOT") Then Return CLngPtr(-2147483648^)
+        If IaRegTree.SameName(name, "HKEY_CURRENT_USER") Then Return CLngPtr(-2147483647)
+        If IaRegTree.SameName(name, "HKEY_LOCAL_MACHINE") Then Return CLngPtr(-2147483646)
+        If IaRegTree.SameName(name, "HKEY_USERS") Then Return CLngPtr(-2147483645)
+        If IaRegTree.SameName(name, "HKEY_CURRENT_CONFIG") Then Return CLngPtr(-2147483643)
+        Return 0
+    End Function
+
+    Private Function ReadOpen(ByVal h As LongPtr, ByVal depth As Long) As IaValue
+        Dim k As IaValue = IaRegTree.NewKey()
+        Dim nSub As Long
+        Dim maxSub As Long
+        Dim maxClass As Long
+        Dim nVal As Long
+        Dim maxName As Long
+        Dim maxData As Long
+        If RegQueryInfoKeyW(h, 0, 0, 0, nSub, maxSub, maxClass, nVal, maxName, maxData, 0, 0) <> 0 Then Return k
+
+        Dim vals As IaValue = k.Member("")
+        Dim i As Long
+        Dim tries As Long
+        Dim rc As Long
+        Dim nameLen As Long
+        Dim typ As Long
+        Dim dataLen As Long
+        Dim nameBuf As String
+        Dim data() As Byte
+        Dim v As IaValue
+        Dim nameCap As Long = maxName + 1
+        Dim dataCap As Long = maxData + 2
+        For i = 0 To nVal - 1
+            tries = 0
+            Do
+                nameBuf = String$(nameCap, vbNullChar)
+                ReDim data(dataCap - 1)
+                nameLen = nameCap
+                dataLen = dataCap
+                rc = RegEnumValueW(h, i, StrPtr(nameBuf), nameLen, 0, typ, VarPtr(data(0)), dataLen)
+                If rc <> ERROR_MORE_DATA Then Exit Do
+                tries = tries + 1
+                If tries > 8 Then Exit Do
+                nameCap = nameCap * 2 + 16
+                dataCap = dataCap * 2 + 16
+            Loop
+            If rc = ERROR_NO_MORE_ITEMS Then Exit For
+            If rc = 0 Then
+                Set v = Convert(typ, data, dataLen)
+                If Not v Is Nothing Then
+                    If IaRegTree.IndexOfName(vals, Left$(nameBuf, nameLen), False) < 0 Then vals.SetMember Left$(nameBuf, nameLen), v
+                End If
+            End If
+        Next
+
+        If depth >= MaxDepth Then Return k
+        Dim ch As LongPtr
+        Dim kn As String
+        For i = 0 To nSub - 1
+            ' A key's name has at most 255 characters.
+            nameBuf = String$(256, vbNullChar)
+            nameLen = 256
+            rc = RegEnumKeyExW(h, i, StrPtr(nameBuf), nameLen, 0, 0, 0, 0)
+            If rc = ERROR_NO_MORE_ITEMS Then Exit For
+            If rc = 0 Then
+                kn = Left$(nameBuf, nameLen)
+                If RegOpenKeyExW(h, StrPtr(kn), 0, KEY_READ, ch) = 0 Then
+                    Set v = ReadOpen(ch, depth + 1)
+                    RegCloseKey ch
+                    If IaRegTree.IndexOfName(k, kn, True) < 0 Then k.SetMember kn, v
+                End If
+            End If
+        Next
+        Return k
+    End Function
+
+    ' A value's bytes as a RegistryValue; Nothing for a type the protocol leaves out.
+    Private Function Convert(ByVal typ As Long, ByRef data() As Byte, ByVal n As Long) As IaValue
+        Dim s As String
+        Dim z As Long
+        Select Case typ
+            Case REG_SZ, REG_EXPAND_SZ
+                s = Chars(data, n)
+                z = InStr(s, vbNullChar)
+                If z > 0 Then s = Left$(s, z - 1)
+                If typ = REG_SZ Then Return IaJson.NewString(s)
+                Return IaRegTree.TypedValue("REG_EXPAND_SZ", IaJson.NewString(s))
+            Case REG_DWORD
+                If n < 4 Then Return Nothing
+                Dim dw As LongLong = CLngLng(data(0)) + CLngLng(data(1)) * 256 + CLngLng(data(2)) * 65536 + CLngLng(data(3)) * 16777216
+                Return IaRegTree.TypedValue("REG_DWORD", IaJson.NewInt(dw))
+            Case REG_QWORD
+                If n < 8 Then Return Nothing
+                Dim q As Variant = CDec(0)
+                Dim j As Long
+                For j = 7 To 0 Step -1
+                    q = q * 256 + data(j)
+                Next
+                Return IaRegTree.TypedValue("REG_QWORD", IaJson.NewString(CStr(q)))
+            Case REG_BINARY
+                Return IaRegTree.TypedValue("REG_BINARY", IaJson.NewString(IaBase64.Encode(data, n)))
+            Case REG_MULTI_SZ
+                s = Chars(data, n)
+                Do While Right$(s, 1) = vbNullChar
+                    s = Left$(s, Len(s) - 1)
+                Loop
+                Dim a As IaValue = IaJson.NewArray()
+                Dim item As Variant
+                If Len(s) > 0 Then
+                    For Each item In Split(s, vbNullChar)
+                        a.AddItem IaJson.NewString(CStr(item))
+                    Next
+                End If
+                Return IaRegTree.TypedValue("REG_MULTI_SZ", a)
+        End Select
+        Return Nothing
+    End Function
+
+    ' The UTF-16 text in the first n bytes of data.
+    Private Function Chars(ByRef data() As Byte, ByVal n As Long) As String
+        Dim units As Long = n \ 2
+        If units <= 0 Then Return ""
+        Dim s As String = String$(units, vbNullChar)
+        RtlMoveMemory StrPtr(s), VarPtr(data(0)), units * 2
+        Return s
+    End Function
+End Class

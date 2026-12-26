@@ -77,6 +77,19 @@ Class IaValue
         mCount = mCount + 1
     End Sub
 
+    ' Removes the element or member at index; those after it move down by one.
+    Public Sub RemoveAt(ByVal index As Long)
+        If index < 0 Or index >= mCount Then Err.Raise 9, "IaValue.RemoveAt", "no element at " & index
+        Dim i As Long
+        For i = index To mCount - 2
+            Set mItems(i) = mItems(i + 1)
+            mKeys(i) = mKeys(i + 1)
+        Next
+        mCount = mCount - 1
+        Set mItems(mCount) = Nothing
+        mKeys(mCount) = ""
+    End Sub
+
     Private Sub Grow()
         If mCount = 0 Then
             If Not IsArrayInitialized(mItems) Then

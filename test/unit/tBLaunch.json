@@ -31,6 +31,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaPipe.twin",
       "Sources/Library/IaPipe.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaRegistry.twin",
+      "Sources/Library/IaRegistry.twin"
     ]
   ]
 }
