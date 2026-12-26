@@ -102,10 +102,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   names, never a branch, so that a build here names the tblaunch it used. The submodule is
   read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
   here on the owner's word.
-- **This repository uses SHA-256 object names**, as tbLauncher and tbSkiaSVGInterop do. A SHA-1
-  repository, such as the documentation repository, cannot be fetched from: carry history across
-  with `git fast-export` in the source piped into `git fast-import` here, which writes every
-  object anew. `spec/`'s history came across that way.
+- **This repository uses SHA-1 object names**, as tbLauncher, tbSkiaSVGInterop and the
+  documentation repository do: a repository can hold a submodule only of its own object format,
+  and history can be fetched from any of them directly.
 
 ## Stages
 
