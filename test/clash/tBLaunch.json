@@ -37,6 +37,10 @@
       "Sources/Library/IaRegistry.twin"
     ],
     [
+      "../../src/tbIDEAutomation/Sources/IaConfig.twin",
+      "Sources/Library/IaConfig.twin"
+    ],
+    [
       "../../src/tbIDEAutomation/Sources/IaLibrary.twin",
       "Sources/Library/IaLibrary.twin"
     ],

@@ -48,7 +48,7 @@ Module ElementTests
     [TestCase]
     Public Sub Capabilities_ATreeAddsTheElementMethods()
         Build "element.destroyed"
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""hello"",""ready"",""exiting""," & _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting""," & _
             """element.find"",""element.describe"",""element.tree"",""element.items"",""element.bounds"",""element.hitTest"",""element.wait"",""element.destroyed""]", _
             Kit.Field(Kit.Sink.Line(1), "params.capabilities")
     End Sub

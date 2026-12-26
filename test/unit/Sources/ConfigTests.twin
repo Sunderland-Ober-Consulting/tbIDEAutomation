@@ -1,0 +1,297 @@
+' The connection's settings (IaConfig through IaServer, SPEC.md sections 3.2 and 5.1): the
+' defaults, configure's checks and canonical form, the ide.set* and window.set* requests with the
+' old values put back on a failure, ide.setZoom's check, and the private clipboard.
+
+[TestFixture]
+Module ConfigTests
+    ' A server whose backend serves the names in served, configured with params, and ready.
+    Private Sub Begin(ByVal served As String, Optional ByVal params As String = "{}")
+        Kit.Begin served, False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":" & params & "}"
+        Kit.Server.SignalReady
+    End Sub
+
+    Private Function Value(ByVal name As String) As String
+        Return IaJson.Serialize(Kit.Server.Config.Value(name))
+    End Function
+
+    ' The member configure refuses with these params, or "(taken)".
+    Private Function Refused(ByVal params As String) As String
+        Kit.Begin "compiler.client", False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":" & params & "}"
+        If Kit.Server.Configured Then Return "(taken)"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual 0&, Kit.Backend.Calls.Count
+        Return Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Function
+
+    ' The member a request refuses, or "(taken)" when the backend was handed it.
+    Private Function RequestRefused(ByVal method As String, ByVal params As String) As String
+        Dim before As Long = Kit.Backend.Calls.Count
+        Kit.Send "{""id"":1,""method"":""" & method & """,""params"":" & params & "}"
+        If Kit.Backend.Calls.Count > before Then
+            Kit.Backend.LastCall(method).Respond
+            Return "(taken)"
+        End If
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Return Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Function
+
+    [TestCase]
+    Public Sub Defaults_AreTheSafeOnes()
+        Begin ""
+        Assert.Strict.AreEqual "exit", Kit.Server.Config.Text("onDisconnect")
+        Assert.Strict.IsFalse Kit.Server.Config.Flag("firstRun")
+        Assert.Strict.AreEqual "registry", Kit.Server.Config.Text("licence")
+        Assert.Strict.AreEqual "record", Kit.Server.Config.Text("network")
+        Assert.Strict.AreEqual "private", Kit.Server.Config.Text("clipboard")
+        Assert.Strict.AreEqual "intercept", Kit.Server.Config.Text("shell")
+        Assert.Strict.AreEqual "honour", Kit.Server.Config.Text("exitRequests")
+        Assert.Strict.AreEqual "honour", Kit.Server.Config.Text("projectOpens")
+        Assert.Strict.IsTrue Kit.Server.Config.Flag("quiet")
+        Assert.Strict.AreEqual "null", Value("tooltipDelayMs")
+        Assert.Strict.AreEqual "{}", Value("clock")
+        Assert.Strict.AreEqual "[]", Value("substitutions")
+        Assert.Strict.AreEqual "{""source"":""launch""}", Value("compiler")
+        Assert.Strict.IsFalse Kit.Server.Config.Given("network")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_HoldsTheMembersCanonical()
+        Begin "", "{""network"":""off"",""clock"":{""timezone"":""Europe/Warsaw"",""fixed"":""2026-12-26T10:00:00Z"",""tick"":1}," & _
+            """window"":{""state"":""maximized"",""clientSize"":{""h"":600,""w"":800}},""recents"":{""vb6"":[""a.vbp""]},""later"":true}"
+        Assert.Strict.IsTrue Kit.Server.Configured
+        Assert.Strict.AreEqual "off", Kit.Server.Config.Text("network")
+        Assert.Strict.IsTrue Kit.Server.Config.Given("network")
+        Assert.Strict.AreEqual "{""fixed"":""2026-12-26T10:00:00Z"",""timezone"":""Europe/Warsaw""}", Value("clock")
+        Assert.Strict.AreEqual "{""clientSize"":{""w"":800,""h"":600},""state"":""maximized""}", Value("window")
+        Assert.Strict.AreEqual "{""vb6"":[""a.vbp""]}", Value("recents")
+        ' a copy: changing it changes nothing
+        Kit.Server.Config.Value("recents").SetMember "projects", IaJson.NewArray()
+        Assert.Strict.AreEqual "{""vb6"":[""a.vbp""]}", Value("recents")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_RefusesWhatSection32Refuses()
+        Assert.Strict.AreEqual """onDisconnect""", Refused("{""onDisconnect"":""later""}")
+        Assert.Strict.AreEqual """firstRun""", Refused("{""firstRun"":1}")
+        Assert.Strict.AreEqual """licence""", Refused("{""licence"":""trial""}")
+        Assert.Strict.AreEqual """network""", Refused("{""network"":""On""}")
+        Assert.Strict.AreEqual """clipboard""", Refused("{""clipboard"":""shared""}")
+        Assert.Strict.AreEqual """shell""", Refused("{""shell"":true}")
+        Assert.Strict.AreEqual """exitRequests""", Refused("{""exitRequests"":""hold""}")
+        Assert.Strict.AreEqual """projectOpens""", Refused("{""projectOpens"":""record""}")
+        Assert.Strict.AreEqual """quiet""", Refused("{""quiet"":""yes""}")
+        Assert.Strict.AreEqual """tooltipDelayMs""", Refused("{""tooltipDelayMs"":-1}")
+        Assert.Strict.AreEqual """tooltipDelayMs""", Refused("{""tooltipDelayMs"":2.5}")
+        Assert.Strict.AreEqual """clock""", Refused("{""clock"":""now""}")
+        Assert.Strict.AreEqual """clock.timezone""", Refused("{""clock"":{""timezone"":""Europe//Warsaw""}}")
+        Assert.Strict.AreEqual """substitutions[1].replace""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b""},{""find"":""c""}]}")
+        Assert.Strict.AreEqual """substitutions[0].find""", Refused("{""substitutions"":[{""find"":"""",""replace"":""b""}]}")
+        Assert.Strict.AreEqual """substitutions[0].where""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""where"":[""draw"",""draw""]}]}")
+        Assert.Strict.AreEqual """substitutions[0].where""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""where"":[""logs""]}]}")
+        Assert.Strict.AreEqual """substitutions[0].regex""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""regex"":""yes""}]}")
+        Assert.Strict.AreEqual """forbidden""", Refused("{""forbidden"":[""a"",""""]}")
+        Assert.Strict.AreEqual """window.clientSize.h""", Refused("{""window"":{""clientSize"":{""w"":800}}}")
+        Assert.Strict.AreEqual """window.clientSize.w""", Refused("{""window"":{""clientSize"":{""w"":0,""h"":600}}}")
+        Assert.Strict.AreEqual """window.scale""", Refused("{""window"":{""scale"":0}}")
+        Assert.Strict.AreEqual """window.state""", Refused("{""window"":{""state"":""minimized""}}")
+        Assert.Strict.AreEqual """recents.projects""", Refused("{""recents"":{""projects"":[1]}}")
+        Assert.Strict.AreEqual """compiler.source""", Refused("{""compiler"":{}}")
+        Assert.Strict.AreEqual """compiler.first""", Refused("{""compiler"":{""source"":""launch"",""first"":{""url"":""ws://x""}}}")
+        Assert.Strict.AreEqual """compiler.first.url""", Refused("{""compiler"":{""source"":""client"",""first"":{""key"":""k""}}}")
+        Assert.Strict.AreEqual "(taken)", Refused("{""compiler"":{""source"":""client"",""first"":{""url"":""ws://127.0.0.1:1/"",""key"":""k""}}}")
+        Assert.Strict.AreEqual "{""source"":""client"",""first"":{""url"":""ws://127.0.0.1:1/"",""key"":""k""}}", Value("compiler")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_AClockInstantIsADateAndTimeWithItsOffset()
+        Assert.Strict.AreEqual "(taken)", Refused("{""clock"":{""fixed"":""2026-12-26T10:00:00Z""}}")
+        Assert.Strict.AreEqual "(taken)", Refused("{""clock"":{""start"":""2024-02-29T23:59+01:00""}}")
+        Assert.Strict.AreEqual "(taken)", Refused("{""clock"":{""fixed"":""2026-12-26T10:00:00.125-05:30"",""timezone"":""Etc/GMT+1""}}")
+        Assert.Strict.AreEqual """clock.fixed""", Refused("{""clock"":{""fixed"":""2026-02-29T00:00:00Z""}}")
+        Assert.Strict.AreEqual """clock.fixed""", Refused("{""clock"":{""fixed"":""2026-12-26 10:00:00Z""}}")
+        Assert.Strict.AreEqual """clock.fixed""", Refused("{""clock"":{""fixed"":""2026-12-26T10:00:00""}}")
+        Assert.Strict.AreEqual """clock.fixed""", Refused("{""clock"":{""fixed"":""2026-12-26T24:00:00Z""}}")
+        Assert.Strict.AreEqual """clock.start""", Refused("{""clock"":{""start"":""2026-12-26T10:00:00.Z""}}")
+        Assert.Strict.AreEqual """clock.start""", Refused("{""clock"":{""fixed"":""2026-12-26T10:00:00Z"",""start"":""2026-12-26T10:00:00Z""}}")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_CompilerClientNeedsTheCapability()
+        Kit.Begin "", False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":{""compiler"":{""source"":""client""}}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """compiler.client""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Assert.Strict.AreEqual 0&, Kit.Backend.Calls.Count
+        Assert.Strict.AreEqual "{""source"":""launch""}", Value("compiler")
+    End Sub
+
+    [TestCase]
+    Public Sub Configure_ABackendSeesTheValuesAndAFailureTakesThemBack()
+        Kit.Begin "", False
+        Kit.Backend.AutoConfigure = False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":{""network"":""off"",""onDisconnect"":""stay""}}"
+        Assert.Strict.AreEqual "off", Kit.Server.Config.Text("network")
+        Kit.Backend.LastCall("configure").Fail "refused", "no"
+        Assert.Strict.AreEqual "record", Kit.Server.Config.Text("network")
+        Assert.Strict.AreEqual "exit", Kit.Server.Config.Text("onDisconnect")
+        Assert.Strict.IsFalse Kit.Server.Config.Given("network")
+        Kit.Send "{""id"":1,""method"":""configure"",""params"":{""onDisconnect"":""stay""}}"
+        Kit.Backend.LastCall("configure").Respond
+        Assert.Strict.IsTrue Kit.Server.Configured
+        ' under stay, the IDE goes on when the client leaves
+        Kit.Server.ClientLeft
+        Assert.Strict.IsFalse Kit.Backend.EndedExit
+    End Sub
+
+    [TestCase]
+    Public Sub Set_TheBackendAppliesTheNewValue()
+        Begin "ide.setNetwork ide.setClock ide.setTooltipDelay ide.setRecents", "{""network"":""off""}"
+        Kit.Send "{""id"":1,""method"":""ide.setNetwork"",""params"":{""network"":""on"",""timeout"":5000}}"
+        Assert.Strict.AreEqual "on", Kit.Server.Config.Text("network")
+        Kit.Backend.LastCall("ide.setNetwork").Respond
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "on", Kit.Server.Config.Text("network")
+        ' an object member is sent as the params, the members every request has left out
+        Kit.Send "{""id"":2,""method"":""ide.setClock"",""params"":{""start"":""2026-01-01T00:00:00Z"",""timeout"":5000}}"
+        Kit.Backend.LastCall("ide.setClock").Respond
+        Assert.Strict.AreEqual "{""start"":""2026-01-01T00:00:00Z""}", Value("clock")
+        Kit.Send "{""id"":3,""method"":""ide.setClock""}"
+        Kit.Backend.LastCall("ide.setClock").Respond
+        Assert.Strict.AreEqual "{}", Value("clock")
+        Kit.Send "{""id"":4,""method"":""ide.setTooltipDelay"",""params"":{""tooltipDelayMs"":0}}"
+        Kit.Backend.LastCall("ide.setTooltipDelay").Respond
+        Assert.Strict.AreEqual "0", Value("tooltipDelayMs")
+        Kit.Send "{""id"":5,""method"":""ide.setRecents"",""params"":{""projects"":[""C:\\p.twinproj""]}}"
+        Kit.Backend.LastCall("ide.setRecents").Respond
+        Assert.Strict.AreEqual "{""projects"":[""C:\\p.twinproj""]}", Value("recents")
+    End Sub
+
+    [TestCase]
+    Public Sub Set_AFailurePutsTheOldValueBack()
+        Begin "ide.setQuiet ide.setSubstitutions"
+        Kit.Send "{""id"":1,""method"":""ide.setQuiet"",""params"":{""quiet"":false}}"
+        Assert.Strict.IsFalse Kit.Server.Config.Flag("quiet")
+        Kit.Backend.LastCall("ide.setQuiet").Fail "refused", "no"
+        Assert.Strict.IsTrue Kit.Server.Config.Flag("quiet")
+        ' an error in the backend is a failure too
+        Kit.Backend.FailingMethod = "ide.setSubstitutions"
+        Kit.Send "{""id"":2,""method"":""ide.setSubstitutions"",""params"":{""forbidden"":[""secret""]}}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual "[]", Value("forbidden")
+    End Sub
+
+    [TestCase]
+    Public Sub Set_ALaterChangeStaysWhenAnEarlierFails()
+        Begin "ide.setShell"
+        Kit.Send "{""id"":1,""method"":""ide.setShell"",""params"":{""shell"":""run""}}"
+        Dim first As IaCall = Kit.Backend.LastCall("ide.setShell")
+        Kit.Send "{""id"":2,""method"":""ide.setShell"",""params"":{""shell"":""intercept""}}"
+        Dim second As IaCall = Kit.Backend.LastCall("ide.setShell")
+        Assert.Strict.IsFalse first Is second
+        first.Fail "refused", "no"
+        Assert.Strict.AreEqual "intercept", Kit.Server.Config.Text("shell")
+        Assert.Strict.IsTrue Kit.Server.Config.Given("shell")
+        second.Respond
+        Assert.Strict.AreEqual "intercept", Kit.Server.Config.Text("shell")
+    End Sub
+
+    [TestCase]
+    Public Sub Set_CheckedLikeConfiguresMember()
+        Begin "ide.setNetwork ide.setClock ide.setTooltipDelay ide.setSubstitutions ide.setExitRequests ide.setProjectOpens ide.setRecents ide.setZoom"
+        Assert.Strict.AreEqual """network""", RequestRefused("ide.setNetwork", "{}")
+        Assert.Strict.AreEqual """network""", RequestRefused("ide.setNetwork", "{""network"":""maybe""}")
+        Assert.Strict.AreEqual """fixed""", RequestRefused("ide.setClock", "{""fixed"":""yesterday""}")
+        Assert.Strict.AreEqual """tooltipDelayMs""", RequestRefused("ide.setTooltipDelay", "{""tooltipDelayMs"":700000}")
+        Assert.Strict.AreEqual """substitutions[0].replace""", RequestRefused("ide.setSubstitutions", "{""substitutions"":[{""find"":""a""}]}")
+        Assert.Strict.AreEqual """exitRequests""", RequestRefused("ide.setExitRequests", "{""exitRequests"":""hold""}")
+        Assert.Strict.AreEqual """projectOpens""", RequestRefused("ide.setProjectOpens", "{""projectOpens"":""record""}")
+        Assert.Strict.AreEqual """vb6""", RequestRefused("ide.setRecents", "{""vb6"":""a.vbp""}")
+        Assert.Strict.AreEqual """zoom""", RequestRefused("ide.setZoom", "{}")
+        Assert.Strict.AreEqual """zoom""", RequestRefused("ide.setZoom", "{""zoom"":0}")
+        Assert.Strict.AreEqual "(taken)", RequestRefused("ide.setZoom", "{""zoom"":1.25}")
+        Assert.Strict.AreEqual "(taken)", RequestRefused("ide.setSubstitutions", "{}")
+    End Sub
+
+    [TestCase]
+    Public Sub Set_NotServedIsUnsupported()
+        Begin ""
+        Kit.Send "{""id"":1,""method"":""ide.setShell"",""params"":{""shell"":""run""}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Kit.Send "{""id"":2,""method"":""window.setState"",""params"":{""state"":""normal""}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual "intercept", Kit.Server.Config.Text("shell")
+    End Sub
+
+    [TestCase]
+    Public Sub Window_TheRequestsKeepTheOtherMembers()
+        Begin "window.setClientSize window.setState", "{""window"":{""scale"":2,""state"":""maximized""}}"
+        Kit.Send "{""id"":1,""method"":""window.setClientSize"",""params"":{""h"":600,""w"":800,""timeout"":5000}}"
+        Kit.Backend.LastCall("window.setClientSize").Respond
+        Assert.Strict.AreEqual "{""clientSize"":{""w"":800,""h"":600},""scale"":2,""state"":""maximized""}", Value("window")
+        Kit.Send "{""id"":2,""method"":""window.setState"",""params"":{""state"":""normal""}}"
+        Kit.Backend.LastCall("window.setState").Respond
+        Assert.Strict.AreEqual "{""clientSize"":{""w"":800,""h"":600},""scale"":2,""state"":""normal""}", Value("window")
+        Assert.Strict.AreEqual """h""", RequestRefused("window.setClientSize", "{""w"":800}")
+        Assert.Strict.AreEqual """w""", RequestRefused("window.setClientSize", "{""w"":800.5,""h"":600}")
+        Assert.Strict.AreEqual """state""", RequestRefused("window.setState", "{""state"":""minimized""}")
+        ' window.scale does not change after configure
+        Assert.Strict.AreEqual "(taken)", RequestRefused("window.setClientSize", "{""w"":1,""h"":1,""scale"":3}")
+        Assert.Strict.AreEqual "{""clientSize"":{""w"":1,""h"":1},""scale"":2,""state"":""normal""}", Value("window")
+    End Sub
+
+    [TestCase]
+    Public Sub Window_AFailedResizeKeepsTheOldSize()
+        Begin "window.setClientSize"
+        Kit.Send "{""id"":1,""method"":""window.setClientSize"",""params"":{""w"":800,""h"":600}}"
+        Kit.Backend.LastCall("window.setClientSize").Fail "refused", "no"
+        Assert.Strict.AreEqual "{}", Value("window")
+        Assert.Strict.IsFalse Kit.Server.Config.Given("window")
+    End Sub
+
+    [TestCase]
+    Public Sub Clipboard_ThePrivateOneIsTheLibrarys()
+        Begin ""
+        Kit.Send "{""id"":1,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":null,""formats"":[]}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":2,""method"":""clipboard.set"",""params"":{""text"":""Dim x""}}"
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":3,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""text"":""Dim x"",""formats"":[""text""]}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "Dim x", Kit.Server.Clipboard.Text
+        ' the IDE's own copy goes to the same store
+        Kit.Server.Clipboard.SetText ""
+        Kit.Send "{""id"":4,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""text"":"""",""formats"":[""text""]}}", Kit.Sink.LastLine
+        Kit.Send "{""id"":5,""method"":""clipboard.set"",""params"":{""text"":null}}"
+        Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":6,""method"":""clipboard.set""}"
+        Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual 1&, Kit.Backend.Calls.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Clipboard_TheSystemOneIsTheBackends()
+        Begin "clipboard.get clipboard.set", "{""clipboard"":""system""}"
+        Kit.Send "{""id"":1,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "clipboard.get", Kit.Backend.LastCall("clipboard.get").Method
+        Kit.Send "{""id"":2,""method"":""clipboard.set"",""params"":{""text"":""x""}}"
+        Assert.Strict.AreEqual "clipboard.set", Kit.Backend.LastCall("clipboard.set").Method
+        Assert.Strict.IsFalse Kit.Server.Clipboard.HasText
+        ' a backend that does not serve them serves only the private one
+        Begin "", "{""clipboard"":""system""}"
+        Kit.Send "{""id"":1,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """clipboard.get""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+    End Sub
+
+    [TestCase]
+    Public Sub Clipboard_SetClipboardSwitchesWhoServesIt()
+        Begin "ide.setClipboard clipboard.get"
+        Kit.Send "{""id"":1,""method"":""ide.setClipboard"",""params"":{""clipboard"":""system""}}"
+        Kit.Backend.LastCall("ide.setClipboard").Respond
+        Kit.Send "{""id"":2,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "clipboard.get", Kit.Backend.LastCall("clipboard.get").Method
+    End Sub
+End Module

@@ -279,6 +279,16 @@ Module RegistryTests
     End Sub
 
     [TestCase]
+    Public Sub RegistryChanged_WaitEventSeesItUnsubscribed()
+        Begin "{""registry"":{}}"
+        Send "{""id"":1,""method"":""wait.event"",""params"":{""event"":""registry.changed""}}"
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", _
+            Send("{""id"":2,""method"":""registry.write"",""params"":{""key"":""HKEY_CURRENT_USER"",""name"":""n"",""value"":""v""}}")
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""event"":""registry.changed"",""params"":{""key"":""HKEY_CURRENT_USER"",""name"":""n"",""value"":""v""}}}", _
+            mSink.Line(mSink.Count - 1)
+    End Sub
+
+    [TestCase]
     Public Sub RegistryChanged_ReportsEachChange()
         Begin "{""registry"":{""tree"":{""HKEY_CURRENT_USER"":{""K"":{"""":{""a"":""x""},""Sub"":{"""":{""b"":""y""}}}}}}}"
         Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""registry.changed""]}}"

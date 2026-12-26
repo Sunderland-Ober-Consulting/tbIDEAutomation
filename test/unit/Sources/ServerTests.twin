@@ -15,7 +15,7 @@ Module ServerTests
         Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
         Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
         Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""hello"",""ready"",""exiting"",""element.find""]", _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting"",""element.find""]", _
             Kit.Field(h, "params.capabilities")
     End Sub
 
@@ -73,7 +73,7 @@ Module ServerTests
 
     [TestCase]
     Public Sub Configure_AFailedOneCanBeSentAgain()
-        Kit.Begin "", False
+        Kit.Begin "compiler.client", False
         Kit.Backend.AutoConfigure = False
         Kit.Send "{""id"":1,""method"":""configure"",""params"":{""compiler"":{""source"":""client""}}}"
         Kit.Send "{""id"":2,""method"":""subscribe"",""params"":{""events"":[]}}"

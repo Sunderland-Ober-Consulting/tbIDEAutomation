@@ -1,0 +1,608 @@
+' IaConfig.twin: the connection's settings (SPEC.md sections 3.2 and 5.1).
+'
+'   IaConfig         configure's members, checked, with their defaults; the requests that change
+'                    some of them later: ide.setClock, setNetwork, setClipboard, setShell,
+'                    setQuiet, setTooltipDelay, setSubstitutions, setRecents, setExitRequests,
+'                    setProjectOpens, and window.setClientSize and window.setState
+'   IaConfigChange   one member's change by such a request
+'   IaClipboard      the private clipboard (configure's clipboard "private"), which the IDE's
+'                    copy and paste use and clipboard.get and clipboard.set read and write
+'
+' The server checks configure and each of those requests here before the backend sees it, and
+' puts the new values in place when the request runs, so that the backend reads them from
+' IaServer.Config while it applies them. When the backend fails the request, the old values come
+' back. A value is held canonical: the members given, in SPEC.md's order, and no others. A
+' member that was never given reads as its default.
+'
+' registry is IaRegistry's (IaRegistry.twin), which the backend calls; licence is checked in both.
+'
+' What the library adds of its own to the protocol's checks (SPEC.md gives no range): a clock
+' instant is an RFC 3339 date and time with its offset; a time zone is an IANA name's
+' characters; clientSize's w and h are 1 to 100000; scale and zoom are above 0; tooltipDelayMs
+' is 0 to 600000; a substitution's find and a forbidden pattern are not empty.
+
+' One member's change: its value before (Nothing when it had not been given) and after.
+[COMCreatable(False)]
+Class IaConfigChange
+    Public Name As String
+    Public Before As IaValue
+    Public After As IaValue
+End Class
+
+' The private clipboard's store. It holds text only.
+[COMCreatable(False)]
+Class IaClipboard
+    Private mHas As Boolean
+    Private mText As String
+
+    ' Whether the store holds text: false until the first copy or clipboard.set.
+    Public Property Get HasText() As Boolean
+        Return mHas
+    End Property
+
+    ' The text held; "" when there is none.
+    Public Property Get Text() As String
+        Return mText
+    End Property
+
+    ' The IDE copied or cut, or clipboard.set came.
+    Public Sub SetText(ByVal s As String)
+        mText = s
+        mHas = True
+    End Sub
+
+    Public Sub Clear()
+        mText = ""
+        mHas = False
+    End Sub
+
+    ' clipboard.get's result (SPEC.md section 5.1).
+    Friend Function View() As IaValue
+        Dim r As IaValue = IaJson.NewObject()
+        Dim f As IaValue = IaJson.NewArray()
+        If mHas Then
+            r.SetMember "text", IaJson.NewString(mText)
+            f.AddItem IaJson.NewString("text")
+        Else
+            r.SetMember "text", IaJson.NewNull()
+        End If
+        r.SetMember "formats", f
+        Return r
+    End Function
+End Class
+
+[COMCreatable(False)]
+Class IaConfig
+    ' The members given, canonical, by name.
+    Private mValues As IaValue
+
+    Public Sub New()
+        Set mValues = IaJson.NewObject()
+    End Sub
+
+    ' configure's members this class holds, in SPEC.md section 3.2's order.
+    Friend Function Names() As Variant
+        Return Array("onDisconnect", "firstRun", "licence", "network", "clipboard", "shell", "exitRequests", _
+            "projectOpens", "clock", "substitutions", "forbidden", "quiet", "tooltipDelayMs", "window", "recents", "compiler")
+    End Function
+
+    ' The member's value: as given, canonical, or its default. tooltipDelayMs defaults to null,
+    ' the IDE's own delay. A copy: changing it changes nothing here.
+    Public Function Value(ByVal name As String) As IaValue
+        Dim i As Long = mValues.IndexOfKey(name)
+        If i >= 0 Then Return IaJson.Parse(IaJson.Serialize(mValues.ItemAt(i)))
+        Return DefaultOf(name)
+    End Function
+
+    ' A string member's value: onDisconnect, licence, network, clipboard, shell, exitRequests,
+    ' projectOpens.
+    Public Function Text(ByVal name As String) As String
+        Dim v As IaValue = Value(name)
+        If v.Kind <> iaString Then Err.Raise 5, "IaConfig.Text", name & " is not a string member"
+        Return v.StrValue
+    End Function
+
+    ' A boolean member's value: firstRun, quiet.
+    Public Function Flag(ByVal name As String) As Boolean
+        Dim v As IaValue = Value(name)
+        If v.Kind <> iaBool Then Err.Raise 5, "IaConfig.Flag", name & " is not a boolean member"
+        Return v.BoolValue
+    End Function
+
+    ' Whether configure or a later request gave the member.
+    Public Function Given(ByVal name As String) As Boolean
+        Return mValues.IndexOfKey(name) >= 0
+    End Function
+
+    Private Function DefaultOf(ByVal name As String) As IaValue
+        Select Case name
+            Case "onDisconnect": Return IaJson.NewString("exit")
+            Case "firstRun": Return IaJson.NewBool(False)
+            Case "licence": Return IaJson.NewString("registry")
+            Case "network": Return IaJson.NewString("record")
+            Case "clipboard": Return IaJson.NewString("private")
+            Case "shell": Return IaJson.NewString("intercept")
+            Case "exitRequests", "projectOpens": Return IaJson.NewString("honour")
+            Case "clock", "window", "recents": Return IaJson.NewObject()
+            Case "substitutions", "forbidden": Return IaJson.NewArray()
+            Case "quiet": Return IaJson.NewBool(True)
+            Case "tooltipDelayMs": Return IaJson.NewNull()
+            Case "compiler"
+                Dim c As IaValue = IaJson.NewObject()
+                c.SetMember "source", IaJson.NewString("launch")
+                Return c
+        End Select
+        Err.Raise 5, "IaConfig", "configure has no member " & name & " that IaConfig holds"
+    End Function
+
+    ' ---- reading configure and the requests -------------------------------------------------
+
+    ' configure's members (SPEC.md section 3.2), as changes to apply. An unknown member is
+    ' ignored (section 2). On false, member and why say what is wrong.
+    Friend Function ReadConfigure(ByVal params As IaValue, ByRef changes As Collection, _
+            ByRef member As String, ByRef why As String) As Boolean
+        Set changes = New Collection
+        Dim n As Variant
+        Dim v As IaValue
+        Dim canon As IaValue
+        For Each n In Names()
+            Set v = params.Member(n)
+            If Not v Is Nothing Then
+                If Not Check(CStr(n), v, CStr(n) & ".", canon, member, why) Then Return False
+                AddChange changes, CStr(n), canon
+            End If
+        Next
+        Return True
+    End Function
+
+    ' A request of SPEC.md section 5.1 that changes members, as changes to apply; an empty
+    ' collection for ide.setZoom, which is checked only, and for any other method.
+    Friend Function ReadRequest(ByVal method As String, ByVal params As IaValue, ByRef changes As Collection, _
+            ByRef member As String, ByRef why As String) As Boolean
+        Set changes = New Collection
+        Dim canon As IaValue
+        Dim name As String
+        Select Case method
+            Case "ide.setClock", "ide.setRecents"
+                ' the member's own members, sent as the params
+                If method = "ide.setClock" Then name = "clock" Else name = "recents"
+                If Not Check(name, Without(params), "", canon, member, why) Then Return False
+                AddChange changes, name, canon
+            Case "ide.setNetwork", "ide.setClipboard", "ide.setShell", "ide.setQuiet", "ide.setTooltipDelay", _
+                    "ide.setExitRequests", "ide.setProjectOpens"
+                ' a member that is not an object, sent under its own name
+                Select Case method
+                    Case "ide.setNetwork": name = "network"
+                    Case "ide.setClipboard": name = "clipboard"
+                    Case "ide.setShell": name = "shell"
+                    Case "ide.setQuiet": name = "quiet"
+                    Case "ide.setTooltipDelay": name = "tooltipDelayMs"
+                    Case "ide.setExitRequests": name = "exitRequests"
+                    Case "ide.setProjectOpens": name = "projectOpens"
+                End Select
+                Dim v As IaValue = params.Member(name)
+                If v Is Nothing Then Return Fails(member, why, name, name & " is required")
+                If Not Check(name, v, "", canon, member, why) Then Return False
+                AddChange changes, name, canon
+            Case "ide.setSubstitutions"
+                Dim n As Variant
+                Dim sv As IaValue
+                For Each n In Array("substitutions", "forbidden")
+                    Set sv = params.Member(n)
+                    If Not sv Is Nothing Then
+                        If Not Check(CStr(n), sv, CStr(n) & ".", canon, member, why) Then Return False
+                        AddChange changes, CStr(n), canon
+                    End If
+                Next
+            Case "window.setClientSize"
+                Dim size As IaValue
+                If Not CheckSize(Without(params), "", size, member, why) Then Return False
+                AddChange changes, "window", WindowWith("clientSize", size)
+            Case "window.setState"
+                Dim st As IaValue = params.Member("state")
+                If st Is Nothing Then Return Fails(member, why, "state", "state is required")
+                If Not OneOf(st, "state", Array("normal", "maximized"), member, why) Then Return False
+                AddChange changes, "window", WindowWith("state", st)
+            Case "ide.setZoom"
+                Dim z As IaValue = params.Member("zoom")
+                If z Is Nothing Then Return Fails(member, why, "zoom", "zoom is required")
+                If z.Kind <> iaNumber Then Return Fails(member, why, "zoom", "zoom must be a number")
+                If Not (z.DblValue > 0) Then Return Fails(member, why, "zoom", "zoom must be above 0")
+        End Select
+        Return True
+    End Function
+
+    ' The window member with one of its members replaced, in SPEC.md's order.
+    Private Function WindowWith(ByVal part As String, ByVal v As IaValue) As IaValue
+        Dim w As IaValue = Value("window")
+        Dim r As IaValue = IaJson.NewObject()
+        Dim n As Variant
+        For Each n In Array("clientSize", "scale", "state")
+            If n = part Then
+                r.SetMember n, v
+            ElseIf w.Has(n) Then
+                r.SetMember n, w.Member(n)
+            End If
+        Next
+        Return r
+    End Function
+
+    ' The params without the members every request has (SPEC.md section 2 and 3.4).
+    Private Function Without(ByVal params As IaValue) As IaValue
+        Dim r As IaValue = IaJson.NewObject()
+        Dim i As Long
+        For i = 0 To params.Count - 1
+            If params.KeyAt(i) <> "timeout" And params.KeyAt(i) <> "waitReady" Then r.SetMember params.KeyAt(i), params.ItemAt(i)
+        Next
+        Return r
+    End Function
+
+    Private Sub AddChange(ByVal changes As Collection, ByVal name As String, ByVal after As IaValue)
+        Dim c As New IaConfigChange
+        c.Name = name
+        Set c.After = after
+        changes.Add c
+    End Sub
+
+    ' ---- applying and restoring ---------------------------------------------------------------
+
+    ' Puts the changes' values in place, noting each member's value before.
+    Friend Sub Apply(ByVal changes As Collection)
+        Dim c As IaConfigChange
+        Dim i As Long
+        For Each c In changes
+            i = mValues.IndexOfKey(c.Name)
+            If i >= 0 Then Set c.Before = mValues.ItemAt(i) Else Set c.Before = Nothing
+            mValues.SetMember c.Name, c.After
+        Next
+    End Sub
+
+    ' Puts back what the changes replaced, last first, for each member that still holds the
+    ' change's value: a later request's change stays.
+    Friend Sub Restore(ByVal changes As Collection)
+        Dim k As Long
+        Dim c As IaConfigChange
+        Dim i As Long
+        For k = changes.Count To 1 Step -1
+            Set c = changes(k)
+            i = mValues.IndexOfKey(c.Name)
+            If i >= 0 Then
+                If mValues.ItemAt(i) Is c.After Then
+                    If c.Before Is Nothing Then mValues.RemoveAt i Else mValues.SetMember c.Name, c.Before
+                End If
+            End If
+        Next
+    End Sub
+
+    ' ---- the checks ---------------------------------------------------------------------------
+
+    ' Checks one member's value and makes its canonical form. prefix goes before the names of
+    ' the member's own members in member: "clock." in configure, "" in ide.setClock.
+    Private Function Check(ByVal name As String, ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        Select Case name
+            Case "onDisconnect"
+                If Not OneOf(v, name, Array("exit", "stay"), member, why) Then Return False
+            Case "licence"
+                If Not OneOf(v, name, Array("registry", "none"), member, why) Then Return False
+            Case "network"
+                If Not OneOf(v, name, Array("on", "off", "record"), member, why) Then Return False
+            Case "clipboard"
+                If Not OneOf(v, name, Array("system", "private"), member, why) Then Return False
+            Case "shell"
+                If Not OneOf(v, name, Array("run", "intercept"), member, why) Then Return False
+            Case "exitRequests"
+                If Not OneOf(v, name, Array("honour", "record"), member, why) Then Return False
+            Case "projectOpens"
+                If Not OneOf(v, name, Array("honour", "hold"), member, why) Then Return False
+            Case "firstRun", "quiet"
+                If v.Kind <> iaBool Then Return Fails(member, why, name, name & " must be a boolean")
+            Case "tooltipDelayMs"
+                If Not IntIn(v, name, 0, 600000, member, why) Then Return False
+            Case "clock"
+                Return CheckClock(v, prefix, canon, member, why)
+            Case "substitutions"
+                Return CheckSubstitutions(v, name, canon, member, why)
+            Case "forbidden"
+                Return CheckStrings(v, name, True, canon, member, why)
+            Case "window"
+                Return CheckWindow(v, prefix, canon, member, why)
+            Case "recents"
+                Return CheckRecents(v, prefix, canon, member, why)
+            Case "compiler"
+                Return CheckCompiler(v, prefix, canon, member, why)
+            Case Else
+                Err.Raise 5, "IaConfig", "no member " & name
+        End Select
+        Set canon = v
+        Return True
+    End Function
+
+    Private Function CheckClock(ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaObject Then Return Fails(member, why, "clock", "clock must be an object")
+        Set canon = IaJson.NewObject()
+        Dim n As Variant
+        Dim m As IaValue
+        For Each n In Array("fixed", "start")
+            Set m = v.Member(n)
+            If Not m Is Nothing Then
+                If m.Kind <> iaString Then Return Fails(member, why, prefix & n, n & " must be a date and time")
+                If Not IsInstant(m.StrValue) Then _
+                    Return Fails(member, why, prefix & n, n & " must be a date and time with its offset, as 2026-12-26T10:00:00Z")
+                canon.SetMember n, m
+            End If
+        Next
+        If canon.Has("fixed") And canon.Has("start") Then _
+            Return Fails(member, why, prefix & "start", "fixed and start cannot both be given")
+        Set m = v.Member("timezone")
+        If Not m Is Nothing Then
+            If m.Kind <> iaString Then Return Fails(member, why, prefix & "timezone", "timezone must be an IANA time zone's name")
+            If Not IsZoneName(m.StrValue) Then Return Fails(member, why, prefix & "timezone", "timezone must be an IANA time zone's name")
+            canon.SetMember "timezone", m
+        End If
+        Return True
+    End Function
+
+    Private Function CheckSubstitutions(ByVal v As IaValue, ByVal name As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaArray Then Return Fails(member, why, name, name & " must be an array of substitutions")
+        Set canon = IaJson.NewArray()
+        Dim i As Long
+        Dim s As IaValue
+        Dim m As IaValue
+        Dim one As IaValue
+        Dim at As String
+        For i = 0 To v.Count - 1
+            Set s = v.ItemAt(i)
+            at = name & "[" & i & "]"
+            If s.Kind <> iaObject Then Return Fails(member, why, at, "a substitution must be an object")
+            Set one = IaJson.NewObject()
+            Set m = s.Member("find")
+            If m Is Nothing Then Return Fails(member, why, at & ".find", "find is required")
+            If m.Kind <> iaString Then Return Fails(member, why, at & ".find", "find must be a string")
+            If Len(m.StrValue) = 0 Then Return Fails(member, why, at & ".find", "find must not be empty")
+            one.SetMember "find", m
+            Set m = s.Member("regex")
+            If Not m Is Nothing Then
+                If m.Kind <> iaBool Then Return Fails(member, why, at & ".regex", "regex must be a boolean")
+                one.SetMember "regex", m
+            End If
+            Set m = s.Member("replace")
+            If m Is Nothing Then Return Fails(member, why, at & ".replace", "replace is required")
+            If m.Kind <> iaString Then Return Fails(member, why, at & ".replace", "replace must be a string")
+            one.SetMember "replace", m
+            Set m = s.Member("where")
+            If Not m Is Nothing Then
+                If m.Kind <> iaArray Then Return Fails(member, why, at & ".where", "where must be an array of ""draw"" and ""views""")
+                If m.Count = 0 Then Return Fails(member, why, at & ".where", "where must not be empty")
+                Dim k As Long
+                Dim seen As String
+                For k = 0 To m.Count - 1
+                    If m.ItemAt(k).Kind <> iaString Then Return Fails(member, why, at & ".where", "where must be an array of ""draw"" and ""views""")
+                    Select Case m.ItemAt(k).StrValue
+                        Case "draw", "views"
+                        Case Else
+                            Return Fails(member, why, at & ".where", "where must be an array of ""draw"" and ""views""")
+                    End Select
+                    If InStr(seen, "|" & m.ItemAt(k).StrValue & "|") > 0 Then _
+                        Return Fails(member, why, at & ".where", "where names " & m.ItemAt(k).StrValue & " twice")
+                    seen = seen & "|" & m.ItemAt(k).StrValue & "|"
+                Next
+                one.SetMember "where", m
+            End If
+            canon.AddItem one
+        Next
+        Return True
+    End Function
+
+    ' An array of strings; with notEmpty, none of them empty.
+    Private Function CheckStrings(ByVal v As IaValue, ByVal at As String, ByVal notEmpty As Boolean, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaArray Then Return Fails(member, why, at, at & " must be an array of strings")
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.ItemAt(i).Kind <> iaString Then Return Fails(member, why, at, at & " must be an array of strings")
+            If notEmpty And Len(v.ItemAt(i).StrValue) = 0 Then Return Fails(member, why, at, at & " must not hold an empty string")
+        Next
+        Set canon = v
+        Return True
+    End Function
+
+    Private Function CheckWindow(ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaObject Then Return Fails(member, why, "window", "window must be an object")
+        Set canon = IaJson.NewObject()
+        Dim m As IaValue = v.Member("clientSize")
+        If Not m Is Nothing Then
+            If m.Kind <> iaObject Then Return Fails(member, why, prefix & "clientSize", "clientSize must be {w, h}")
+            Dim size As IaValue
+            If Not CheckSize(m, prefix & "clientSize.", size, member, why) Then Return False
+            canon.SetMember "clientSize", size
+        End If
+        Set m = v.Member("scale")
+        If Not m Is Nothing Then
+            If m.Kind <> iaNumber Then Return Fails(member, why, prefix & "scale", "scale must be a number")
+            If Not (m.DblValue > 0) Then Return Fails(member, why, prefix & "scale", "scale must be above 0")
+            canon.SetMember "scale", m
+        End If
+        Set m = v.Member("state")
+        If Not m Is Nothing Then
+            If Not OneOf(m, prefix & "state", Array("normal", "maximized"), member, why) Then Return False
+            canon.SetMember "state", m
+        End If
+        Return True
+    End Function
+
+    ' {w, h}, each an integer of 1 to 100000.
+    Private Function CheckSize(ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        Set canon = IaJson.NewObject()
+        Dim n As Variant
+        Dim m As IaValue
+        For Each n In Array("w", "h")
+            Set m = v.Member(n)
+            If m Is Nothing Then Return Fails(member, why, prefix & n, n & " is required")
+            If Not IntIn(m, prefix & n, 1, 100000, member, why) Then Return False
+            canon.SetMember n, m
+        Next
+        Return True
+    End Function
+
+    Private Function CheckRecents(ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaObject Then Return Fails(member, why, "recents", "recents must be an object")
+        Set canon = IaJson.NewObject()
+        Dim n As Variant
+        Dim m As IaValue
+        Dim list As IaValue
+        For Each n In Array("projects", "vb6")
+            Set m = v.Member(n)
+            If Not m Is Nothing Then
+                If Not CheckStrings(m, prefix & n, True, list, member, why) Then Return False
+                canon.SetMember n, list
+            End If
+        Next
+        Return True
+    End Function
+
+    Private Function CheckCompiler(ByVal v As IaValue, ByVal prefix As String, ByRef canon As IaValue, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaObject Then Return Fails(member, why, "compiler", "compiler must be an object")
+        Set canon = IaJson.NewObject()
+        Dim m As IaValue = v.Member("source")
+        If m Is Nothing Then Return Fails(member, why, prefix & "source", "source is required")
+        If Not OneOf(m, prefix & "source", Array("launch", "client"), member, why) Then Return False
+        canon.SetMember "source", m
+        Set m = v.Member("first")
+        If Not m Is Nothing Then
+            If canon.Member("source").StrValue <> "client" Then _
+                Return Fails(member, why, prefix & "first", "first is given only with source ""client""")
+            If m.Kind <> iaObject Then Return Fails(member, why, prefix & "first", "first must be {url, key?}")
+            Dim ep As IaValue = IaJson.NewObject()
+            Dim u As IaValue = m.Member("url")
+            If u Is Nothing Then Return Fails(member, why, prefix & "first.url", "url is required")
+            If u.Kind <> iaString Then Return Fails(member, why, prefix & "first.url", "url must be a string")
+            If Len(u.StrValue) = 0 Then Return Fails(member, why, prefix & "first.url", "url must not be empty")
+            ep.SetMember "url", u
+            Dim k As IaValue = m.Member("key")
+            If Not k Is Nothing Then
+                If k.Kind <> iaString Then Return Fails(member, why, prefix & "first.key", "key must be a string")
+                ep.SetMember "key", k
+            End If
+            canon.SetMember "first", ep
+        End If
+        Return True
+    End Function
+
+    Private Function OneOf(ByVal v As IaValue, ByVal at As String, ByVal choices As Variant, _
+            ByRef member As String, ByRef why As String) As Boolean
+        Dim list As String
+        Dim c As Variant
+        For Each c In choices
+            If Len(list) > 0 Then list = list & " or "
+            list = list & """" & c & """"
+        Next
+        If v.Kind = iaString Then
+            For Each c In choices
+                If StrComp(v.StrValue, c, vbBinaryCompare) = 0 Then Return True
+            Next
+        End If
+        Return Fails(member, why, at, LastPart(at) & " must be " & list)
+    End Function
+
+    Private Function IntIn(ByVal v As IaValue, ByVal at As String, ByVal low As Long, ByVal high As Long, _
+            ByRef member As String, ByRef why As String) As Boolean
+        If v.Kind <> iaNumber Or Not v.IsInteger Then Return Fails(member, why, at, LastPart(at) & " must be an integer")
+        If v.IntValue < low Or v.IntValue > high Then Return Fails(member, why, at, LastPart(at) & " must be " & low & " to " & high)
+        Return True
+    End Function
+
+    Private Function LastPart(ByVal at As String) As String
+        Dim dot As Long = InStrRev(at, ".")
+        If dot > 0 Then Return Mid$(at, dot + 1)
+        Return at
+    End Function
+
+    Private Function Fails(ByRef member As String, ByRef why As String, ByVal at As String, ByVal message As String) As Boolean
+        member = at
+        why = message
+        Return False
+    End Function
+
+    ' RFC 3339's date and time: YYYY-MM-DDTHH:MM:SS, an optional fraction, and Z or +HH:MM or
+    ' -HH:MM. Seconds may be left out.
+    Private Function IsInstant(ByVal s As String) As Boolean
+        If Len(s) < 17 Then Return False
+        If Not Digits(s, 1, 4) Or Mid$(s, 5, 1) <> "-" Or Not Digits(s, 6, 2) Or Mid$(s, 8, 1) <> "-" Then Return False
+        If Not Digits(s, 9, 2) Or Mid$(s, 11, 1) <> "T" Or Not Digits(s, 12, 2) Or Mid$(s, 14, 1) <> ":" Then Return False
+        If Not Digits(s, 15, 2) Then Return False
+        Dim y As Long = CLng(Mid$(s, 1, 4))
+        Dim mo As Long = CLng(Mid$(s, 6, 2))
+        Dim d As Long = CLng(Mid$(s, 9, 2))
+        If mo < 1 Or mo > 12 Or d < 1 Then Return False
+        Dim last As Long = 31
+        Select Case mo
+            Case 4, 6, 9, 11
+                last = 30
+            Case 2
+                last = 28
+                If (y Mod 4 = 0 And y Mod 100 <> 0) Or y Mod 400 = 0 Then last = 29
+        End Select
+        If d > last Then Return False
+        If CLng(Mid$(s, 12, 2)) > 23 Or CLng(Mid$(s, 15, 2)) > 59 Then Return False
+        Dim p As Long = 17
+        If Mid$(s, p, 1) = ":" Then
+            If Not Digits(s, p + 1, 2) Then Return False
+            If CLng(Mid$(s, p + 1, 2)) > 59 Then Return False
+            p = p + 3
+            If Mid$(s, p, 1) = "." Then
+                p = p + 1
+                Dim q As Long = p
+                Do While Digits(s, p, 1)
+                    p = p + 1
+                Loop
+                If p = q Then Return False
+            End If
+        End If
+        Dim zone As String = Mid$(s, p)
+        If zone = "Z" Then Return True
+        If Len(zone) <> 6 Then Return False
+        If Left$(zone, 1) <> "+" And Left$(zone, 1) <> "-" Then Return False
+        If Not Digits(zone, 2, 2) Or Mid$(zone, 4, 1) <> ":" Or Not Digits(zone, 5, 2) Then Return False
+        Return CLng(Mid$(zone, 2, 2)) <= 23 And CLng(Mid$(zone, 5, 2)) <= 59
+    End Function
+
+    ' Whether s holds count ASCII digits from position start.
+    Private Function Digits(ByVal s As String, ByVal start As Long, ByVal count As Long) As Boolean
+        If start < 1 Or start + count - 1 > Len(s) Then Return False
+        Dim i As Long
+        Dim a As Long
+        For i = 0 To count - 1
+            a = AscW(Mid$(s, start + i, 1))
+            If a < 48 Or a > 57 Then Return False
+        Next
+        Return True
+    End Function
+
+    ' An IANA time zone's name: "UTC", "Europe/Warsaw", "America/Argentina/Buenos_Aires",
+    ' "Etc/GMT+1". Parts of letters, digits, "_", "-" and "+", joined by "/".
+    Private Function IsZoneName(ByVal s As String) As Boolean
+        If Len(s) = 0 Or Len(s) > 64 Then Return False
+        Dim part As Variant
+        Dim i As Long
+        Dim a As Long
+        For Each part In Split(s, "/")
+            If Len(part) = 0 Then Return False
+            For i = 1 To Len(part)
+                a = AscW(Mid$(part, i, 1))
+                Select Case a
+                    Case 48 To 57, 65 To 90, 97 To 122, 95, 45, 43
+                    Case Else
+                        Return False
+                End Select
+            Next
+        Next
+        Return True
+    End Function
+End Class

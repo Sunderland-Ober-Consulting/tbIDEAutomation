@@ -12,6 +12,12 @@
 ' itself: IaElementTree (IaElement.twin) for the element.* reads and element.wait, and
 ' IaInputSink (IaInput.twin) for input.*, with element.click, hover and scrollIntoView when it
 ' has the tree too.
+'
+' The library checks configure's members and the requests of SPEC.md section 5.1 that change
+' them before the backend sees any, and keeps them in IaServer.Config (IaConfig.twin), where the
+' backend reads what to apply. It serves clipboard.get and clipboard.set itself under clipboard
+' "private", from IaServer.Clipboard, which the IDE's copy and paste use; a backend that lists
+' them serves them under "system".
 
 Class IaIdeBackend
     ' The hello event's ide, pid and arch members (SPEC.md section 3.1), as an object. The
@@ -25,7 +31,9 @@ Class IaIdeBackend
     End Function
 
     ' A request for a method the backend lists, configure included. The backend answers it
-    ' with c.Respond or c.Fail, at once or later, exactly once.
+    ' with c.Respond or c.Fail, at once or later, exactly once. For configure, ide.set*,
+    ' window.setClientSize and window.setState, the params have been checked, and the server's
+    ' Config already holds the new values; a Fail puts the old ones back.
     Public Sub Handle(ByVal c As IaCall)
     End Sub
 

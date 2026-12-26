@@ -330,6 +330,9 @@ A request marked **A** is an action (section 2).
 | `clipboard.get {}` | `{ text: string | null, formats: string[] }` |
 | `clipboard.set {text}` | `{}` |
 
+Under `clipboard: "private"` the store holds text only: `clipboard.get` answers
+`{text: null, formats: []}` until the first copy or `clipboard.set`, and `formats: ["text"]` after.
+
 | event | params |
 |---|---|
 | `window.titleChanged` | `{title}` |

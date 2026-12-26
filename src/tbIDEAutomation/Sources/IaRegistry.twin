@@ -792,8 +792,8 @@ Class IaRegistry
     End Sub
 
     Private Sub Changed(ByVal path As String, ByVal name As String, ByVal value As IaValue)
+        ' Emit writes it to a client that subscribed, and wait.event sees it either way
         If mServer Is Nothing Then Exit Sub
-        If Not mServer.Subscribed("registry.changed") Then Exit Sub
         Dim p As IaValue = IaJson.NewObject()
         p.SetMember "key", IaJson.NewString(path)
         p.SetMember "name", IaJson.NewString(name)
