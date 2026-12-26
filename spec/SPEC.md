@@ -348,9 +348,9 @@ A request marked **A** is an action (section 2).
 | `element.items {handle, from?: int, count?: int}` | `{ items: Item[], total: int, version }`: a list's or tree's items as data, drawn or not |
 | `element.bounds {handle}` | `{ bounds: Rect, visible: boolean, clipped: boolean }`: `clipped` is true when part of `bounds` lies outside the bounds of an ancestor, the window included |
 | `element.hitTest {x, y}` | `{ node: Node, path: Handle[] }`: the element at the point, then each ancestor out to the window; `invalidParams` for a point outside the window |
-| `element.scrollIntoView {handle}` **A** | `{ bounds }` |
+| `element.scrollIntoView {handle}` **A** | `{ bounds }` once the scroll has ended; `notVisible` when nothing can bring it into view |
 | `element.click {selector | handle, button?: "left" | "right" | "middle", clickCount?: int, modifiers?: Modifiers, waitMs?: int}` **A** | `{ node: Node, at: Point, landedOn: Node }` |
-| `element.hover {selector | handle}` **A** | `{ at: Point }` |
+| `element.hover {selector | handle, waitMs?: int}` **A** | `{ at: Point }` |
 | `element.wait {selector, state?: "present" | "visible" | "gone", timeout?}` | `{ node: Node | null }` |
 
 `element.click` waits up to `waitMs` (default 5000) for the target to exist, have a size and be
@@ -359,6 +359,9 @@ the pointer to the centre, presses and releases; and reports the element the pre
 failing with `landedElsewhere` when that is neither the target nor inside it. A target whose
 centre is covered by a scrollable ancestor's edge is scrolled; one covered by a sibling is
 `covered`. The release is not checked, because a control may act on the press and close.
+`clickCount` (1 to 3, default 1) is carried by one press and one release, so a double click is
+`clickCount: 2`. `element.hover` aims as `element.click` does, with the same `waitMs` and the
+same errors, and then moves the pointer to the centre without pressing.
 
 | event | params |
 |---|---|
@@ -376,7 +379,7 @@ Modifiers = { ctrl?: boolean, shift?: boolean, alt?: boolean, win?: boolean }
 | `input.drag {from: Point, to: Point, steps?: int, button?, modifiers?, holdMs?: int}` **A** | `{}`: move, press, `steps` intermediate moves, release |
 | `input.key {action: "down" | "up" | "press", key: string, code: string, vk?: int, modifiers?}` **A** | `{}`; `press` is down then up |
 | `input.text {text, delayMs?: int}` **A** | `{}`: one key press per character, with the shift state each needs |
-| `input.lastPress {}` | `{ at: Point, landedOn: Node | null, when: int }` |
+| `input.lastPress {}` | `{ at: Point | null, landedOn: Node | null, when: int | null }`: the last press of the connection, whatever request made it; each member null before the first; `when` in milliseconds of the IDE's monotonic clock, the one its timeouts run on |
 
 Injected input enters the IDE where the operating system's messages are translated into the
 framework's pointer and key events: after the message loop, before hit testing and focus. A
@@ -384,8 +387,25 @@ widget cannot tell injected from real input; a shortcut matched on a key-down an
 fires; the pointer's position persists between calls (a `move` then a `down` is a press at the
 moved-to point); the window need not be the foreground window nor on a visible desktop. `key`
 and `code` are the names a US keyboard gives (`"a"`, `"KeyA"`; `"Enter"`, `"Enter"`; `"F9"`,
-`"F9"`), `vk` the virtual key where it matters. Modifiers go down before the key and come up
-after it, in reverse.
+`"F9"`), `vk` the virtual key where it matters; without `vk` the IDE takes the one a US keyboard
+gives for `code`.
+
+Every pointer and key event carries the modifiers held. A request of one event (`input.pointer`
+`move`, `down`, `up` and `wheel`) sends that event alone, carrying them. A request of several
+(`input.pointer` `click` and `doubleClick`, `input.drag`, `input.key`, `input.text`,
+`element.click`) presses each modifier key before its events, in the order ctrl, shift, alt,
+win, and releases them after, in reverse. `input.key` `down` presses the modifiers then the key;
+`up` releases the key then the modifiers.
+
+- `input.pointer` `click` is a move, a press and a release, the two carrying `clickCount`
+  (1 to 3, default 1); `doubleClick` is a move and two presses and releases, counted 1 and 2;
+  `wheel` is a move, then the wheel event with `deltaX` and `deltaY` (default 0).
+- `input.drag` makes `steps` moves (1 to 1000, default 10) at even spacing from `from`, the
+  last at `to`; `holdMs` (default 0) is a pause after the press.
+- `input.text` presses Shift around each character that needs it on a US keyboard, presses
+  Enter for a line end (`\n`, `\r\n` or `\r`) and Tab for a tab, and waits `delayMs`
+  (default 0) between characters. A character that no US key types is `invalidParams` before
+  any key is pressed.
 
 ### 5.4 `command`, `menu`
 

@@ -7,6 +7,8 @@ Module Kit
     Public Server As IaServer
     ' The backend of BeginTree, whose Inner is Backend.
     Public TreeFake As FakeTree
+    ' The backend of BeginInput, whose Tree is TreeFake.
+    Public InputFake As FakeInput
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -41,6 +43,19 @@ Module Kit
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         If ready Then Server.SignalReady
+    End Sub
+
+    ' As BeginTree, with a backend that takes input too.
+    Public Sub BeginInput()
+        Set InputFake = New FakeInput
+        Set TreeFake = InputFake.Tree
+        Set Backend = TreeFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(InputFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
     End Sub
 
     Public Function Send(ByVal line As String) As Boolean

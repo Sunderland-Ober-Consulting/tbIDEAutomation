@@ -55,6 +55,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaElement.twin",
       "Sources/Library/IaElement.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaInput.twin",
+      "Sources/Library/IaInput.twin"
     ]
   ]
 }

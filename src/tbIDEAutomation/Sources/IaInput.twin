@@ -1,0 +1,1120 @@
+' IaInput.twin: injected input (SPEC.md section 5.3) and the element actions that use it
+' (section 5.2: element.click, element.hover, element.scrollIntoView).
+'
+'   IaInputStep   one pointer event, key event or scroll, handed to the backend
+'   IaInputSink   what a backend gives for input: it implements this beside IaIdeBackend
+'   IaKeys        what a US keyboard sends for a key or a character
+'   IaInput       the input requests: steps in order, delays, the aim rule of element.click,
+'                 and the last press
+'
+' The library turns each request into steps, and hands the backend one step at a time. The
+' backend injects it where the operating system's messages become the framework's events, and
+' calls the step's Done once the framework has taken it, at once or later, on the host's UI
+' thread. A down step's Done names the element the framework's hit test gave the press, when the
+' backend knows it; otherwise the library hit-tests the point itself before the press.
+'
+' Modifiers (SPEC.md section 5.3): every pointer and key step carries the modifier bits held. A
+' request of one event (input.pointer move, down, up and wheel) sends only that event, with the
+' bits. A request of several (input.pointer click and doubleClick, input.drag, input.key,
+' element.click) presses each modifier key before them, in the order ctrl, shift, alt, win, and
+' releases them after, in reverse. input.key down presses the modifiers and the key; up releases
+' the key and the modifiers.
+
+' One step of input. The library fills it in; the backend reads it, injects it, and calls Done.
+[COMCreatable(False)]
+Class IaInputStep
+    ' "pointer", "key", "scroll" or "wait" (a wait is the library's, never the backend's).
+    Public Device As String
+    ' pointer: "move", "down", "up" or "wheel"; key: "down" or "up".
+    Public Kind As String
+    ' pointer: the client point, at 1x.
+    Public X As Double
+    Public Y As Double
+    ' pointer down and up: "left", "right" or "middle"; "" for move and wheel.
+    Public Button As String
+    ' pointer down and up: 1 for a single press, 2 for the second of a double click.
+    Public ClickCount As Long
+    ' pointer wheel: the scroll, in pixels.
+    Public DeltaX As Double
+    Public DeltaY As Double
+    ' key: as a US keyboard names it ("a" and "KeyA", "Enter" and "Enter"), and the virtual key.
+    Public Key As String
+    Public Code As String
+    Public Vk As Long
+    ' key down: the text the key types, "" for none (a modifier held, or a key that types nothing).
+    Public Text As String
+    ' pointer and key: the IaModifier bits held.
+    Public Modifiers As Long
+    ' scroll: the element to bring into view.
+    Public Handle As Long
+    ' wait: milliseconds.
+    Public Ms As Double
+
+    Private mOwner As IaInput
+    Private mDone As Boolean
+    Private mFailed As Boolean
+    Private mMessage As String
+    Private mLanded As Long
+
+    Friend Sub Attach(ByVal owner As IaInput)
+        Set mOwner = owner
+    End Sub
+
+    ' The framework has taken the step. For a pointer down, landed is the handle of the element
+    ' the press reached, or 0 when the backend does not know it.
+    Public Sub Done(Optional ByVal landed As Long = 0)
+        If mDone Then Err.Raise 5, "IaInputStep", "the step was done already"
+        mDone = True
+        mLanded = landed
+        Dim o As IaInput = mOwner
+        Set mOwner = Nothing
+        If Not o Is Nothing Then o.StepDone Me
+    End Sub
+
+    ' The step could not be taken: for a scroll, the element cannot be brought into view.
+    Public Sub Fail(ByVal message As String)
+        mFailed = True
+        mMessage = message
+        Done
+    End Sub
+
+    Public Property Get IsDone() As Boolean
+        Return mDone
+    End Property
+
+    Public Property Get Failed() As Boolean
+        Return mFailed
+    End Property
+
+    Public Property Get Message() As String
+        Return mMessage
+    End Property
+
+    Public Property Get Landed() As Long
+        Return mLanded
+    End Property
+
+    ' The connection ended: a Done after this goes nowhere.
+    Friend Sub Detach()
+        Set mOwner = Nothing
+    End Sub
+End Class
+
+' What a backend gives for input. Each call hands over one step; the backend calls its Done
+' (or Fail) exactly once, then or later.
+Class IaInputSink
+    ' A pointer step: move, down, up or wheel, at the step's point.
+    Public Sub Pointer(ByVal s As IaInputStep)
+    End Sub
+
+    ' A key step: down or up.
+    Public Sub Key(ByVal s As IaInputStep)
+    End Sub
+
+    ' Scrolls whatever holds the element so that all of it is in view, or as much as fits, and
+    ' calls Done once the scroll has ended; Fail when nothing can bring it into view.
+    Public Sub ScrollIntoView(ByVal s As IaInputStep)
+    End Sub
+End Class
+
+' What a US keyboard sends (SPEC.md section 5.3): the key, the code and the virtual key; and
+' the modifier bits.
+Module IaKeys
+    ' Modifier bits of IaInputStep.Modifiers.
+    Public Enum IaModifier
+        iaModCtrl = 1
+        iaModShift = 2
+        iaModAlt = 4
+        iaModWin = 8
+    End Enum
+
+    ' The key that types the character, and whether it takes Shift; false when no key on a US
+    ' keyboard types it. A line end is Enter and a tab is Tab.
+    [MustBeQualified]
+    Public Function ForChar(ByVal ch As String, ByRef keyName As String, ByRef codeName As String, ByRef vk As Long, _
+            ByRef shift As Boolean) As Boolean
+        shift = False
+        If Len(ch) <> 1 Then Return False
+        Dim a As Long = AscW(ch)
+        If ch = vbLf Or ch = vbCr Then
+            keyName = "Enter": codeName = "Enter": vk = 13
+            Return True
+        End If
+        If ch = vbTab Then
+            keyName = "Tab": codeName = "Tab": vk = 9
+            Return True
+        End If
+        keyName = ch
+        If a >= 97 And a <= 122 Then
+            codeName = "Key" & UCase$(ch): vk = a - 32
+            Return True
+        End If
+        If a >= 65 And a <= 90 Then
+            codeName = "Key" & ch: vk = a: shift = True
+            Return True
+        End If
+        If a >= 48 And a <= 57 Then
+            codeName = "Digit" & ch: vk = a
+            Return True
+        End If
+        Dim d As Long = InStr(1, ")!@#$%^&*(", ch, vbBinaryCompare)
+        If d > 0 Then
+            codeName = "Digit" & CStr(d - 1): vk = 47 + d: shift = True
+            Return True
+        End If
+        ' unshifted, shifted, code, virtual key
+        Dim rows As Variant = Array( _
+            Array(" ", " ", "Space", 32), Array("`", "~", "Backquote", 192), Array("-", "_", "Minus", 189), _
+            Array("=", "+", "Equal", 187), Array("[", "{", "BracketLeft", 219), Array("]", "}", "BracketRight", 221), _
+            Array("\", "|", "Backslash", 220), Array(";", ":", "Semicolon", 186), Array("'", """", "Quote", 222), _
+            Array(",", "<", "Comma", 188), Array(".", ">", "Period", 190), Array("/", "?", "Slash", 191))
+        Dim r As Variant
+        For Each r In rows
+            If StrComp(ch, r(0), vbBinaryCompare) = 0 Or StrComp(ch, r(1), vbBinaryCompare) = 0 Then
+                codeName = r(2)
+                vk = r(3)
+                shift = StrComp(ch, r(1), vbBinaryCompare) = 0 And ch <> " "
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    ' The virtual key of a code, or 0 for a code the table does not have.
+    [MustBeQualified]
+    Public Function VkOf(ByVal codeName As String) As Long
+        If Len(codeName) = 4 And Left$(codeName, 3) = "Key" Then
+            Dim c As Long = AscW(Right$(codeName, 1))
+            If c >= 65 And c <= 90 Then Return c
+        End If
+        If Len(codeName) = 6 And Left$(codeName, 5) = "Digit" Then
+            Dim d As Long = AscW(Right$(codeName, 1))
+            If d >= 48 And d <= 57 Then Return d
+        End If
+        If Len(codeName) >= 2 And Len(codeName) <= 3 And Left$(codeName, 1) = "F" Then
+            Dim f As String = Right$(codeName, Len(codeName) - 1)
+            If IsNumeric(f) And InStr(f, ".") = 0 Then
+                If CLng(f) >= 1 And CLng(f) <= 24 Then Return 111 + CLng(f)
+            End If
+        End If
+        Dim names As Variant = Array("Enter", 13, "Tab", 9, "Backspace", 8, "Escape", 27, "Delete", 46, "Home", 36, _
+            "End", 35, "PageUp", 33, "PageDown", 34, "ArrowLeft", 37, "ArrowUp", 38, "ArrowRight", 39, "ArrowDown", 40, _
+            "Insert", 45, "Space", 32, "Backquote", 192, "Minus", 189, "Equal", 187, "BracketLeft", 219, _
+            "BracketRight", 221, "Backslash", 220, "Semicolon", 186, "Quote", 222, "Comma", 188, "Period", 190, _
+            "Slash", 191, "ControlLeft", 17, "ControlRight", 17, "ShiftLeft", 16, "ShiftRight", 16, "AltLeft", 18, _
+            "AltRight", 18, "MetaLeft", 91, "MetaRight", 92, "ContextMenu", 93, "CapsLock", 20, "Pause", 19, _
+            "PrintScreen", 44, "ScrollLock", 145, "NumLock", 144)
+        Dim i As Long
+        For i = 0 To UBound(names) Step 2
+            If StrComp(names(i), codeName, vbBinaryCompare) = 0 Then Return names(i + 1)
+        Next
+        Return 0
+    End Function
+
+    ' The text a key down types with no Ctrl, Alt or Win held: the key's own character, a
+    ' carriage return for Enter, a tab for Tab, and "" for any other named key.
+    [MustBeQualified]
+    Public Function TextOf(ByVal keyName As String) As String
+        If Len(keyName) = 1 Then Return keyName
+        If keyName = "Enter" Then Return vbCr
+        If keyName = "Tab" Then Return vbTab
+        Return ""
+    End Function
+End Module
+
+' The input requests, one at a time (they are actions, which the server runs one at a time).
+[COMCreatable(False)]
+Class IaInput
+    Private mSink As IaInputSink
+    Private mTree As IaElementTree
+    Private mElements As IaElements
+    Private mClock As IaClock
+
+    ' The request running, and what it is.
+    Private mCall As IaCall
+    Private mWhat As String
+    ' Its steps, the position of the next, the step the backend holds, and the end of a wait.
+    Private mSteps As Collection
+    Private mNext As Long
+    Private mHeld As IaInputStep
+    Private mIssuing As Boolean
+    Private mWaitEnd As Double
+    ' The first press of the request: where the press landed, as a node taken then.
+    Private mPressDone As Boolean
+    Private mPressLanded As IaNode
+    ' A failed scroll step, for element.scrollIntoView.
+    Private mScrollFailed As Boolean
+
+    ' element.click and element.hover: the target, how long to wait for it, and where to press.
+    Private mAiming As Boolean
+    Private mSelector As IaSelector
+    Private mTargetHandle As Long
+    Private mTarget As IaNode
+    Private mWaitUntil As Double
+    Private mNextTry As Double
+    Private mScrolled As Boolean
+    Private mAimX As Double
+    Private mAimY As Double
+    Private mButton As String
+    Private mClickCount As Long
+    Private mMods As Long
+    ' Why the target could not be aimed at yet: an error of SPEC.md section 2.1, with its data.
+    Private mProblemCode As String
+    Private mProblemMessage As String
+    Private mProblemData As IaValue
+
+    ' The last press of the connection (input.lastPress).
+    Private mPressed As Boolean
+    Private mPressX As Double
+    Private mPressY As Double
+    Private mPressNode As IaNode
+    Private mPressWhen As Double
+
+    ' tree and elements are Nothing when the backend has no element tree; then the element
+    ' actions are not served, and a press has no landedOn unless the backend names it.
+    Friend Sub Init(ByVal inputSink As IaInputSink, ByVal tree As IaElementTree, ByVal elements As IaElements, ByVal clock As IaClock)
+        Set mSink = inputSink
+        Set mTree = tree
+        Set mElements = elements
+        Set mClock = clock
+    End Sub
+
+    ' The requests this serves.
+    Friend Function Methods() As Variant
+        If mTree Is Nothing Then
+            Return Array("input.pointer", "input.drag", "input.key", "input.text", "input.lastPress")
+        End If
+        Return Array("input.pointer", "input.drag", "input.key", "input.text", "input.lastPress", _
+            "element.click", "element.hover", "element.scrollIntoView")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    ' Whether a request is running: the host's Tick reaches Tick while one is.
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' Takes a request: answers it at once when its params are wrong or it needs no step, and
+    ' otherwise starts its steps.
+    Friend Sub Begin(ByVal c As IaCall)
+        If c.Method = "input.lastPress" Then
+            LastPress c
+            Exit Sub
+        End If
+        If Not mCall Is Nothing Then
+            c.Fail IaWire.ErrBusy, "input is running"
+            Exit Sub
+        End If
+        Reset
+        Dim steps As New Collection
+        Select Case c.Method
+            Case "input.pointer"
+                If Not ReadPointer(c, steps) Then Exit Sub
+            Case "input.drag"
+                If Not ReadDrag(c, steps) Then Exit Sub
+            Case "input.key"
+                If Not ReadKey(c, steps) Then Exit Sub
+            Case "input.text"
+                If Not ReadText(c, steps) Then Exit Sub
+            Case "element.scrollIntoView"
+                Dim n As IaNode
+                If Not ReadNode(c, n) Then Exit Sub
+                Dim s As IaInputStep = NewStep("scroll", "")
+                s.Handle = n.Handle
+                steps.Add s
+            Case "element.click", "element.hover"
+                If Not ReadAim(c) Then Exit Sub
+                Set mCall = c
+                mWhat = c.Method
+                mAiming = True
+                Aim
+                Exit Sub
+        End Select
+        Set mCall = c
+        mWhat = c.Method
+        Run steps
+    End Sub
+
+    ' The host's tick: ends a wait step, and tries the aim again.
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        If mAiming Then
+            If mClock.NowMs() >= mNextTry Then Aim
+        ElseIf mHeld Is Nothing And mWaitEnd > 0 Then
+            If mClock.NowMs() >= mWaitEnd Then
+                mWaitEnd = 0
+                Advance
+            End If
+        End If
+    End Sub
+
+    ' The connection ended: nothing more is sent, and a step's Done goes nowhere.
+    Friend Sub Abandon()
+        If Not mHeld Is Nothing Then mHeld.Detach
+        Reset
+    End Sub
+
+    Private Sub Reset()
+        Set mCall = Nothing
+        mWhat = ""
+        Set mSteps = Nothing
+        Set mHeld = Nothing
+        mWaitEnd = 0
+        mAiming = False
+        mScrolled = False
+        mPressDone = False
+        Set mPressLanded = Nothing
+        mScrollFailed = False
+        Set mSelector = Nothing
+        Set mTarget = Nothing
+        mTargetHandle = 0
+    End Sub
+
+    ' ---- running the steps ------------------------------------------------------------------
+
+    Private Sub Run(ByVal steps As Collection)
+        Set mSteps = steps
+        mNext = 1
+        Advance
+    End Sub
+
+    ' Hands the backend the next steps, as long as each is done at once; stops at a step the
+    ' backend holds and at a wait, and finishes the request after the last.
+    Private Sub Advance()
+        If mIssuing Then Exit Sub
+        mIssuing = True
+        Dim s As IaInputStep
+        Do While Not mCall Is Nothing
+            If mNext > mSteps.Count Then
+                mIssuing = False
+                StepsEnded
+                Exit Sub
+            End If
+            Set s = mSteps(mNext)
+            mNext = mNext + 1
+            If s.Device = "wait" Then
+                If s.Ms > 0 Then
+                    mWaitEnd = mClock.NowMs() + s.Ms
+                    mIssuing = False
+                    Exit Sub
+                End If
+            Else
+                Issue s
+                If Not s.IsDone Then
+                    ' the backend holds it: StepDone goes on
+                    mIssuing = False
+                    Exit Sub
+                End If
+            End If
+        Loop
+        mIssuing = False
+    End Sub
+
+    Private Sub Issue(ByVal s As IaInputStep)
+        Set mHeld = s
+        s.Attach Me
+        ' where a press will land, should the backend not say: hit-tested before the press
+        If s.Device = "pointer" And s.Kind = "down" And Not mTree Is Nothing Then
+            s.Handle = mTree.HitTest(s.X, s.Y)
+        End If
+        Select Case s.Device
+            Case "pointer"
+                mSink.Pointer s
+            Case "key"
+                mSink.Key s
+            Case "scroll"
+                mSink.ScrollIntoView s
+        End Select
+    End Sub
+
+    ' From IaInputStep.Done.
+    Friend Sub StepDone(ByVal s As IaInputStep)
+        If Not s Is mHeld Then Exit Sub
+        Set mHeld = Nothing
+        If s.Device = "pointer" And s.Kind = "down" Then Pressed s
+        If s.Device = "scroll" And s.Failed Then mScrollFailed = True
+        Advance
+    End Sub
+
+    ' A press: kept for input.lastPress, and for the request's own check.
+    Private Sub Pressed(ByVal s As IaInputStep)
+        Dim h As Long = s.Landed
+        If h = 0 Then h = s.Handle
+        Dim n As IaNode
+        If h <> 0 And Not mTree Is Nothing Then Set n = mTree.Node(h)
+        mPressed = True
+        mPressX = s.X
+        mPressY = s.Y
+        Set mPressNode = n
+        mPressWhen = mClock.NowMs()
+        If Not mPressDone Then
+            mPressDone = True
+            Set mPressLanded = n
+        End If
+    End Sub
+
+    ' Every step has been taken: the answer.
+    Private Sub StepsEnded()
+        Dim c As IaCall = mCall
+        Dim what As String = mWhat
+        Dim r As IaValue = IaJson.NewObject()
+        Select Case what
+            Case "element.click/scroll", "element.hover/scroll"
+                ' the scroll before an aim: aim again, whether it scrolled or not
+                mWhat = Left$(what, Len(what) - 7)
+                mScrollFailed = False
+                mAiming = True
+                Aim
+            Case "element.scrollIntoView"
+                Dim failed As Boolean = mScrollFailed
+                Dim h As Long = mSteps(1).Handle
+                Reset
+                If failed Then
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "handle", IaJson.NewInt(h)
+                    c.Fail IaWire.ErrNotVisible, "the element " & h & " cannot be scrolled into view", d
+                    Exit Sub
+                End If
+                Dim n As IaNode = mTree.Node(h)
+                If n Is Nothing Then
+                    Stale c, h
+                    Exit Sub
+                End If
+                r.SetMember "bounds", n.Bounds.ToJson()
+                c.Respond r
+            Case "element.hover"
+                r.SetMember "at", PointJson(mAimX, mAimY)
+                Reset
+                c.Respond r
+            Case "element.click"
+                ClickEnded c
+            Case Else
+                Reset
+                c.Respond r
+        End Select
+    End Sub
+
+    ' element.click's answer: the press must have landed in the target, or in what the selector
+    ' picks by now, in case the IDE drew the target again.
+    Private Sub ClickEnded(ByVal c As IaCall)
+        Dim target As IaNode = mTarget
+        Dim landed As IaNode = mPressLanded
+        Dim ok As Boolean = True
+        If Not landed Is Nothing Then
+            ok = Inside(landed.Handle, target.Handle)
+            If Not ok And Not mSelector Is Nothing Then
+                Dim gone As Boolean
+                Dim again As IaNode = mSelector.Pick(mSelector.Order(mElements.Search(mSelector, gone)))
+                If Not again Is Nothing Then ok = Inside(landed.Handle, again.Handle)
+            End If
+        End If
+        Dim ax As Double = mAimX
+        Dim ay As Double = mAimY
+        Reset
+        If Not ok Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "on", mElements.NodeJson(landed)
+            c.Fail IaWire.ErrLandedElsewhere, "the press landed on " & Describe(landed) & _
+                ", outside the target: it moved, or something covered it, between the aim and the press", d
+            Exit Sub
+        End If
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "node", mElements.NodeJson(target)
+        r.SetMember "at", PointJson(ax, ay)
+        If landed Is Nothing Then
+            r.SetMember "landedOn", IaJson.NewNull()
+        Else
+            r.SetMember "landedOn", mElements.NodeJson(landed)
+        End If
+        c.Respond r
+    End Sub
+
+    ' ---- element.click and element.hover: the aim (SPEC.md section 5.2) ---------------------
+
+    ' Tries to aim at the target. When it can, the steps start; when it cannot yet, it tries
+    ' again from Tick until the wait ends, and then fails with the last reason.
+    Private Sub Aim()
+        Dim t As Double = mClock.NowMs()
+        Dim verdict As String = TryAim()
+        Select Case verdict
+            Case "ok"
+                mAiming = False
+                Dim steps As New Collection
+                steps.Add PointerStep("move", mAimX, mAimY, "", 0, mMods)
+                If mWhat = "element.click" Then
+                    ' one press and release carrying the click count (owner, 2026-12-26)
+                    AddModifiers steps, mMods, "down"
+                    steps.Add PointerStep("down", mAimX, mAimY, mButton, mClickCount, mMods)
+                    steps.Add PointerStep("up", mAimX, mAimY, mButton, mClickCount, mMods)
+                    AddModifiers steps, mMods, "up"
+                End If
+                Run steps
+            Case "scroll"
+                mScrolled = True
+                Dim s As IaInputStep = NewStep("scroll", "")
+                s.Handle = mTarget.Handle
+                ' scroll, then aim again: the aim goes on from StepDone through a run of one step
+                Dim one As New Collection
+                one.Add s
+                mAiming = False
+                mWhat = mWhat & "/scroll"
+                Run one
+            Case "fatal"
+                Dim c As IaCall = mCall
+                Dim code As String = mProblemCode
+                Dim message As String = mProblemMessage
+                Dim data As IaValue = mProblemData
+                Reset
+                c.Fail code, message, data
+            Case Else
+                If t >= mWaitUntil Then
+                    Dim fc As IaCall = mCall
+                    Dim fcode As String = mProblemCode
+                    Dim fmessage As String = mProblemMessage
+                    Dim fdata As IaValue = mProblemData
+                    Reset
+                    fc.Fail fcode, fmessage, fdata
+                Else
+                    mNextTry = t + 20
+                End If
+        End Select
+    End Sub
+
+    ' "ok" with mTarget and the point set; "scroll" when the target must be scrolled first;
+    ' "wait" with the problem set; "fatal" with the problem set, for a handle that is gone.
+    Private Function TryAim() As String
+        Dim n As IaNode
+        If mSelector Is Nothing Then
+            Set n = mTree.Node(mTargetHandle)
+            If n Is Nothing Then
+                SetProblem IaWire.ErrStale, "the element " & mTargetHandle & " has been destroyed", "handle", IaJson.NewInt(mTargetHandle)
+                Return "fatal"
+            End If
+        Else
+            Dim gone As Boolean
+            Set n = mSelector.Pick(mSelector.Order(mElements.Search(mSelector, gone)))
+            If gone Then
+                SetProblem IaWire.ErrStale, "the element " & mSelector.Within & " has been destroyed", "handle", IaJson.NewInt(mSelector.Within)
+                Return "fatal"
+            End If
+            If n Is Nothing Then
+                SetProblem IaWire.ErrNoSuchElement, "no element matches the selector", "selector", mSelector.Given
+                Return "wait"
+            End If
+        End If
+        Set mTarget = n
+        If n.Bounds.IsEmpty() Then
+            SetProblem IaWire.ErrZeroSize, "the element " & n.Handle & " has no size", "handle", IaJson.NewInt(n.Handle)
+            Return "wait"
+        End If
+        If Not n.Visible Then
+            SetProblem IaWire.ErrNotVisible, "the element " & n.Handle & " is hidden", "handle", IaJson.NewInt(n.Handle)
+            Return "wait"
+        End If
+        mAimX = n.Bounds.X + n.Bounds.W / 2
+        mAimY = n.Bounds.Y + n.Bounds.H / 2
+        Dim hit As Long = mTree.HitTest(mAimX, mAimY)
+        Dim onTarget As Boolean = hit <> 0 And Inside(hit, n.Handle)
+        If onTarget And Not Clipped(n) Then Return "ok"
+        If Not mScrolled Then
+            ' partly hidden, its centre off the window, or its centre on an ancestor's edge
+            If onTarget Or hit = 0 Or Inside(n.Handle, hit) Then Return "scroll"
+        End If
+        If onTarget Then Return "ok"
+        If hit = 0 Or Inside(n.Handle, hit) Then
+            ' scrolled once already, and its centre is still off the window or on an ancestor
+            SetProblem IaWire.ErrNotVisible, "the element " & n.Handle & " cannot be scrolled into view", "handle", IaJson.NewInt(n.Handle)
+            Return "wait"
+        End If
+        Dim cover As IaNode = mTree.Node(hit)
+        Dim d As IaValue = IaJson.NewObject()
+        If cover Is Nothing Then
+            d.SetMember "by", IaJson.NewNull()
+        Else
+            d.SetMember "by", mElements.NodeJson(cover)
+        End If
+        mProblemCode = IaWire.ErrCovered
+        mProblemMessage = "the centre of the element " & n.Handle & " is covered by " & Describe(cover)
+        Set mProblemData = d
+        Return "wait"
+    End Function
+
+    Private Sub SetProblem(ByVal code As String, ByVal message As String, ByVal key As String, ByVal v As IaValue)
+        mProblemCode = code
+        mProblemMessage = message
+        Set mProblemData = IaJson.NewObject()
+        mProblemData.SetMember key, v
+    End Sub
+
+    ' Whether element h is target or lies inside it.
+    Private Function Inside(ByVal h As Long, ByVal target As Long) As Boolean
+        Dim p As Long = h
+        Do While p <> 0
+            If p = target Then Return True
+            p = mTree.Parent(p)
+        Loop
+        Return False
+    End Function
+
+    ' Whether part of the element lies outside an ancestor (element.bounds' clipped).
+    Private Function Clipped(ByVal n As IaNode) As Boolean
+        Dim p As Long = mTree.Parent(n.Handle)
+        Dim a As IaNode
+        Do While p <> 0
+            Set a = mTree.Node(p)
+            If a Is Nothing Then Return False
+            If Not a.Bounds.Holds(n.Bounds) Then Return True
+            p = mTree.Parent(p)
+        Loop
+        Return False
+    End Function
+
+    Private Function Describe(ByVal n As IaNode) As String
+        If n Is Nothing Then Return "nothing"
+        Dim s As String = n.Role & " " & n.Handle
+        If Len(n.Id) > 0 Then s = s & " (" & n.Id & ")"
+        Return s
+    End Function
+
+    ' ---- reading params ---------------------------------------------------------------------
+
+    Private Function ReadPointer(ByVal c As IaCall, ByVal steps As Collection) As Boolean
+        Dim action As String
+        If Not ReadChoice(c, "action", "", "move down up click doubleClick wheel", action) Then Return False
+        Dim px As Double
+        Dim py As Double
+        If Not ReadNumber(c, "x", True, 0, px) Then Return False
+        If Not ReadNumber(c, "y", True, 0, py) Then Return False
+        Dim button As String
+        If Not ReadChoice(c, "button", "left", "left right middle", button) Then Return False
+        Dim presses As Long
+        If Not ReadCount(c, "clickCount", 1, 1, 3, presses) Then Return False
+        Dim mods As Long
+        If Not ReadModifiers(c, mods) Then Return False
+        Dim dx As Double
+        Dim dy As Double
+        If Not ReadNumber(c, "deltaX", False, 0, dx) Then Return False
+        If Not ReadNumber(c, "deltaY", False, 0, dy) Then Return False
+        Dim s As IaInputStep
+        Select Case action
+            Case "move"
+                steps.Add PointerStep("move", px, py, "", 0, mods)
+            Case "down", "up"
+                steps.Add PointerStep(action, px, py, button, presses, mods)
+            Case "click"
+                steps.Add PointerStep("move", px, py, "", 0, mods)
+                AddModifiers steps, mods, "down"
+                steps.Add PointerStep("down", px, py, button, presses, mods)
+                steps.Add PointerStep("up", px, py, button, presses, mods)
+                AddModifiers steps, mods, "up"
+            Case "doubleClick"
+                steps.Add PointerStep("move", px, py, "", 0, mods)
+                AddModifiers steps, mods, "down"
+                steps.Add PointerStep("down", px, py, button, 1, mods)
+                steps.Add PointerStep("up", px, py, button, 1, mods)
+                steps.Add PointerStep("down", px, py, button, 2, mods)
+                steps.Add PointerStep("up", px, py, button, 2, mods)
+                AddModifiers steps, mods, "up"
+            Case "wheel"
+                Set s = PointerStep("wheel", px, py, "", 0, mods)
+                s.DeltaX = dx
+                s.DeltaY = dy
+                steps.Add s
+        End Select
+        Return True
+    End Function
+
+    Private Function ReadDrag(ByVal c As IaCall, ByVal steps As Collection) As Boolean
+        Dim fx As Double, fy As Double, tx As Double, ty As Double
+        If Not ReadPoint(c, "from", fx, fy) Then Return False
+        If Not ReadPoint(c, "to", tx, ty) Then Return False
+        Dim moves As Long
+        If Not ReadCount(c, "steps", 10, 1, 1000, moves) Then Return False
+        Dim button As String
+        If Not ReadChoice(c, "button", "left", "left right middle", button) Then Return False
+        Dim mods As Long
+        If Not ReadModifiers(c, mods) Then Return False
+        Dim hold As Long
+        If Not ReadCount(c, "holdMs", 0, 0, 60000, hold) Then Return False
+        steps.Add PointerStep("move", fx, fy, "", 0, mods)
+        AddModifiers steps, mods, "down"
+        steps.Add PointerStep("down", fx, fy, button, 1, mods)
+        If hold > 0 Then steps.Add WaitStep(hold)
+        Dim i As Long
+        For i = 1 To moves
+            steps.Add PointerStep("move", fx + (tx - fx) * i / moves, fy + (ty - fy) * i / moves, "", 0, mods)
+        Next
+        steps.Add PointerStep("up", tx, ty, button, 1, mods)
+        AddModifiers steps, mods, "up"
+        Return True
+    End Function
+
+    Private Function ReadKey(ByVal c As IaCall, ByVal steps As Collection) As Boolean
+        Dim action As String
+        If Not ReadChoice(c, "action", "", "down up press", action) Then Return False
+        Dim keyName As String
+        Dim codeName As String
+        If Not ReadString(c, "key", keyName) Then Return False
+        If Not ReadString(c, "code", codeName) Then Return False
+        Dim vk As Long
+        Dim v As IaValue = c.Params.Member("vk")
+        If v Is Nothing Then
+            vk = IaKeys.VkOf(codeName)
+        ElseIf v.Kind <> iaNumber Or Not v.IsInteger Then
+            Invalid c, "vk", "vk must be an integer"
+            Return False
+        ElseIf v.IntValue < 0 Or v.IntValue > 255 Then
+            Invalid c, "vk", "vk must be 0 to 255"
+            Return False
+        Else
+            vk = CLng(v.IntValue)
+        End If
+        Dim mods As Long
+        If Not ReadModifiers(c, mods) Then Return False
+        If action <> "up" Then
+            AddModifiers steps, mods, "down"
+            steps.Add KeyStep("down", keyName, codeName, vk, mods)
+        End If
+        If action <> "down" Then
+            steps.Add KeyStep("up", keyName, codeName, vk, mods)
+            AddModifiers steps, mods, "up"
+        End If
+        Return True
+    End Function
+
+    Private Function ReadText(ByVal c As IaCall, ByVal steps As Collection) As Boolean
+        Dim t As String
+        Dim v As IaValue = c.Params.Member("text")
+        If v Is Nothing Then
+            Invalid c, "text", "text is required"
+            Return False
+        End If
+        If v.Kind <> iaString Then
+            Invalid c, "text", "text must be a string"
+            Return False
+        End If
+        t = Replace$(v.StrValue, vbCrLf, vbLf)
+        Dim delay As Long
+        If Not ReadCount(c, "delayMs", 0, 0, 60000, delay) Then Return False
+        Dim i As Long
+        Dim ch As String
+        Dim keyName As String
+        Dim codeName As String
+        Dim vk As Long
+        Dim shift As Boolean
+        Dim mods As Long
+        For i = 1 To Len(t)
+            ch = Right$(Left$(t, i), 1)
+            If Not IaKeys.ForChar(ch, keyName, codeName, vk, shift) Then
+                Invalid c, "text", "no key on a US keyboard types the character " & AscW(ch) & " at " & i
+                Return False
+            End If
+            If i > 1 And delay > 0 Then steps.Add WaitStep(delay)
+            mods = 0
+            If shift Then mods = iaModShift
+            AddModifiers steps, mods, "down"
+            steps.Add KeyStep("down", keyName, codeName, vk, mods)
+            steps.Add KeyStep("up", keyName, codeName, vk, mods)
+            AddModifiers steps, mods, "up"
+        Next
+        Return True
+    End Function
+
+    ' element.click and element.hover: the target and how to press it.
+    Private Function ReadAim(ByVal c As IaCall) As Boolean
+        Dim hv As IaValue = c.Params.Member("handle")
+        Dim sv As IaValue = c.Params.Member("selector")
+        If hv Is Nothing And sv Is Nothing Then
+            Invalid c, "selector", "selector or handle is required"
+            Return False
+        End If
+        If Not hv Is Nothing And Not sv Is Nothing Then
+            Invalid c, "handle", "selector and handle cannot both be given"
+            Return False
+        End If
+        If Not hv Is Nothing Then
+            If Not IaModel.IsHandle(hv) Then
+                Invalid c, "handle", "handle must be a handle"
+                Return False
+            End If
+            mTargetHandle = CLng(hv.IntValue)
+        Else
+            Dim sel As New IaSelector
+            Dim badMember As String
+            Dim problem As String
+            If Not sel.Read(sv, "selector", badMember, problem) Then
+                Invalid c, badMember, problem
+                Return False
+            End If
+            Set mSelector = sel
+        End If
+        If Not ReadChoice(c, "button", "left", "left right middle", mButton) Then Return False
+        If Not ReadCount(c, "clickCount", 1, 1, 3, mClickCount) Then Return False
+        If Not ReadModifiers(c, mMods) Then Return False
+        Dim w As Long
+        If Not ReadCount(c, "waitMs", 5000, 0, 600000, w) Then Return False
+        mWaitUntil = mClock.NowMs() + w
+        mNextTry = 0
+        mScrolled = False
+        Return True
+    End Function
+
+    Private Function ReadNode(ByVal c As IaCall, ByRef n As IaNode) As Boolean
+        Dim v As IaValue = c.Params.Member("handle")
+        If v Is Nothing Then
+            Invalid c, "handle", "handle is required"
+            Return False
+        End If
+        If Not IaModel.IsHandle(v) Then
+            Invalid c, "handle", "handle must be a handle"
+            Return False
+        End If
+        Set n = mTree.Node(CLng(v.IntValue))
+        If n Is Nothing Then
+            Stale c, CLng(v.IntValue)
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Function ReadChoice(ByVal c As IaCall, ByVal key As String, ByVal byDefault As String, ByVal choices As String, _
+            ByRef value As String) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            If Len(byDefault) = 0 Then
+                Invalid c, key, key & " is required"
+                Return False
+            End If
+            value = byDefault
+            Return True
+        End If
+        If v.Kind = iaString Then
+            Dim ch As Variant
+            For Each ch In Split(choices, " ")
+                If StrComp(ch, v.StrValue, vbBinaryCompare) = 0 Then
+                    value = v.StrValue
+                    Return True
+                End If
+            Next
+        End If
+        Invalid c, key, key & " must be one of: " & Replace$(choices, " ", ", ")
+        Return False
+    End Function
+
+    Private Function ReadNumber(ByVal c As IaCall, ByVal key As String, ByVal required As Boolean, ByVal byDefault As Double, _
+            ByRef d As Double) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            If required Then
+                Invalid c, key, key & " is required"
+                Return False
+            End If
+            d = byDefault
+            Return True
+        End If
+        If v.Kind <> iaNumber Then
+            Invalid c, key, key & " must be a number"
+            Return False
+        End If
+        d = v.DblValue
+        Return True
+    End Function
+
+    Private Function ReadCount(ByVal c As IaCall, ByVal key As String, ByVal byDefault As Long, ByVal least As Long, _
+            ByVal most As Long, ByRef n As Long) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            n = byDefault
+            Return True
+        End If
+        If v.Kind <> iaNumber Or Not v.IsInteger Then
+            Invalid c, key, key & " must be an integer"
+            Return False
+        End If
+        If v.IntValue < least Or v.IntValue > most Then
+            Invalid c, key, key & " must be " & least & " to " & most
+            Return False
+        End If
+        n = CLng(v.IntValue)
+        Return True
+    End Function
+
+    Private Function ReadString(ByVal c As IaCall, ByVal key As String, ByRef s As String) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            Invalid c, key, key & " is required"
+            Return False
+        End If
+        If v.Kind <> iaString Then
+            Invalid c, key, key & " must be a string"
+            Return False
+        End If
+        If Len(v.StrValue) = 0 Then
+            Invalid c, key, key & " must not be empty"
+            Return False
+        End If
+        s = v.StrValue
+        Return True
+    End Function
+
+    Private Function ReadPoint(ByVal c As IaCall, ByVal key As String, ByRef px As Double, ByRef py As Double) As Boolean
+        Dim v As IaValue = c.Params.Member(key)
+        If v Is Nothing Then
+            Invalid c, key, key & " is required"
+            Return False
+        End If
+        If v.Kind <> iaObject Then
+            Invalid c, key, key & " must be a point {x, y}"
+            Return False
+        End If
+        Dim xv As IaValue = v.Member("x")
+        Dim yv As IaValue = v.Member("y")
+        If xv Is Nothing Or yv Is Nothing Then
+            Invalid c, key, key & " must be a point {x, y}"
+            Return False
+        End If
+        If xv.Kind <> iaNumber Or yv.Kind <> iaNumber Then
+            Invalid c, key, key & " must be a point {x, y}"
+            Return False
+        End If
+        px = xv.DblValue
+        py = yv.DblValue
+        Return True
+    End Function
+
+    Private Function ReadModifiers(ByVal c As IaCall, ByRef mods As Long) As Boolean
+        mods = 0
+        Dim v As IaValue = c.Params.Member("modifiers")
+        If v Is Nothing Then Return True
+        If v.Kind <> iaObject Then
+            Invalid c, "modifiers", "modifiers must be an object"
+            Return False
+        End If
+        Dim names As Variant = Array("ctrl", "shift", "alt", "win")
+        Dim bits As Variant = Array(iaModCtrl, iaModShift, iaModAlt, iaModWin)
+        Dim i As Long
+        Dim m As IaValue
+        For i = 0 To 3
+            Set m = v.Member(names(i))
+            If Not m Is Nothing Then
+                If m.Kind <> iaBool Then
+                    Invalid c, "modifiers." & names(i), names(i) & " must be a boolean"
+                    Return False
+                End If
+                If m.BoolValue Then mods = mods Or bits(i)
+            End If
+        Next
+        Return True
+    End Function
+
+    ' ---- making steps -----------------------------------------------------------------------
+
+    Private Function NewStep(ByVal device As String, ByVal kind As String) As IaInputStep
+        Dim s As New IaInputStep
+        s.Device = device
+        s.Kind = kind
+        Return s
+    End Function
+
+    Private Function PointerStep(ByVal kind As String, ByVal px As Double, ByVal py As Double, ByVal button As String, _
+            ByVal presses As Long, ByVal mods As Long) As IaInputStep
+        Dim s As IaInputStep = NewStep("pointer", kind)
+        s.X = px
+        s.Y = py
+        s.Button = button
+        s.ClickCount = presses
+        s.Modifiers = mods
+        Return s
+    End Function
+
+    Private Function KeyStep(ByVal kind As String, ByVal keyName As String, ByVal codeName As String, ByVal vk As Long, _
+            ByVal mods As Long) As IaInputStep
+        Dim s As IaInputStep = NewStep("key", kind)
+        s.Key = keyName
+        s.Code = codeName
+        s.Vk = vk
+        s.Modifiers = mods
+        If kind = "down" And (mods And (iaModCtrl Or iaModAlt Or iaModWin)) = 0 Then s.Text = IaKeys.TextOf(keyName)
+        Return s
+    End Function
+
+    Private Function WaitStep(ByVal ms As Double) As IaInputStep
+        Dim s As IaInputStep = NewStep("wait", "")
+        s.Ms = ms
+        Return s
+    End Function
+
+    ' The modifier keys of mods going down, in the order ctrl, shift, alt, win, each step
+    ' carrying the bits held after it; or coming up in reverse.
+    Private Sub AddModifiers(ByVal steps As Collection, ByVal mods As Long, ByVal kind As String)
+        If mods = 0 Then Exit Sub
+        Dim bits As Variant = Array(iaModCtrl, iaModShift, iaModAlt, iaModWin)
+        Dim keys As Variant = Array("Control", "Shift", "Alt", "Meta")
+        Dim codes As Variant = Array("ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft")
+        Dim vks As Variant = Array(17, 16, 18, 91)
+        Dim i As Long
+        Dim held As Long
+        If kind = "down" Then
+            For i = 0 To 3
+                If (mods And bits(i)) <> 0 Then
+                    held = held Or bits(i)
+                    steps.Add KeyStep("down", keys(i), codes(i), vks(i), held)
+                End If
+            Next
+        Else
+            held = mods
+            For i = 3 To 0 Step -1
+                If (mods And bits(i)) <> 0 Then
+                    held = held And Not bits(i)
+                    steps.Add KeyStep("up", keys(i), codes(i), vks(i), held)
+                End If
+            Next
+        End If
+    End Sub
+
+    ' ---- answers ----------------------------------------------------------------------------
+
+    Private Sub LastPress(ByVal c As IaCall)
+        Dim r As IaValue = IaJson.NewObject()
+        If Not mPressed Then
+            r.SetMember "at", IaJson.NewNull()
+            r.SetMember "landedOn", IaJson.NewNull()
+            r.SetMember "when", IaJson.NewNull()
+        Else
+            r.SetMember "at", PointJson(mPressX, mPressY)
+            If mPressNode Is Nothing Or mElements Is Nothing Then
+                r.SetMember "landedOn", IaJson.NewNull()
+            Else
+                r.SetMember "landedOn", mElements.NodeJson(mPressNode)
+            End If
+            r.SetMember "when", IaJson.NewDouble(Int(mPressWhen))
+        End If
+        c.Respond r
+    End Sub
+
+    Private Function PointJson(ByVal px As Double, ByVal py As Double) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "x", IaJson.NewDouble(px)
+        v.SetMember "y", IaJson.NewDouble(py)
+        Return v
+    End Function
+
+    Private Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    Private Sub Stale(ByVal c As IaCall, ByVal h As Long)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "handle", IaJson.NewInt(h)
+        c.Fail IaWire.ErrStale, "the element " & h & " has been destroyed", d
+    End Sub
+End Class

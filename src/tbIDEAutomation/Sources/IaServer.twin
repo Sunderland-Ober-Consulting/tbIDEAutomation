@@ -153,6 +153,8 @@ Class IaServer
 
     ' The element domain, when the backend implements IaElementTree; Nothing otherwise.
     Private mElements As IaElements
+    ' The input domain, when the backend implements IaInputSink; Nothing otherwise.
+    Private mInput As IaInput
 
     ' The compiler link, whose half of the compiler condition wait.idle adds; Nothing when the
     ' host has none.
@@ -217,6 +219,22 @@ Class IaServer
             Set mElements = New IaElements
             mElements.Init tree, Me
             For Each own In IaModel.ElementMethods()
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
+        ' the input domain over the backend's sink (IaInput.twin), with the element actions when
+        ' there is a tree
+        Set mInput = Nothing
+        If TypeOf mBackend Is IaInputSink Then
+            Dim inputSink As IaInputSink = mBackend
+            Set mInput = New IaInput
+            If mElements Is Nothing Then
+                mInput.Init inputSink, Nothing, Nothing, mClock
+            Else
+                mInput.Init inputSink, tree, mElements, mClock
+            End If
+            For Each own In mInput.Methods()
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
             Next
@@ -423,6 +441,10 @@ Class IaServer
     ' for the limits to hold: every few milliseconds while a request is pending.
     Public Sub Tick()
         If mEnded Or mCalls.Count = 0 Then Exit Sub
+        If Not mInput Is Nothing Then
+            If mInput.Running Then mInput.Tick
+            If mEnded Then Exit Sub
+        End If
         Dim now As Double = mClock.NowMs()
         ' a wait answers its own result at its timeout (SPEC.md section 2, "Time limits")
         Dim w As IaWait
@@ -926,6 +948,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mInput Is Nothing Then
+            If mInput.Serves(c.Method) Then
+                mInput.Begin c
+                Exit Sub
+            End If
+        End If
         mBackend.Handle c
         Exit Sub
     Failed:
@@ -1053,6 +1081,7 @@ Class IaServer
 
     Private Sub EndConnection()
         mEnded = True
+        If Not mInput Is Nothing Then mInput.Abandon
         Dim c As IaCall
         For Each c In mCalls
             c.Detach

@@ -338,3 +338,157 @@ Class FakeTree
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with an element tree and input: FakeTree's answers, and every input step recorded.
+Class FakeInput
+    Implements IaIdeBackend
+    Implements IaElementTree
+    Implements IaInputSink
+
+    Public Tree As New FakeTree
+    ' Each step as a line: "move 10,5", "down left 1 10,5 ctrl", "key down Shift ShiftLeft 16 shift",
+    ' "wheel 0,-120 at 10,5", "scroll 7".
+    Public Steps As New Collection
+    ' Keep each step instead of calling its Done, so that the test calls Done itself.
+    Public HoldSteps As Boolean
+    Public Held As New Collection
+    ' The handle a press lands on, as the backend reports it; 0 lets the library hit-test.
+    Public PressLands As Long
+    ' A scroll fails, or moves the element by ScrollBy pixels down (negative: up).
+    Public ScrollFails As Boolean
+    Public ScrollBy As Double
+
+    Private Function Mods(ByVal bits As Long) As String
+        Dim s As String
+        If (bits And iaModCtrl) <> 0 Then s = s & " ctrl"
+        If (bits And iaModShift) <> 0 Then s = s & " shift"
+        If (bits And iaModAlt) <> 0 Then s = s & " alt"
+        If (bits And iaModWin) <> 0 Then s = s & " win"
+        Return s
+    End Function
+
+    Private Function Pt(ByVal px As Double, ByVal py As Double) As String
+        Return CStr(px) & "," & CStr(py)
+    End Function
+
+    Private Sub Take(ByVal s As IaInputStep, ByVal line As String, Optional ByVal landed As Long = 0)
+        Steps.Add line
+        If HoldSteps Then
+            Held.Add s
+        Else
+            s.Done landed
+        End If
+    End Sub
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        Select Case s.Kind
+            Case "move"
+                Take s, "move " & Pt(s.X, s.Y) & Mods(s.Modifiers)
+            Case "wheel"
+                Take s, "wheel " & Pt(s.DeltaX, s.DeltaY) & " at " & Pt(s.X, s.Y) & Mods(s.Modifiers)
+            Case Else
+                Dim landed As Long
+                If s.Kind = "down" Then landed = PressLands
+                Take s, s.Kind & " " & s.Button & " " & s.ClickCount & " " & Pt(s.X, s.Y) & Mods(s.Modifiers), landed
+        End Select
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        Dim t As String
+        If Len(s.Text) > 0 Then t = " text=" & s.Text
+        Take s, "key " & s.Kind & " " & s.Key & " " & s.Code & " " & s.Vk & t & Mods(s.Modifiers)
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        Steps.Add "scroll " & s.Handle
+        If HoldSteps Then
+            Held.Add s
+            Exit Sub
+        End If
+        If ScrollFails Then
+            s.Fail "the fake cannot scroll"
+            Exit Sub
+        End If
+        Dim t As IaElementTree = Tree
+        Dim n As IaNode = t.Node(s.Handle)
+        If Not n Is Nothing Then n.Bounds.Y = n.Bounds.Y + ScrollBy
+        s.Done
+    End Sub
+
+    ' The steps recorded, one per line, and forgotten.
+    Public Function TakeSteps() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Steps
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Steps = New Collection
+        Return r
+    End Function
+
+    Private Function IaElementTree_Root() As Long
+        Dim t As IaElementTree = Tree
+        Return t.Root()
+    End Function
+
+    Private Function IaElementTree_Node(ByVal h As Long) As IaNode
+        Dim t As IaElementTree = Tree
+        Return t.Node(h)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal h As Long) As Collection
+        Dim t As IaElementTree = Tree
+        Return t.Children(h)
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal h As Long) As Long
+        Dim t As IaElementTree = Tree
+        Return t.Parent(h)
+    End Function
+
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        Dim t As IaElementTree = Tree
+        Return t.HitTest(atX, atY)
+    End Function
+
+    Private Function IaElementTree_Items(ByVal h As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        Dim t As IaElementTree = Tree
+        Return t.Items(h, first, limit, total)
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Tree
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Tree
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Tree
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Tree
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Tree
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Tree
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Tree
+        b.Ended code, exitIde
+    End Sub
+End Class

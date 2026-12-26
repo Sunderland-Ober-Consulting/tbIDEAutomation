@@ -7,6 +7,11 @@
 '   IaSystemClock         IaClock over the system's tick count
 '
 ' Each interface is a class to Implement. Its methods have no body of their own.
+'
+' A backend may implement more beside IaIdeBackend, and the server then serves that domain
+' itself: IaElementTree (IaElement.twin) for the element.* reads and element.wait, and
+' IaInputSink (IaInput.twin) for input.*, with element.click, hover and scrollIntoView when it
+' has the tree too.
 
 Class IaIdeBackend
     ' The hello event's ide, pid and arch members (SPEC.md section 3.1), as an object. The

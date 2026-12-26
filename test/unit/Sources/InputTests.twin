@@ -1,0 +1,359 @@
+' Injected input and the element actions over a backend's input sink (SPEC.md sections 5.2 and
+' 5.3): the steps each request makes, modifiers, delays, held steps, the last press, and the aim
+' rule of element.click.
+
+[TestFixture]
+Module InputTests
+    ' The tree:
+    '   1 window main                    0,0 800x600
+    '     2 toolbar toolbar              0,0 800x30
+    '       3 button toolbar.build       10,5 50x20
+    '       8 button toolbar.under       210,10 50x20, under the overlay
+    '       9 button toolbar.hidden      400,5 50x20, hidden
+    '      10 button toolbar.flat        500,5 0x20
+    '     4 panel panel.list             0,100 400x200
+    '       5 button panel.list.far      10,350 100x20, below the panel's edge
+    '       6 button panel.list.half     10,290 100x20, half below it
+    '     7 panel overlay                200,0 100x50, drawn over the toolbar
+    Private Sub Build()
+        Kit.BeginInput
+        Dim t As FakeTree = Kit.TreeFake
+        t.AddNode 0, "main", "window", "", True, 0, 0, 800, 600
+        t.AddNode 1, "toolbar", "toolbar", "", True, 0, 0, 800, 30
+        t.AddNode 2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20
+        t.AddNode 1, "panel.list", "panel", "", True, 0, 100, 400, 200
+        t.AddNode 4, "panel.list.far", "button", "Far", True, 10, 350, 100, 20
+        t.AddNode 4, "panel.list.half", "button", "Half", True, 10, 290, 100, 20
+        t.AddNode 1, "overlay", "panel", "", True, 200, 0, 100, 50
+        t.AddNode 2, "toolbar.under", "button", "Under", True, 210, 10, 50, 20
+        t.AddNode 2, "toolbar.hidden", "button", "Hidden", False, 400, 5, 50, 20
+        t.AddNode 2, "toolbar.flat", "button", "Flat", True, 500, 5, 0, 20
+    End Sub
+
+    Private Function Steps() As String
+        Return Kit.InputFake.TakeSteps()
+    End Function
+
+    Private Function Lines(ParamArray parts() As Variant) As String
+        Dim s As String
+        Dim p As Variant
+        For Each p In parts
+            If Len(s) > 0 Then s = s & vbLf
+            s = s & p
+        Next
+        Return s
+    End Function
+
+    Private Sub Request(ByVal method As String, ByVal params As String)
+        Kit.Send "{""id"":1,""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_ASinkAddsTheInputMethods()
+        Build
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""hello"",""ready"",""exiting""," & _
+            """element.find"",""element.describe"",""element.tree"",""element.items"",""element.bounds"",""element.hitTest"",""element.wait""," & _
+            """input.pointer"",""input.drag"",""input.key"",""input.text"",""input.lastPress"",""element.click"",""element.hover"",""element.scrollIntoView""]", _
+            Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+    End Sub
+
+    [TestCase]
+    Public Sub Pointer_AClickMovesPressesAndReleases()
+        Build
+        Request "input.pointer", "{""action"":""click"",""x"":10,""y"":20.5}"
+        Assert.Strict.AreEqual Lines("move 10,20.5", "down left 1 10,20.5", "up left 1 10,20.5"), Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Pointer_ADoubleClickWithCtrlHoldsTheKeyAroundIt()
+        Build
+        Request "input.pointer", "{""action"":""doubleClick"",""x"":1,""y"":2,""button"":""right"",""modifiers"":{""ctrl"":true}}"
+        Assert.Strict.AreEqual Lines("move 1,2 ctrl", "key down Control ControlLeft 17 ctrl", _
+            "down right 1 1,2 ctrl", "up right 1 1,2 ctrl", "down right 2 1,2 ctrl", "up right 2 1,2 ctrl", _
+            "key up Control ControlLeft 17"), Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Pointer_OneEventCarriesTheBitsOnly()
+        Build
+        Request "input.pointer", "{""action"":""down"",""x"":1,""y"":2,""modifiers"":{""shift"":true,""alt"":true}}"
+        Assert.Strict.AreEqual "down left 1 1,2 shift alt", Steps()
+        Request "input.pointer", "{""action"":""wheel"",""x"":5,""y"":6,""deltaY"":-120}"
+        Assert.Strict.AreEqual "wheel 0,-120 at 5,6", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Pointer_BadParamsAreInvalidParams()
+        Build
+        Request "input.pointer", "{""x"":1,""y"":2}"
+        Assert.Strict.AreEqual """action""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.pointer", "{""action"":""tap"",""x"":1,""y"":2}"
+        Assert.Strict.AreEqual """action""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.pointer", "{""action"":""move"",""x"":1}"
+        Assert.Strict.AreEqual """y""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.pointer", "{""action"":""down"",""x"":1,""y"":2,""button"":""side""}"
+        Assert.Strict.AreEqual """button""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.pointer", "{""action"":""down"",""x"":1,""y"":2,""modifiers"":{""ctrl"":1}}"
+        Assert.Strict.AreEqual """modifiers.ctrl""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.pointer", "{""action"":""click"",""x"":1,""y"":2,""clickCount"":0}"
+        Assert.Strict.AreEqual """clickCount""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Drag_MovesInStepsAndHolds()
+        Build
+        Request "input.drag", "{""from"":{""x"":0,""y"":0},""to"":{""x"":100,""y"":50},""steps"":2}"
+        Assert.Strict.AreEqual Lines("move 0,0", "down left 1 0,0", "move 50,25", "move 100,50", "up left 1 100,50"), Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "input.drag", "{""from"":{""x"":0,""y"":0},""to"":{""x"":10,""y"":0},""steps"":1,""holdMs"":100}"
+        Assert.Strict.AreEqual Lines("move 0,0", "down left 1 0,0"), Steps()
+        Dim before As Long = Kit.Sink.Count
+        Kit.Clock.Now = 1099
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "", Steps()
+        Kit.Clock.Now = 1100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual Lines("move 10,0", "up left 1 10,0"), Steps()
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count
+        Request "input.drag", "{""from"":{""x"":0},""to"":{""x"":10,""y"":0}}"
+        Assert.Strict.AreEqual """from""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Key_APressAndTheModifiersAroundIt()
+        Build
+        Request "input.key", "{""action"":""press"",""key"":""a"",""code"":""KeyA""}"
+        Assert.Strict.AreEqual Lines("key down a KeyA 65 text=a", "key up a KeyA 65"), Steps()
+        Request "input.key", "{""action"":""press"",""key"":""a"",""code"":""KeyA"",""modifiers"":{""ctrl"":true}}"
+        Assert.Strict.AreEqual Lines("key down Control ControlLeft 17 ctrl", "key down a KeyA 65 ctrl", _
+            "key up a KeyA 65 ctrl", "key up Control ControlLeft 17"), Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Key_DownAndUpSplitThePress()
+        Build
+        Request "input.key", "{""action"":""down"",""key"":""F9"",""code"":""F9"",""modifiers"":{""shift"":true}}"
+        Assert.Strict.AreEqual Lines("key down Shift ShiftLeft 16 shift", "key down F9 F9 120 shift"), Steps()
+        Request "input.key", "{""action"":""up"",""key"":""F9"",""code"":""F9"",""modifiers"":{""shift"":true}}"
+        Assert.Strict.AreEqual Lines("key up F9 F9 120 shift", "key up Shift ShiftLeft 16"), Steps()
+        Request "input.key", "{""action"":""press"",""key"":""x"",""code"":""Unknown""}"
+        Assert.Strict.AreEqual Lines("key down x Unknown 0 text=x", "key up x Unknown 0"), Steps()
+        Request "input.key", "{""action"":""press"",""key"":""x"",""code"":""KeyX"",""vk"":300}"
+        Assert.Strict.AreEqual """vk""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "input.key", "{""action"":""press"",""key"":""x""}"
+        Assert.Strict.AreEqual """code""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Text_OneKeyPressPerCharacterWithShiftAsNeeded()
+        Build
+        Request "input.text", "{""text"":""Hi!""}"
+        Assert.Strict.AreEqual Lines("key down Shift ShiftLeft 16 shift", "key down H KeyH 72 text=H shift", _
+            "key up H KeyH 72 shift", "key up Shift ShiftLeft 16", _
+            "key down i KeyI 73 text=i", "key up i KeyI 73", _
+            "key down Shift ShiftLeft 16 shift", "key down ! Digit1 49 text=! shift", _
+            "key up ! Digit1 49 shift", "key up Shift ShiftLeft 16"), Steps()
+        Request "input.text", "{""text"":""\r\n""}"
+        Assert.Strict.AreEqual Lines("key down Enter Enter 13 text=" & vbCr, "key up Enter Enter 13"), Steps()
+        Request "input.text", "{""text"":""caf\u00e9""}"
+        Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Text_TheDelayComesBetweenCharacters()
+        Build
+        Request "input.text", "{""text"":""ab"",""delayMs"":50}"
+        Assert.Strict.AreEqual Lines("key down a KeyA 65 text=a", "key up a KeyA 65"), Steps()
+        Kit.Clock.Now = 1050
+        Kit.Server.Tick
+        Assert.Strict.AreEqual Lines("key down b KeyB 66 text=b", "key up b KeyB 66"), Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Held_AStepTheBackendHoldsWaitsForItsDone()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "input.pointer", "{""action"":""click"",""x"":1,""y"":2}"
+        Assert.Strict.AreEqual "move 1,2", Steps()
+        Dim before As Long = Kit.Sink.Count
+        Kit.InputFake.Held(1).Done
+        Assert.Strict.AreEqual "down left 1 1,2", Steps()
+        Kit.InputFake.Held(2).Done
+        Kit.InputFake.Held(3).Done
+        Assert.Strict.AreEqual "up left 1 1,2", Steps()
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Held_ASecondActionIsBusy()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "input.pointer", "{""action"":""click"",""x"":1,""y"":2}"
+        Kit.Send "{""id"":2,""method"":""input.key"",""params"":{""action"":""press"",""key"":""a"",""code"":""KeyA""}}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Kit.Send "{""id"":3,""method"":""input.lastPress""}"
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.at")
+    End Sub
+
+    [TestCase]
+    Public Sub Held_ADoneAfterTheConnectionEndedGoesNowhere()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "input.pointer", "{""action"":""click"",""x"":1,""y"":2}"
+        Kit.Send "{""id"":2,""method"":""quit""}"
+        Dim before As Long = Kit.Sink.Count
+        Kit.InputFake.Held(1).Done
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Assert.Strict.AreEqual "move 1,2", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub LastPress_WhereAndOnWhatAndWhen()
+        Build
+        Kit.Send "{""id"":1,""method"":""input.lastPress""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""at"":null,""landedOn"":null,""when"":null}}", Kit.Sink.LastLine
+        Kit.Clock.Now = 1234.5
+        Request "input.pointer", "{""action"":""click"",""x"":20,""y"":10}"
+        Kit.Send "{""id"":2,""method"":""input.lastPress""}"
+        Assert.Strict.AreEqual "{""x"":20,""y"":10}", Kit.Field(Kit.Sink.LastLine, "result.at")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+        Assert.Strict.AreEqual "1234", Kit.Field(Kit.Sink.LastLine, "result.when")
+        ' the backend's own answer wins over the library's hit test
+        Kit.InputFake.PressLands = 2
+        Request "input.pointer", "{""action"":""down"",""x"":20,""y"":10}"
+        Kit.Send "{""id"":3,""method"":""input.lastPress""}"
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_AimsAtTheCentre()
+        Build
+        Request "element.click", "{""selector"":{""id"":""toolbar.build""}}"
+        Assert.Strict.AreEqual Lines("move 35,15", "down left 1 35,15", "up left 1 35,15"), Steps()
+        Dim r As String = Kit.Sink.LastLine
+        Assert.Strict.AreEqual "3", Kit.Field(r, "result.node.handle")
+        Assert.Strict.AreEqual "{""x"":35,""y"":15}", Kit.Field(r, "result.at")
+        Assert.Strict.AreEqual "3", Kit.Field(r, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ByHandleTwiceWithShift()
+        Build
+        Request "element.click", "{""handle"":3,""clickCount"":2,""modifiers"":{""shift"":true}}"
+        Assert.Strict.AreEqual Lines("move 35,15 shift", "key down Shift ShiftLeft 16 shift", _
+            "down left 2 35,15 shift", "up left 2 35,15 shift", _
+            "key up Shift ShiftLeft 16"), Steps()
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ScrollsATargetThatIsPartlyHidden()
+        Build
+        Kit.InputFake.ScrollBy = -200
+        Request "element.click", "{""handle"":5}"
+        Assert.Strict.AreEqual Lines("scroll 5", "move 60,160", "down left 1 60,160", "up left 1 60,160"), Steps()
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+        ' half hidden, its centre on the panel's edge
+        Request "element.click", "{""handle"":6}"
+        Assert.Strict.AreEqual Lines("scroll 6", "move 60,100", "down left 1 60,100", "up left 1 60,100"), Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Click_AFailedScrollIsNotVisible()
+        Build
+        Kit.InputFake.ScrollFails = True
+        Request "element.click", "{""handle"":5,""waitMs"":0}"
+        Assert.Strict.AreEqual "scroll 5", Steps()
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "error.data.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ACoveredTargetIsCoveredAtTheEndOfTheWait()
+        Build
+        Request "element.click", "{""selector"":{""id"":""toolbar.under""},""waitMs"":100}"
+        Dim before As Long = Kit.Sink.Count
+        Kit.Clock.Now = 1050
+        Kit.Server.Tick
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.Clock.Now = 1100
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "covered", Kit.LastCode()
+        Assert.Strict.AreEqual "7", Kit.Field(Kit.Sink.LastLine, "error.data.by.handle")
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Click_HiddenFlatAndStale()
+        Build
+        Request "element.click", "{""selector"":{""id"":""toolbar.hidden""},""waitMs"":0}"
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Request "element.click", "{""selector"":{""id"":""toolbar.flat""},""waitMs"":0}"
+        Assert.Strict.AreEqual "zeroSize", Kit.LastCode()
+        Request "element.click", "{""handle"":99}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Request "element.click", "{""selector"":{""id"":""nope""},""waitMs"":0}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""id"":""nope""}", Kit.Field(Kit.Sink.LastLine, "error.data.selector")
+        Request "element.click", "{}"
+        Assert.Strict.AreEqual """selector""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "element.click", "{""handle"":3,""selector"":{}}"
+        Assert.Strict.AreEqual """handle""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Click_WaitsForTheTargetToCome()
+        Build
+        Request "element.click", "{""selector"":{""id"":""late""}}"
+        Kit.Clock.Now = 1020
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "", Steps()
+        Kit.TreeFake.AddNode 1, "late", "button", "Late", True, 600, 100, 50, 20
+        Kit.Clock.Now = 1040
+        Kit.Server.Tick
+        Assert.Strict.AreEqual Lines("move 625,110", "down left 1 625,110", "up left 1 625,110"), Steps()
+        Assert.Strict.AreEqual "11", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_APressThatLandsElsewhereFailsAfterTheRelease()
+        Build
+        Kit.InputFake.PressLands = 7
+        Request "element.click", "{""handle"":3}"
+        Assert.Strict.AreEqual Lines("move 35,15", "down left 1 35,15", "up left 1 35,15"), Steps()
+        Assert.Strict.AreEqual "landedElsewhere", Kit.LastCode()
+        Assert.Strict.AreEqual "7", Kit.Field(Kit.Sink.LastLine, "error.data.on.handle")
+        ' inside the target is on target
+        Kit.InputFake.PressLands = 3
+        Request "element.click", "{""handle"":2}"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Hover_MovesToTheCentre()
+        Build
+        Request "element.hover", "{""selector"":{""id"":""toolbar.build""}}"
+        Assert.Strict.AreEqual "move 35,15", Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""at"":{""x"":35,""y"":15}}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub ScrollIntoView_TheBoundsAfterTheScroll()
+        Build
+        Kit.InputFake.ScrollBy = -200
+        Request "element.scrollIntoView", "{""handle"":5}"
+        Assert.Strict.AreEqual "scroll 5", Steps()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":{""x"":10,""y"":150,""w"":100,""h"":20}}}", Kit.Sink.LastLine
+        Kit.InputFake.ScrollFails = True
+        Request "element.scrollIntoView", "{""handle"":5}"
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Request "element.scrollIntoView", "{""handle"":99}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+End Module
