@@ -6,8 +6,8 @@
 '                         therefore does not wait for ready
 '   IsDomain              a domain of at least one event, for "<domain>.*" in subscribe
 '
-' Kept in step with SPEC.md by hand. An action is a request marked A in its table, and every
-' test.* request, as section 2 lists them.
+' Kept in step with SPEC.md by hand. An action is a request marked A in its table (SPEC.md
+' section 2, "Concurrency").
 
 Module IaCatalogue
     Private Const FlagRequest As Long = 1

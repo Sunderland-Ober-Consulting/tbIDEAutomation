@@ -27,6 +27,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaServer.twin",
       "Sources/Library/IaServer.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaPipe.twin",
+      "Sources/Library/IaPipe.twin"
     ]
   ]
 }

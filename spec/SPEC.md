@@ -77,13 +77,12 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 - **Subscriptions.** Nothing is delivered until subscribed to, except `hello`, `ready` and
   `exiting`. `subscribe {events: string[]}` and `unsubscribe {events: string[]}` take event
   names or `"<domain>.*"`. Events are delivered in the order they happened.
-- **Concurrency.** Reads (any request not listed as an action) run at any time, several at once.
-  **Actions** --- `input.*`, `element.click`, `command.execute`, `menu.*` but `menu.items`,
-  `dialog.answer/setField/close`, `capture.*`, `build.start`, `compiler.restart/setTarget`,
-  `project.*` but reads, `editor.*` but reads, `debugger.*` but reads, `layout.*` but `layout.get`,
-  `designer.select/setProperty`, `options.set/reset`, `keymap.*` but reads, `theme.set`,
-  `web.navigate`, `test.*` --- run one at a time: a second action while one runs is refused with
-  `busy` and the running one's `id` in `data`.
+- **Concurrency.** Reads (any request not marked as an action) run at any time, several at
+  once. **Actions**, the requests marked **A** in section 5's tables, run one at a time: a second
+  action while one runs is refused with `busy` and the running one's `id` in `data`. They are the
+  requests that give input, run a command, change the IDE's state or draw a capture: `input.*`
+  but `input.lastPress`, `element.click`, `command.execute`, `capture.*` but `capture.text`,
+  `test.*`, and the requests of the views that change them.
 - **Time limits.** Every request has `timeout`. A request not finished by then is answered
   `timeout`, with `data: {state: <the ide view>}`. A request that waits on the UI thread while it
   is blocked is still answered within its limit.
@@ -755,14 +754,14 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 
 | request | result |
 |---|---|
-| `test.showNotification {text, buttons?: string[]}` | `{ handle }` |
-| `test.setRecentlyClosedTabs {files: string[]}` | `{}` |
-| `test.killCompiler {}` | `{ pid }`: ends the compiler process as a crash would |
-| `test.holdStage {stage: "splash" | "connectFileSystem" | "loadProject" | "startCompiler" | "licence"}` | `{}`: the IDE pauses at that stage next time (the splash stays up; the file system is not connected, which shows the LIMITED badge; ...), until `test.releaseStage` |
-| `test.releaseStage {}` | `{}` |
-| `test.holdResponse {channel, method, count?: int}` | `{}`: the next `count` (default 1) answers of that method from the compiler are held before the IDE sees them, each raising `test.responseHeld {channel, id, method}` |
-| `test.releaseResponses {}` | `{ released: int }`: the held answers are delivered in order |
-| `test.compilerEndpoints {}` | `{ channels: {name, url, key?}[] }` |
+| `test.showNotification {text, buttons?: string[]}` **A** | `{ handle }` |
+| `test.setRecentlyClosedTabs {files: string[]}` **A** | `{}` |
+| `test.killCompiler {}` **A** | `{ pid }`: ends the compiler process as a crash would |
+| `test.holdStage {stage: "splash" | "connectFileSystem" | "loadProject" | "startCompiler" | "licence"}` **A** | `{}`: the IDE pauses at that stage next time (the splash stays up; the file system is not connected, which shows the LIMITED badge; ...), until `test.releaseStage` |
+| `test.releaseStage {}` **A** | `{}` |
+| `test.holdResponse {channel, method, count?: int}` **A** | `{}`: the next `count` (default 1) answers of that method from the compiler are held before the IDE sees them, each raising `test.responseHeld {channel, id, method}` |
+| `test.releaseResponses {}` **A** | `{ released: int }`: the held answers are delivered in order |
+| `test.compilerEndpoints {}` **A** | `{ channels: {name, url, key?}[] }` |
 
 Served only in automation mode, listed in `capabilities` as `test.<name>`.
 

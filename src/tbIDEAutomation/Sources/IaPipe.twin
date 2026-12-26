@@ -1,0 +1,461 @@
+' IaPipe.twin: the named pipe of SPEC.md section 1, serving one IaServer.
+'
+'   IaPipeHost   makes \\.\pipe\<name> for the starting user alone, local clients only, one at
+'                a time; waits for the client; feeds IaServer what it reads and writes what it
+'                says; ends when the server ends or the client leaves
+'
+' One thread, overlapped I/O, no thread of its own: the host calls Pump from its loop, with a
+' wait when it has nothing else to do, or with none from a timer. Nothing in Pump blocks
+' longer than the wait it is given. A host that waits in MsgWaitForMultipleObjects waits on
+' ReadEvent and WriteEvent.
+'
+' Not yet met: SPEC.md section 7, rule 3. Requests are read and answered on the host's thread,
+' so a UI thread that does not come back to its loop holds them, ide.get included, until it does.
+
+Module IaPipe
+    Public Enum IaPipeState
+        ' Open has not succeeded, or the pipe waits for its client.
+        iaPipeWaiting = 0
+        ' The client is there.
+        iaPipeConnected = 1
+        ' The connection has ended, and the pipe is closed: the IDE exits, or goes on alone.
+        iaPipeEnded = 2
+        ' No client came within ClientWaitMs: SPEC.md section 1's exit code 1.
+        iaPipeNoClient = 3
+    End Enum
+End Module
+
+[COMCreatable(False)]
+Class IaPipeHost
+    Implements IaOutput
+
+    Private Declare PtrSafe Function CreateNamedPipeW Lib "kernel32" (ByVal lpName As LongPtr, ByVal dwOpenMode As Long, ByVal dwPipeMode As Long, ByVal nMaxInstances As Long, ByVal nOutBufferSize As Long, ByVal nInBufferSize As Long, ByVal nDefaultTimeOut As Long, ByVal lpSecurityAttributes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function ConnectNamedPipe Lib "kernel32" (ByVal hNamedPipe As LongPtr, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function ReadFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToRead As Long, ByVal lpNumberOfBytesRead As LongPtr, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpBuffer As LongPtr, ByVal nNumberOfBytesToWrite As Long, ByVal lpNumberOfBytesWritten As LongPtr, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function GetOverlappedResult Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr, ByRef lpNumberOfBytesTransferred As Long, ByVal bWait As Long) As Long
+    Private Declare PtrSafe Function CancelIoEx Lib "kernel32" (ByVal hFile As LongPtr, ByVal lpOverlapped As LongPtr) As Long
+    Private Declare PtrSafe Function CreateEventW Lib "kernel32" (ByVal lpEventAttributes As LongPtr, ByVal bManualReset As Long, ByVal bInitialState As Long, ByVal lpName As LongPtr) As LongPtr
+    Private Declare PtrSafe Function SetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function ResetEvent Lib "kernel32" (ByVal hEvent As LongPtr) As Long
+    Private Declare PtrSafe Function WaitForMultipleObjects Lib "kernel32" (ByVal nCount As Long, ByVal lpHandles As LongPtr, ByVal bWaitAll As Long, ByVal dwMilliseconds As Long) As Long
+    Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
+    Private Declare PtrSafe Function GetProcessHeap Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function HeapAlloc Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal dwBytes As LongPtr) As LongPtr
+    Private Declare PtrSafe Function HeapFree Lib "kernel32" (ByVal hHeap As LongPtr, ByVal dwFlags As Long, ByVal lpMem As LongPtr) As Long
+    Private Declare PtrSafe Sub RtlMoveMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Source As LongPtr, ByVal Length As LongPtr)
+    Private Declare PtrSafe Sub RtlZeroMemory Lib "kernel32" (ByVal Destination As LongPtr, ByVal Length As LongPtr)
+    Private Declare PtrSafe Function GetCurrentProcess Lib "kernel32" () As LongPtr
+    Private Declare PtrSafe Function LocalFree Lib "kernel32" (ByVal hMem As LongPtr) As LongPtr
+    Private Declare PtrSafe Function lstrlenW Lib "kernel32" (ByVal lpString As LongPtr) As Long
+    Private Declare PtrSafe Function OpenProcessToken Lib "advapi32" (ByVal ProcessHandle As LongPtr, ByVal DesiredAccess As Long, ByRef TokenHandle As LongPtr) As Long
+    Private Declare PtrSafe Function GetTokenInformation Lib "advapi32" (ByVal TokenHandle As LongPtr, ByVal TokenInformationClass As Long, ByVal TokenInformation As LongPtr, ByVal TokenInformationLength As Long, ByRef ReturnLength As Long) As Long
+    Private Declare PtrSafe Function ConvertSidToStringSidW Lib "advapi32" (ByVal Sid As LongPtr, ByRef StringSid As LongPtr) As Long
+    Private Declare PtrSafe Function ConvertStringSecurityDescriptorToSecurityDescriptorW Lib "advapi32" (ByVal Text As LongPtr, ByVal Revision As Long, ByRef Descriptor As LongPtr, ByVal SizeOut As LongPtr) As Long
+    Private Declare PtrSafe Function ConvertSecurityDescriptorToStringSecurityDescriptorW Lib "advapi32" (ByVal Descriptor As LongPtr, ByVal Revision As Long, ByVal Information As Long, ByRef Text As LongPtr, ByVal LengthOut As LongPtr) As Long
+    Private Declare PtrSafe Function GetSecurityInfo Lib "advapi32" (ByVal handle As LongPtr, ByVal ObjectType As Long, ByVal SecurityInfo As Long, ByVal ppsidOwner As LongPtr, ByVal ppsidGroup As LongPtr, ByVal ppDacl As LongPtr, ByVal ppSacl As LongPtr, ByRef ppSecurityDescriptor As LongPtr) As Long
+
+    Private Type SECURITY_ATTRIBUTES
+        nLength As Long
+        lpSecurityDescriptor As LongPtr
+        bInheritHandle As Long
+    End Type
+
+    Private Const PIPE_ACCESS_DUPLEX As Long = 3
+    Private Const FILE_FLAG_OVERLAPPED As Long = &H40000000
+    Private Const FILE_FLAG_FIRST_PIPE_INSTANCE As Long = &H80000
+    Private Const PIPE_REJECT_REMOTE_CLIENTS As Long = 8
+    Private Const INVALID_HANDLE_VALUE As LongPtr = -1
+    Private Const ERROR_ACCESS_DENIED As Long = 5
+    Private Const ERROR_PIPE_BUSY As Long = 231
+    Private Const ERROR_PIPE_CONNECTED As Long = 535
+    Private Const ERROR_IO_INCOMPLETE As Long = 996
+    Private Const ERROR_IO_PENDING As Long = 997
+    Private Const TOKEN_QUERY As Long = 8
+    Private Const TOKEN_USER_CLASS As Long = 1
+    Private Const SDDL_REVISION_1 As Long = 1
+    Private Const SE_KERNEL_OBJECT As Long = 6
+    Private Const DACL_SECURITY_INFORMATION As Long = 4
+    Private Const HEAP_ZERO_MEMORY As Long = 8
+    Private Const OVERLAPPED_BYTES As Long = 32
+    Private Const READ_BYTES As Long = 65536
+    ' Reads taken in one Pump at most, so that the host's loop gets its turn (SPEC.md section 7,
+    ' rule 5).
+    Private Const READS_PER_PUMP As Long = 16
+
+    Private mServer As IaServer
+    Private mClock As IaClock
+    Private mClientWaitMs As Double
+    Private mOpenedAt As Double
+
+    Private mHeap As LongPtr
+    Private mPipe As LongPtr
+    Private mEvRead As LongPtr
+    Private mEvWrite As LongPtr
+    ' The connect's and the reads' OVERLAPPED, and the writes'. Heap memory, so that it stays
+    ' where the system was told it is while an operation is pending.
+    Private mOvRead As LongPtr
+    Private mOvWrite As LongPtr
+    Private mReadBuf As LongPtr
+    Private mWriteBuf As LongPtr
+    Private mWriteBufSize As LongPtr
+
+    Private mState As IaPipeState
+    Private mReadPending As Boolean
+    Private mWritePending As Boolean
+    Private mWriteStart As Long
+    Private mWriteLeft As Long
+    Private mClosing As Boolean
+    Private mBroken As Boolean
+
+    ' What the server has written and the pipe has not yet taken.
+    Private mOut() As Byte
+    Private mOutLen As Long
+
+    Public Sub New(Optional ByVal clock As IaClock = Nothing)
+        If clock Is Nothing Then Set clock = New IaSystemClock
+        Set mClock = clock
+        mClientWaitMs = 20000
+        mHeap = GetProcessHeap()
+        mOvRead = HeapAlloc(mHeap, HEAP_ZERO_MEMORY, OVERLAPPED_BYTES)
+        mOvWrite = HeapAlloc(mHeap, HEAP_ZERO_MEMORY, OVERLAPPED_BYTES)
+        mReadBuf = HeapAlloc(mHeap, 0, READ_BYTES)
+        mEvRead = CreateEventW(0, 1, 0, 0)
+        mEvWrite = CreateEventW(0, 1, 0, 0)
+        SetOverlappedEvent mOvRead, mEvRead
+        SetOverlappedEvent mOvWrite, mEvWrite
+        ReDim mOut(0 To 4095)
+    End Sub
+
+    Private Sub Class_Terminate()
+        Shut
+        If mEvRead <> 0 Then CloseHandle mEvRead
+        If mEvWrite <> 0 Then CloseHandle mEvWrite
+        If mOvRead <> 0 Then HeapFree mHeap, 0, mOvRead
+        If mOvWrite <> 0 Then HeapFree mHeap, 0, mOvWrite
+        If mReadBuf <> 0 Then HeapFree mHeap, 0, mReadBuf
+        If mWriteBuf <> 0 Then HeapFree mHeap, 0, mWriteBuf
+    End Sub
+
+    ' How long Pump waits for the first client before it reports iaPipeNoClient (SPEC.md
+    ' section 1: 20 s).
+    Public Property Get ClientWaitMs() As Double
+        Return mClientWaitMs
+    End Property
+
+    Public Property Let ClientWaitMs(ByVal value As Double)
+        mClientWaitMs = value
+    End Property
+
+    Public Property Get State() As IaPipeState
+        Return mState
+    End Property
+
+    ' Set while a read or the connect has finished and Pump has not taken it yet.
+    Public Property Get ReadEvent() As LongPtr
+        Return mEvRead
+    End Property
+
+    ' Set while a write has finished and Pump has not taken it yet.
+    Public Property Get WriteEvent() As LongPtr
+        Return mEvWrite
+    End Property
+
+    ' Makes \\.\pipe\<name> and waits for its client. The server is started, writing hello,
+    ' once the client connects. False with why when the pipe cannot be made; inUse is then
+    ' true when another program has the name (SPEC.md section 1: exit code 2).
+    Public Function Open(ByVal server As IaServer, ByVal name As String, ByRef why As String, ByRef inUse As Boolean) As Boolean
+        inUse = False
+        If mPipe <> 0 Or mState <> iaPipeWaiting Then
+            why = "the pipe has been opened already"
+            Return False
+        End If
+        If Len(name) = 0 Or InStr(name, "\") > 0 Then
+            why = "a pipe name must not be empty or hold a backslash"
+            Return False
+        End If
+        Dim sid As String = UserSid(why)
+        If Len(sid) = 0 Then Return False
+        Dim sddl As String = "D:P(A;;GA;;;" & sid & ")"
+        Dim sd As LongPtr
+        If ConvertStringSecurityDescriptorToSecurityDescriptorW(StrPtr(sddl), SDDL_REVISION_1, sd, 0) = 0 Then
+            why = "the pipe's security descriptor could not be made (error " & Err.LastDllError & ")"
+            Return False
+        End If
+        Dim sa As SECURITY_ATTRIBUTES
+        sa.nLength = LenB(sa)
+        sa.lpSecurityDescriptor = sd
+        Dim full As String = "\\.\pipe\" & name
+        Dim h As LongPtr = CreateNamedPipeW(StrPtr(full), PIPE_ACCESS_DUPLEX Or FILE_FLAG_OVERLAPPED Or FILE_FLAG_FIRST_PIPE_INSTANCE, _
+            PIPE_REJECT_REMOTE_CLIENTS, 1, READ_BYTES, READ_BYTES, 0, VarPtr(sa))
+        Dim e As Long = Err.LastDllError
+        LocalFree sd
+        If h = INVALID_HANDLE_VALUE Or h = 0 Then
+            inUse = e = ERROR_ACCESS_DENIED Or e = ERROR_PIPE_BUSY
+            If inUse Then
+                why = "the pipe name " & name & " is in use"
+            Else
+                why = "the pipe could not be made (error " & e & ")"
+            End If
+            Return False
+        End If
+        mPipe = h
+        Set mServer = server
+        mOpenedAt = mClock.NowMs()
+        ClearOverlapped mOvRead
+        If ConnectNamedPipe(mPipe, mOvRead) = 0 Then
+            e = Err.LastDllError
+            If e = ERROR_PIPE_CONNECTED Then
+                SetEvent mEvRead
+            ElseIf e <> ERROR_IO_PENDING Then
+                why = "the pipe could not wait for its client (error " & e & ")"
+                CloseHandle mPipe
+                mPipe = 0
+                Set mServer = Nothing
+                Return False
+            End If
+        End If
+        mReadPending = True
+        Return True
+    End Function
+
+    ' The pipe's DACL in SDDL, as the system holds it.
+    Public Function Dacl() As String
+        If mPipe = 0 Then Return ""
+        Dim sd As LongPtr
+        If GetSecurityInfo(mPipe, SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, 0, 0, 0, 0, sd) <> 0 Then Return ""
+        Dim text As LongPtr
+        Dim s As String
+        If ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, text, 0) <> 0 Then
+            s = WideText(text)
+            LocalFree text
+        End If
+        LocalFree sd
+        Return s
+    End Function
+
+    ' Takes what has happened on the pipe: the client's arrival, what it sent, what has been
+    ' written; then the server's timeouts. Waits up to waitMs for something to happen first.
+    Public Function Pump(Optional ByVal waitMs As Long = 0) As IaPipeState
+        If mState = iaPipeEnded Or mState = iaPipeNoClient Or mPipe = 0 Then Return mState
+        If waitMs > 0 Then
+            Dim hs(0 To 1) As LongPtr
+            hs(0) = mEvRead
+            hs(1) = mEvWrite
+            WaitForMultipleObjects 2, VarPtr(hs(0)), 0, waitMs
+        End If
+        If mState = iaPipeWaiting Then TakeConnect
+        If mState = iaPipeConnected Then
+            TakeReads
+            TakeWrite
+            If mState = iaPipeConnected And Not mServer Is Nothing Then
+                If Not mServer.Ended Then mServer.Tick
+            End If
+        End If
+        Return mState
+    End Function
+
+    Private Sub TakeConnect()
+        Dim n As Long
+        If GetOverlappedResult(mPipe, mOvRead, n, 0) <> 0 Then
+            mReadPending = False
+            mState = iaPipeConnected
+            mServer.Start
+            Exit Sub
+        End If
+        Dim e As Long = Err.LastDllError
+        If e = ERROR_IO_INCOMPLETE Then
+            If mClock.NowMs() - mOpenedAt >= mClientWaitMs Then
+                Shut
+                mState = iaPipeNoClient
+            End If
+            Exit Sub
+        End If
+        Shut
+        mState = iaPipeNoClient
+    End Sub
+
+    Private Sub TakeReads()
+        Dim i As Long
+        Dim n As Long
+        Dim data() As Byte
+        For i = 1 To READS_PER_PUMP
+            If mClosing Or mState <> iaPipeConnected Then Exit Sub
+            If Not mReadPending Then
+                If Not StartRead() Then
+                    ClientGone
+                    Exit Sub
+                End If
+            End If
+            If GetOverlappedResult(mPipe, mOvRead, n, 0) = 0 Then
+                If Err.LastDllError = ERROR_IO_INCOMPLETE Then Exit Sub
+                mReadPending = False
+                ClientGone
+                Exit Sub
+            End If
+            mReadPending = False
+            If n > 0 Then
+                ReDim data(0 To n - 1)
+                RtlMoveMemory VarPtr(data(0)), mReadBuf, n
+                If Not mServer.Feed(data, n) Then Exit Sub
+            End If
+        Next
+    End Sub
+
+    Private Function StartRead() As Boolean
+        ClearOverlapped mOvRead
+        mReadPending = True
+        If ReadFile(mPipe, mReadBuf, READ_BYTES, 0, mOvRead) = 0 Then
+            If Err.LastDllError <> ERROR_IO_PENDING Then
+                mReadPending = False
+                Return False
+            End If
+        End If
+        Return True
+    End Function
+
+    ' Finishes the write in flight, if it has, and starts the next.
+    Private Sub TakeWrite()
+        Dim n As Long
+        If mWritePending Then
+            If GetOverlappedResult(mPipe, mOvWrite, n, 0) = 0 Then
+                If Err.LastDllError = ERROR_IO_INCOMPLETE Then Exit Sub
+                mWritePending = False
+                mBroken = True
+                ClientGone
+                Exit Sub
+            End If
+            mWritePending = False
+            mWriteStart = mWriteStart + n
+            mWriteLeft = mWriteLeft - n
+        End If
+        If mBroken Or mPipe = 0 Then Exit Sub
+        If mWriteLeft = 0 And mOutLen > 0 Then
+            If mWriteBufSize < mOutLen Then
+                If mWriteBuf <> 0 Then HeapFree mHeap, 0, mWriteBuf
+                mWriteBufSize = mOutLen
+                mWriteBuf = HeapAlloc(mHeap, 0, mWriteBufSize)
+            End If
+            RtlMoveMemory mWriteBuf, VarPtr(mOut(0)), mOutLen
+            mWriteStart = 0
+            mWriteLeft = mOutLen
+            mOutLen = 0
+        End If
+        If mWriteLeft > 0 Then
+            ClearOverlapped mOvWrite
+            mWritePending = True
+            If WriteFile(mPipe, mWriteBuf + mWriteStart, mWriteLeft, 0, mOvWrite) = 0 Then
+                If Err.LastDllError <> ERROR_IO_PENDING Then
+                    mWritePending = False
+                    mBroken = True
+                    ClientGone
+                End If
+            End If
+            Exit Sub
+        End If
+        ResetEvent mEvWrite
+        If mClosing Then
+            Shut
+            mState = iaPipeEnded
+        End If
+    End Sub
+
+    ' The client has gone, or the pipe has failed: the server ends the connection, which
+    ' closes the pipe through IaOutput_Close.
+    Private Sub ClientGone()
+        mBroken = True
+        If Not mServer Is Nothing Then
+            If Not mServer.Ended Then mServer.ClientLeft
+        End If
+        Shut
+        mState = iaPipeEnded
+    End Sub
+
+    ' Closes the pipe, after the operations in flight have stopped using their memory.
+    Private Sub Shut()
+        Dim n As Long
+        If mPipe = 0 Then Exit Sub
+        If mReadPending Then
+            CancelIoEx mPipe, mOvRead
+            GetOverlappedResult mPipe, mOvRead, n, 1
+            mReadPending = False
+        End If
+        If mWritePending Then
+            CancelIoEx mPipe, mOvWrite
+            GetOverlappedResult mPipe, mOvWrite, n, 1
+            mWritePending = False
+        End If
+        ' Closed without DisconnectNamedPipe, so that the client can still read what was written.
+        CloseHandle mPipe
+        mPipe = 0
+        Set mServer = Nothing
+    End Sub
+
+    Private Sub IaOutput_WriteLine(ByVal line As String)
+        If mClosing Or mBroken Or mPipe = 0 Then Exit Sub
+        Dim b() As Byte = IaLines.Frame(line)
+        Dim n As Long = UBound(b) + 1
+        If mOutLen + n > UBound(mOut) + 1 Then
+            Dim size As Long = (UBound(mOut) + 1) * 2
+            Do While size < mOutLen + n
+                size = size * 2
+            Loop
+            ReDim Preserve mOut(0 To size - 1)
+        End If
+        RtlMoveMemory VarPtr(mOut(mOutLen)), VarPtr(b(0)), n
+        mOutLen = mOutLen + n
+        If Not mWritePending And mState = iaPipeConnected Then TakeWrite
+    End Sub
+
+    ' The server has written its last line: the pipe closes once the client has been given it.
+    Private Sub IaOutput_Close()
+        mClosing = True
+        If mBroken Or mPipe = 0 Then Exit Sub
+        If Not mWritePending And mState = iaPipeConnected Then TakeWrite
+    End Sub
+
+    Private Sub ClearOverlapped(ByVal ov As LongPtr)
+        ' Internal, InternalHigh and the offsets come before hEvent, which is kept.
+        RtlZeroMemory ov, 2 * LenB(ov) + 8
+    End Sub
+
+    Private Sub SetOverlappedEvent(ByVal ov As LongPtr, ByVal ev As LongPtr)
+        RtlMoveMemory ov + 2 * LenB(ov) + 8, VarPtr(ev), LenB(ev)
+    End Sub
+
+    ' The starting user's SID as a string.
+    Private Function UserSid(ByRef why As String) As String
+        Dim token As LongPtr
+        If OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, token) = 0 Then
+            why = "the process token could not be opened (error " & Err.LastDllError & ")"
+            Return ""
+        End If
+        Dim need As Long
+        GetTokenInformation token, TOKEN_USER_CLASS, 0, 0, need
+        Dim s As String
+        If need > 0 Then
+            Dim buf() As Byte
+            ReDim buf(0 To need - 1)
+            If GetTokenInformation(token, TOKEN_USER_CLASS, VarPtr(buf(0)), need, need) <> 0 Then
+                Dim psid As LongPtr
+                RtlMoveMemory VarPtr(psid), VarPtr(buf(0)), LenB(psid)
+                Dim text As LongPtr
+                If ConvertSidToStringSidW(psid, text) <> 0 Then
+                    s = WideText(text)
+                    LocalFree text
+                End If
+            End If
+        End If
+        CloseHandle token
+        If Len(s) = 0 Then why = "the user's SID could not be read (error " & Err.LastDllError & ")"
+        Return s
+    End Function
+
+    Private Function WideText(ByVal p As LongPtr) As String
+        Dim n As Long = lstrlenW(p)
+        If n = 0 Then Return ""
+        Dim s As String = String$(n, 0)
+        RtlMoveMemory StrPtr(s), p, n * 2
+        Return s
+    End Function
+End Class
