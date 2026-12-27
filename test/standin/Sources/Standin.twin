@@ -5,8 +5,9 @@
 ' (sections 5.10 and 5.11, Build.twin), a debugger and its commands (section 5.12 and
 ' command.*, Debugger.twin), a form designer (section 5.13, Designer.twin), options, keyboard
 ' shortcuts and themes (section 5.14, Preferences.twin), captures of a window it draws for
-' itself (section 5.16, Capture.twin), and notifications and the test hooks (sections 5.5 and
-' 5.17, Hooks.twin). It has no real window. The conformance suite
+' itself (section 5.16, Capture.twin), two embedded browser frames (section 5.16, Web.twin),
+' and notifications and the test hooks (sections 5.5 and 5.17, Hooks.twin). It has no real
+' window. The conformance suite
 ' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -51,6 +52,7 @@ Module Standin
         Set backend.Hooks.Compiler = backend.Compiler
         Set backend.Work.Hooks = backend.Hooks
         Set backend.Compiler.Hooks = backend.Hooks
+        Set backend.Web.Server = server
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -67,6 +69,7 @@ Module Standin
             backend.Debugger.Pump
             backend.Preferences.Pump
             backend.Designer.Pump
+            backend.Web.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -126,8 +129,9 @@ End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
 ' connection; the project, the editor, the compiler, the build and the console, the debugger and
-' its commands, the designer, the options, keymap and themes, and the notifications and test
-' hooks, by Work, Compiler, Build, Debugger, Designer, Preferences and Hooks.
+' its commands, the designer, the options, keymap and themes, the notifications and test hooks,
+' and the embedded browsers, by Work, Compiler, Build, Debugger, Designer, Preferences, Hooks and
+' Web.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -144,6 +148,7 @@ Class StandinBackend
     Implements IaDesignerModel
     Implements IaTestModel
     Implements IaDialogModel
+    Implements IaWebModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -161,6 +166,7 @@ Class StandinBackend
     Public Preferences As New StandinPreferences
     Public Designer As New StandinDesigner
     Public Hooks As New StandinHooks
+    Public Web As New StandinWeb
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -238,7 +244,25 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications and the test hooks alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications, the test hooks and the embedded browsers alone"
+    End Sub
+
+    ' ---- IaWebModel, by Web ----
+
+    Private Function IaWebModel_Frames() As Collection
+        Return Web.Frames()
+    End Function
+
+    Private Sub IaWebModel_CallDevTools(ByVal frameId As String, ByVal method As String, ByVal params As IaValue, ByVal op As IaOperation)
+        Web.CallDevTools frameId, method, params, op
+    End Sub
+
+    Private Sub IaWebModel_SetEvents(ByVal frameId As String, ByVal events As Collection)
+        Web.SetEvents frameId, events
+    End Sub
+
+    Private Sub IaWebModel_Navigate(ByVal frameId As String, ByVal url As String, ByVal op As IaOperation)
+        Web.Navigate frameId, url, op
     End Sub
 
     ' ---- IaTestModel and IaDialogModel, by Hooks, Work and Compiler ----

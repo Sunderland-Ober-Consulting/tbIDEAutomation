@@ -1,0 +1,343 @@
+' IaWeb.twin: the web domain (SPEC.md section 5.16, web.*).
+'
+'   IaWebFrame   an embedded browser frame the IDE hosts, as web.frames gives it
+'   IaWebModel   what a backend gives of its embedded browsers: it implements this beside
+'                IaIdeBackend
+'   IaWebs       web.frames, web.devtools, web.subscribe and web.navigate, and web.event
+'   IaWebList    the allow-list of web.devtools, and the events web.subscribe takes
+'
+' A backend that implements IaWebModel has the server serve every name of the domain and the
+' feature token web. The library reads the params, keeps the allow-list, keeps each frame's
+' subscriptions and gives the errors; the backend lists its frames, passes a method to the
+' browser of a frame, and navigates the Webpage pane.
+'
+'   web.frames      {frames}, in the backend's order.
+'   web.devtools    frame a frame's id (noSuchElement {frame}); method a method of SPEC.md's
+'                   allow-list, exactly as written there (webRefused {method}); params an object
+'                   when given ({} when left out). Handed to the backend with an IaOperation,
+'                   which it completes with the browser's result in Result (Nothing is {}), or
+'                   fails: an error of the browser's is refused with the browser's message. Not
+'                   an action: several may be pending at once, beside a running action.
+'   web.subscribe   frame as for web.devtools; events an array of strings, each an event of a
+'                   domain of the allow-list ("DOM.documentUpdated") or such a domain's
+'                   "<Domain>.*" (webRefused {method: <the event>} otherwise). The list replaces
+'                   the frame's earlier one; an empty list ends the frame's events. The backend
+'                   is told the frame's whole list, and forwards the browser's events through
+'                   IaServer.Web.Raised; the library sends those in the frame's list as web.event,
+'                   to a client that has subscribed to web.event (SPEC.md section 2,
+'                   "Subscriptions"), and drops the rest.
+'   web.navigate    frame as for web.devtools, a frame of kind webpagePane (invalidParams
+'                   {member: "frame"} otherwise); url a non-empty string. Handed to the backend
+'                   with an IaOperation, which it completes once the page has loaded; answered
+'                   once the ui condition has then held for 100 ms.
+'
+' When the connection ends, every frame's subscriptions end, and the backend is told so.
+
+' A frame of embedded web content (SPEC.md section 5.16, web.frames).
+[COMCreatable(False)]
+Class IaWebFrame
+    ' The frame's id, as its webContent node gives it (IaNode.Frame).
+    Public Id As String
+    ' The handle of the element that hosts it: its webContent node.
+    Public Host As Long
+    Public Url As String
+    Public Bounds As IaRect
+    ' "webpagePane", "toolWindow" or "addinElement".
+    Public Kind As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "host", IaJson.NewInt(Host)
+        v.SetMember "url", IaJson.NewString(Url)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        v.SetMember "kind", IaJson.NewString(Kind)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its embedded browsers.
+Class IaWebModel
+    ' The frames, as IaWebFrame.
+    Public Function Frames() As Collection
+    End Function
+
+    ' Passes the DevTools method to the frame's browser, which the library has checked against
+    ' the allow-list. Completes op with the browser's result in op.Result, or fails it.
+    Public Sub CallDevTools(ByVal frameId As String, ByVal method As String, ByVal params As IaValue, ByVal op As IaOperation)
+    End Sub
+
+    ' The browser events of the frame to forward through IaServer.Web.Raised, as strings: event
+    ' names and "<Domain>.*". Replaces the frame's earlier list; an empty list forwards none.
+    Public Sub SetEvents(ByVal frameId As String, ByVal events As Collection)
+    End Sub
+
+    ' Navigates the Webpage pane's frame to the url. Completes op once the page has loaded, or
+    ' fails it.
+    Public Sub Navigate(ByVal frameId As String, ByVal url As String, ByVal op As IaOperation)
+    End Sub
+End Class
+
+' The web requests, and web.event.
+[COMCreatable(False)]
+Class IaWebs
+    Implements IaOperationOwner
+
+    ' How long the ui condition must hold after a navigation before it is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaWebModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The frames that have events, by id, and each one's events (a Collection of strings), item
+    ' for item. Ids and names compare exactly, so neither is a Collection key.
+    Private mFrames As Collection
+    Private mEvents As Collection
+
+    ' The navigation the backend has completed, waiting for the UI, and when it completed.
+    Private mCall As IaCall
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal model As IaWebModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+        Set mEvents = New Collection
+        Set mFrames = New Collection
+    End Sub
+
+    ' The names served, and the feature token.
+    Friend Function Methods() As Variant
+        Return Array("web.frames", "web.devtools", "web.subscribe", "web.navigate", "web.event", "web")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' The frame's browser raised the event: sent as web.event when the frame's list holds it.
+    Public Sub Raised(ByVal frameId As String, ByVal method As String, Optional ByVal params As IaValue = Nothing)
+        If Not Wanted(frameId, method) Then Exit Sub
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "frame", IaJson.NewString(frameId)
+        p.SetMember "method", IaJson.NewString(method)
+        If params Is Nothing Then Set params = IaJson.NewObject()
+        p.SetMember "params", params
+        mServer.Emit "web.event", p
+    End Sub
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Dim frame As IaWebFrame
+        Select Case c.Method
+            Case "web.frames"
+                Dim a As IaValue = IaJson.NewArray()
+                Dim list As Collection = mModel.Frames()
+                If Not list Is Nothing Then
+                    For Each frame In list
+                        a.AddItem frame.ToJson()
+                    Next
+                End If
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "frames", a
+                c.Respond r
+            Case "web.devtools"
+                If Not ReadFrame(c, pr, frame) Then Exit Sub
+                Dim method As String
+                If Not IaParams.ReadString(c, pr, "method", "method", True, True, method) Then Exit Sub
+                Dim params As IaValue
+                If Not IaParams.ReadObject(c, pr, "params", "params", False, params) Then Exit Sub
+                If Not IaWebList.Allowed(method) Then
+                    Refuse c, method, method & " is not on the allow-list of web.devtools"
+                    Exit Sub
+                End If
+                If params Is Nothing Then Set params = IaJson.NewObject()
+                mModel.CallDevTools frame.Id, method, params, NewOp(c)
+            Case "web.subscribe"
+                If Not ReadFrame(c, pr, frame) Then Exit Sub
+                Dim events As Collection
+                If Not IaParams.ReadStrings(c, pr, "events", "events", True, False, events) Then Exit Sub
+                Dim e As Variant
+                For Each e In events
+                    If Not IaWebList.EventAllowed(CStr(e)) Then
+                        Refuse c, CStr(e), e & " is not an event of a domain of the allow-list of web.devtools"
+                        Exit Sub
+                    End If
+                Next
+                SetEvents frame.Id, events
+                c.Respond
+            Case "web.navigate"
+                If Not ReadFrame(c, pr, frame) Then Exit Sub
+                If frame.Kind <> "webpagePane" Then
+                    IaParams.Invalid c, "frame", "web.navigate navigates the Webpage pane alone, and " & frame.Id & " is a frame of kind " & frame.Kind
+                    Exit Sub
+                End If
+                Dim url As String
+                If Not IaParams.ReadString(c, pr, "url", "url", True, True, url) Then Exit Sub
+                mModel.Navigate frame.Id, url, NewOp(c)
+            Case Else
+                Err.Raise 5, "IaWebs", "not a request of the web domain: " & c.Method
+        End Select
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended: every frame's events end.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+        Dim id As Variant
+        Dim frames As Collection = mFrames
+        Set mFrames = New Collection
+        Set mEvents = New Collection
+        For Each id In frames
+            mModel.SetEvents CStr(id), New Collection
+        Next
+    End Sub
+
+    ' ---- inside ----------------------------------------------------------------------------------
+
+    ' frame: a frame's id among the backend's frames.
+    Private Function ReadFrame(ByVal c As IaCall, ByVal pr As IaValue, ByRef frame As IaWebFrame) As Boolean
+        Dim id As String
+        If Not IaParams.ReadString(c, pr, "frame", "frame", True, True, id) Then Return False
+        Dim list As Collection = mModel.Frames()
+        Dim f As IaWebFrame
+        If Not list Is Nothing Then
+            For Each f In list
+                If StrComp(f.Id, id, vbBinaryCompare) = 0 Then
+                    Set frame = f
+                    Return True
+                End If
+            Next
+        End If
+        IaParams.NotFound c, "frame", IaJson.NewString(id), "no frame has the id " & id
+        Return False
+    End Function
+
+    Private Sub Refuse(ByVal c As IaCall, ByVal method As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "method", IaJson.NewString(method)
+        c.Fail IaWire.ErrWebRefused, message, d
+    End Sub
+
+    Private Sub SetEvents(ByVal id As String, ByVal events As Collection)
+        Dim own As New Collection
+        Dim e As Variant
+        For Each e In events
+            If IndexOf(own, CStr(e)) = 0 Then own.Add CStr(e)
+        Next
+        Dim i As Long = IndexOf(mFrames, id)
+        If i > 0 Then
+            mFrames.Remove i
+            mEvents.Remove i
+        End If
+        If own.Count > 0 Then
+            mFrames.Add id
+            mEvents.Add own
+        End If
+        mModel.SetEvents id, own
+    End Sub
+
+    ' Whether the frame's list holds the event, or its domain's "<Domain>.*".
+    Private Function Wanted(ByVal id As String, ByVal method As String) As Boolean
+        Dim i As Long = IndexOf(mFrames, id)
+        If i = 0 Then Return False
+        Dim own As Collection = mEvents.Item(i)
+        If IndexOf(own, method) > 0 Then Return True
+        Dim dot As Long = InStr(method, ".")
+        If dot < 2 Then Return False
+        Return IndexOf(own, Left$(method, dot - 1) & ".*") > 0
+    End Function
+
+    Private Function NewOp(ByVal c As IaCall) As IaOperation
+        Dim op As New IaOperation
+        op.Init Me, c
+        Return op
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        If c.Method = "web.navigate" Then
+            Set mCall = c
+            mAppliedMs = mClock.NowMs()
+            Look
+            Exit Sub
+        End If
+        Dim r As IaValue = IaJson.NewObject()
+        If op.Result Is Nothing Then r.SetMember "result", IaJson.NewObject() Else r.SetMember "result", op.Result
+        c.Respond r
+    End Sub
+
+    ' Answers the navigation once the UI is still.
+    Private Sub Look()
+        If mCall.Finished Then
+            Set mCall = Nothing
+            Exit Sub
+        End If
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond
+    End Sub
+
+    ' The position, from 1, of the string in the collection of strings; 0 when it is not there.
+    Private Function IndexOf(ByVal col As Collection, ByVal name As String) As Long
+        Dim i As Long
+        For i = 1 To col.Count
+            If StrComp(col.Item(i), name, vbBinaryCompare) = 0 Then Return i
+        Next
+        Return 0
+    End Function
+End Class
+
+' The allow-list of web.devtools (SPEC.md section 5.16), and the events web.subscribe takes.
+Module IaWebList
+    ' Whether web.devtools passes the method through: exactly as SPEC.md writes it.
+    [MustBeQualified]
+    Public Function Allowed(ByVal method As String) As Boolean
+        Return IaParams.Lists(Split( _
+            "DOM.enable DOM.disable DOM.getDocument DOM.getFlattenedDocument DOM.describeNode " & _
+            "DOM.querySelector DOM.querySelectorAll DOM.getAttributes DOM.getOuterHTML DOM.getBoxModel " & _
+            "DOM.getContentQuads DOM.getNodeForLocation DOM.getFrameOwner DOM.pushNodesByBackendIdsToFrontend " & _
+            "DOMSnapshot.enable DOMSnapshot.disable DOMSnapshot.captureSnapshot " & _
+            "CSS.enable CSS.disable CSS.getPlatformFontsForNode CSS.getComputedStyleForNode " & _
+            "CSS.getMatchedStylesForNode CSS.getInlineStylesForNode " & _
+            "Accessibility.enable Accessibility.disable Accessibility.getFullAXTree " & _
+            "Accessibility.getPartialAXTree Accessibility.queryAXTree " & _
+            "Page.enable Page.disable Page.captureScreenshot Page.getLayoutMetrics Page.getFrameTree " & _
+            "Page.getResourceTree Page.getResourceContent " & _
+            "Input.dispatchMouseEvent Input.dispatchKeyEvent Input.insertText Input.dispatchDragEvent " & _
+            "Input.setInterceptDrags " & _
+            "Emulation.setEmulatedMedia", " "), method)
+    End Function
+
+    ' Whether web.subscribe takes the event: "<Domain>.<name>" or "<Domain>.*", the domain one of
+    ' those of the allow-list.
+    [MustBeQualified]
+    Public Function EventAllowed(ByVal name As String) As Boolean
+        Dim dot As Long = InStr(name, ".")
+        If dot < 2 Or dot = Len(name) Then Return False
+        Dim rest As String = Mid$(name, dot + 1)
+        If InStr(rest, ".") > 0 Or InStr(rest, " ") > 0 Then Return False
+        If rest <> "*" And InStr(rest, "*") > 0 Then Return False
+        Return IaParams.Lists(Array("DOM", "DOMSnapshot", "CSS", "Accessibility", "Page", "Input", "Emulation"), Left$(name, dot - 1))
+    End Function
+End Module

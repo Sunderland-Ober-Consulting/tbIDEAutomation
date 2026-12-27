@@ -22,7 +22,8 @@
 ' (IaConsole.twin) for console.*; IaDebuggerModel (IaDebugger.twin) for debugger.*;
 ' IaOptionsModel, IaKeymapModel and IaThemeModel (IaPreferences.twin) for options.*, keymap.*
 ' and theme.*; IaDesignerModel (IaDesigner.twin) for designer.*; IaTestModel (IaTest.twin)
-' for test.*, beside the holds the server serves over a compiler link; IaIdleExcept, below, for
+' for test.*, beside the holds the server serves over a compiler link; IaWebModel (IaWeb.twin)
+' for web.* and the token web; IaIdleExcept, below, for
 ' wait.idle's except over the tree; and IaWithheld, below, for the names of those domains that a
 ' backend serving part of a model does not serve yet.
 '

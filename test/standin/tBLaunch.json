@@ -123,6 +123,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaTest.twin",
       "Sources/Library/IaTest.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaWeb.twin",
+      "Sources/Library/IaWeb.twin"
     ]
   ]
 }

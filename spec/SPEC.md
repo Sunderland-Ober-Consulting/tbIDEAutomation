@@ -118,7 +118,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button; no designer control or property has the name; no option, keyboard shortcut group or theme has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}`; `{control}`, `{name}`; `{name}`, `{group}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button; no designer control or property has the name; no option, keyboard shortcut group or theme has the name; no frame has the id | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}`; `{control}`, `{name}`; `{name}`, `{group}`; `{frame}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
@@ -1000,6 +1000,20 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
   the translation. An IDE whose embedded web content is not a Chromium browser with a DevTools
   protocol does not list the `web` capability; its `webContent` nodes are then captured as
   pixels and operated by `input.*` at their bounds, and nothing inside them is readable.
+- **The `web` requests** in detail. `frame` is a frame's id as `web.frames` gives it, compared
+  exactly; an id no frame has is `noSuchElement {frame}`. `web.devtools`' `method` is compared
+  exactly with the list above, case included; `params` is an object, `{}` when left out, and
+  the answer's `result` is the browser's result, `{}` when it gives none. An error the browser
+  answers is `refused`, with the browser's message. `web.subscribe`'s `events` are event names
+  (`DOM.documentUpdated`) or `"<Domain>.*"`, each of a domain of the list above (`DOM`,
+  `DOMSnapshot`, `CSS`, `Accessibility`, `Page`, `Input`, `Emulation`); any other is
+  `webRefused` with the event in `method`. The list replaces the frame's earlier one; an empty
+  list ends the frame's events; the end of the connection ends every frame's. `web.event` is an
+  event as any other (section 2, "Subscriptions"): it is sent for an event in the frame's list
+  only to a client subscribed to `web.event` or `web.*`. `web.navigate` of a frame whose kind is
+  not `webpagePane` is `invalidParams {member: "frame"}`; it is answered once the page has
+  loaded and the `ui` condition has then held for 100 ms; a page that does not load is
+  `refused`.
 
 ### 5.17 `test` (optional, each a capability)
 

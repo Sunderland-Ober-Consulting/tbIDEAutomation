@@ -35,6 +35,8 @@ Module Kit
     Public TestFake As FakeTestHooks
     Public Link As IaCompilerLink
     Public Feed As FakeCompilerFeed
+    ' The backend of BeginWeb.
+    Public WebFake As FakeWeb
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -266,6 +268,20 @@ Module Kit
             Link.CompilerStarted 0, 100, True
             Link.Opened 0, 3, 100, iaChLanguage
         End If
+    End Sub
+
+    ' A started, configured and ready server whose backend has embedded browsers: WebFake, with
+    ' the frames "pane" (the Webpage pane) and "tool" (a tool window's).
+    Public Sub BeginWeb(Optional ByVal withheld As String = "")
+        Set WebFake = New FakeWeb
+        WebFake.WithheldNames = withheld
+        Set Backend = WebFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(WebFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
     End Sub
 
     ' A started, configured and ready server whose backend has options, a keymap, themes and a

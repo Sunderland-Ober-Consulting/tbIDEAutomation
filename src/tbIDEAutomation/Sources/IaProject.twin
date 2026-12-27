@@ -62,6 +62,8 @@ Class IaOperation
     Public Pid As Long
     ' debugger.evaluate: what it answers, which the library makes and the backend fills.
     Public Evaluation As IaEvaluation
+    ' web.devtools: the browser's result, an object; Nothing is {}.
+    Public Result As IaValue
 
     Private mOwner As IaOperationOwner
     Private mCall As IaCall

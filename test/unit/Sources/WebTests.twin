@@ -1,0 +1,272 @@
+' The web domain (SPEC.md section 5.16, web.*) over FakeWeb: what hello lists, web.frames,
+' web.devtools' allow-list and params and the browser's answer, web.subscribe and the events it
+' lets through, web.navigate waiting for the UI, and the end of the connection.
+
+[TestFixture]
+Module WebTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' Moves the clock on and ticks the server.
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    Private Function Caps() As String
+        Return Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+    End Function
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheDomainAndTheToken()
+        Kit.BeginWeb
+        Dim c As String = Caps()
+        Assert.Strict.IsTrue InStr(c, """web.frames"",""web.devtools"",""web.subscribe"",""web.navigate"",""web.event"",""web""") > 0, c
+        Kit.Begin
+        Assert.Strict.AreEqual 0&, InStr(Caps(), """web")
+        Request "web.frames"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AWithheldNameIsUnsupported()
+        Kit.BeginWeb "web.navigate"
+        Assert.Strict.AreEqual 0&, InStr(Caps(), "web.navigate")
+        Request "web.navigate", "{""frame"":""pane"",""url"":""about:blank""}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.WebFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Frames_GivesEachFrame()
+        Kit.BeginWeb
+        Request "web.frames"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""frames"":[" & _
+            "{""id"":""pane"",""host"":7,""url"":""about:blank"",""bounds"":{""x"":10,""y"":20,""w"":300,""h"":200},""kind"":""webpagePane""}," & _
+            "{""id"":""tool"",""host"":8,""url"":""https://example.test/tool"",""bounds"":{""x"":10,""y"":20,""w"":300,""h"":200},""kind"":""toolWindow""}]}}", _
+            Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_PassesAnAllowedMethodAndAnswersTheResult()
+        Kit.BeginWeb
+        Request "web.devtools", "{""frame"":""pane"",""method"":""DOM.getDocument"",""params"":{""depth"":1}}"
+        Assert.Strict.AreEqual "call pane DOM.getDocument {""depth"":1}", Kit.WebFake.TakeLog()
+        Dim n As Long = Kit.Sink.Count
+        Dim op As IaOperation = Kit.WebFake.LastOp
+        Set op.Result = IaJson.Parse("{""root"":{""nodeId"":1}}")
+        op.Complete
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""result"":{""root"":{""nodeId"":1}}}}", Kit.Sink.LastLine
+        ' params left out are {}, and a result left out is {}
+        Request "web.devtools", "{""frame"":""tool"",""method"":""DOM.enable""}", 2
+        Assert.Strict.AreEqual "call tool DOM.enable {}", Kit.WebFake.TakeLog()
+        Kit.WebFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""result"":{}}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_ABrowserErrorIsTheBackendsFailure()
+        Kit.BeginWeb
+        Request "web.devtools", "{""frame"":""pane"",""method"":""DOM.describeNode"",""params"":{""nodeId"":99}}"
+        Kit.WebFake.LastOp.Fail IaWire.ErrRefused, "Could not find node with given id"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual """Could not find node with given id""", Kit.Field(Kit.Sink.LastLine, "error.message")
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_SeveralArePendingAtOnceBesideAnAction()
+        Kit.BeginWeb
+        Request "web.navigate", "{""frame"":""pane"",""url"":""https://example.test/""}", 1
+        Request "web.devtools", "{""frame"":""tool"",""method"":""DOM.getDocument""}", 2
+        Dim first As IaOperation = Kit.WebFake.LastOp
+        Request "web.devtools", "{""frame"":""tool"",""method"":""Page.getFrameTree""}", 3
+        Dim second As IaOperation = Kit.WebFake.LastOp
+        Assert.Strict.AreEqual "navigate pane https://example.test/" & vbLf & "call tool DOM.getDocument {}" & vbLf & _
+            "call tool Page.getFrameTree {}", Kit.WebFake.TakeLog()
+        second.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""result"":{}}}", Kit.Sink.LastLine
+        first.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""result"":{}}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_RefusesWhatIsNotOnTheList()
+        Kit.BeginWeb
+        Dim m As Variant
+        Dim id As Long = 1
+        For Each m In Array("Runtime.evaluate", "Debugger.enable", "Network.enable", "Fetch.enable", "Page.navigate", _
+                "Page.reload", "Page.addScriptToEvaluateOnNewDocument", "Emulation.setDeviceMetricsOverride", _
+                "DOM.setAttributeValue", "DOM.setOuterHTML", "DOM.removeNode", "DOM.setNodeValue", _
+                "DOM.setFileInputFiles", "DOM.resolveNode", "DOM.requestNode", "dom.getDocument", "DOM.GetDocument", _
+                "DOM.getDocument ", "DOM")
+            Request "web.devtools", "{""frame"":""pane"",""method"":""" & m & """}", id
+            Assert.Strict.AreEqual "webRefused", Kit.LastCode(), CStr(m)
+            Assert.Strict.AreEqual "{""method"":""" & m & """}", Kit.Field(Kit.Sink.LastLine, "error.data"), CStr(m)
+            id = id + 1
+        Next
+        Assert.Strict.AreEqual "", Kit.WebFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_AllowsEveryMethodOfTheList()
+        Dim m As Variant
+        For Each m In Array("DOM.enable", "DOM.disable", "DOM.getDocument", "DOM.getFlattenedDocument", "DOM.describeNode", _
+                "DOM.querySelector", "DOM.querySelectorAll", "DOM.getAttributes", "DOM.getOuterHTML", "DOM.getBoxModel", _
+                "DOM.getContentQuads", "DOM.getNodeForLocation", "DOM.getFrameOwner", "DOM.pushNodesByBackendIdsToFrontend", _
+                "DOMSnapshot.enable", "DOMSnapshot.disable", "DOMSnapshot.captureSnapshot", "CSS.enable", "CSS.disable", _
+                "CSS.getPlatformFontsForNode", "CSS.getComputedStyleForNode", "CSS.getMatchedStylesForNode", _
+                "CSS.getInlineStylesForNode", "Accessibility.enable", "Accessibility.disable", "Accessibility.getFullAXTree", _
+                "Accessibility.getPartialAXTree", "Accessibility.queryAXTree", "Page.enable", "Page.disable", _
+                "Page.captureScreenshot", "Page.getLayoutMetrics", "Page.getFrameTree", "Page.getResourceTree", _
+                "Page.getResourceContent", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText", _
+                "Input.dispatchDragEvent", "Input.setInterceptDrags", "Emulation.setEmulatedMedia")
+            Assert.Strict.IsTrue IaWebList.Allowed(CStr(m)), CStr(m)
+        Next
+    End Sub
+
+    [TestCase]
+    Public Sub DevTools_ChecksItsParams()
+        Kit.BeginWeb
+        Request "web.devtools", "{""method"":""DOM.enable""}"
+        Assert.Strict.AreEqual """frame""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.devtools", "{""frame"":""nowhere"",""method"":""DOM.enable""}", 2
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""frame"":""nowhere""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        ' ids compare exactly
+        Request "web.devtools", "{""frame"":""Pane"",""method"":""DOM.enable""}", 3
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "web.devtools", "{""frame"":""pane""}", 4
+        Assert.Strict.AreEqual """method""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.devtools", "{""frame"":""pane"",""method"":""""}", 5
+        Assert.Strict.AreEqual """method""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.devtools", "{""frame"":""pane"",""method"":""DOM.enable"",""params"":[]}", 6
+        Assert.Strict.AreEqual """params""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.WebFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Subscribe_LetsThroughTheFramesEventsToASubscribedClient()
+        Kit.BeginWeb
+        Request "subscribe", "{""events"":[""web.event""]}"
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[""Page.loadEventFired"",""DOM.*"",""DOM.*""]}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "events pane Page.loadEventFired DOM.*", Kit.WebFake.TakeLog()
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.loadEventFired", IaJson.Parse("{""timestamp"":1}")
+        Assert.Strict.AreEqual "{""frame"":""pane"",""method"":""Page.loadEventFired"",""params"":{""timestamp"":1}}", _
+            Kit.Field(Kit.Sink.LastLine, "params")
+        Assert.Strict.AreEqual """web.event""", Kit.Field(Kit.Sink.LastLine, "event")
+        Kit.Server.Web.Raised "pane", "DOM.documentUpdated"
+        Assert.Strict.AreEqual "{""frame"":""pane"",""method"":""DOM.documentUpdated"",""params"":{}}", _
+            Kit.Field(Kit.Sink.LastLine, "params")
+        Assert.Strict.AreEqual n + 2, Kit.Sink.Count
+        ' not in the list, of another frame, or in another case: dropped
+        Kit.Server.Web.Raised "pane", "Page.frameNavigated"
+        Kit.Server.Web.Raised "tool", "Page.loadEventFired"
+        Kit.Server.Web.Raised "pane", "page.loadEventFired"
+        Kit.Server.Web.Raised "pane", "dom.documentUpdated"
+        Assert.Strict.AreEqual n + 2, Kit.Sink.Count
+        ' a new list replaces the old; an empty one ends the frame's events
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[""Page.frameNavigated""]}", 3
+        Assert.Strict.AreEqual "events pane Page.frameNavigated", Kit.WebFake.TakeLog()
+        n = Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.loadEventFired"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.frameNavigated"
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[]}", 4
+        Assert.Strict.AreEqual "events pane", Kit.WebFake.TakeLog()
+        n = Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.frameNavigated"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Subscribe_NothingIsSentToAClientNotSubscribedToWebEvent()
+        Kit.BeginWeb
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[""Page.*""]}"
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.loadEventFired"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Request "subscribe", "{""events"":[""web.*""]}", 2
+        n = Kit.Sink.Count
+        Kit.Server.Web.Raised "pane", "Page.loadEventFired"
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Subscribe_ChecksItsParams()
+        Kit.BeginWeb
+        Dim e As Variant
+        Dim id As Long = 1
+        For Each e In Array("Runtime.consoleAPICalled", "Network.*", "Debugger.paused", "DOM", "DOM.", ".x", "*", "DOM.a.b", _
+                "DOM.x*", "DOM.a b", "Target.attachedToTarget")
+            Request "web.subscribe", "{""frame"":""pane"",""events"":[""Page.loadEventFired"",""" & e & """]}", id
+            Assert.Strict.AreEqual "webRefused", Kit.LastCode(), CStr(e)
+            Assert.Strict.AreEqual "{""method"":""" & e & """}", Kit.Field(Kit.Sink.LastLine, "error.data"), CStr(e)
+            id = id + 1
+        Next
+        Request "web.subscribe", "{""frame"":""pane""}", id
+        Assert.Strict.AreEqual """events""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[1]}", id + 1
+        Assert.Strict.AreEqual """events.0""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.subscribe", "{""frame"":""nowhere"",""events"":[]}", id + 2
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.WebFake.TakeLog()
+        For Each e In Array("DOM.*", "DOMSnapshot.*", "CSS.styleSheetAdded", "Accessibility.loadComplete", "Page.frameNavigated", _
+                "Input.dragIntercepted", "Emulation.virtualTimeBudgetExpired")
+            Assert.Strict.IsTrue IaWebList.EventAllowed(CStr(e)), CStr(e)
+        Next
+    End Sub
+
+    [TestCase]
+    Public Sub Navigate_IsAnsweredOnceLoadedAndTheUiIsStill()
+        Kit.BeginWeb
+        Request "web.navigate", "{""frame"":""pane"",""url"":""https://example.test/""}"
+        Assert.Strict.AreEqual "navigate pane https://example.test/", Kit.WebFake.TakeLog()
+        Dim n As Long = Kit.Sink.Count
+        Later 500
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.WebFake.LastOp.Complete
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now + 50
+        Later 149
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Navigate_ChecksItsParamsAndTheFailure()
+        Kit.BeginWeb
+        Request "web.navigate", "{""frame"":""tool"",""url"":""about:blank""}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """frame""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.navigate", "{""frame"":""pane"",""url"":""""}", 2
+        Assert.Strict.AreEqual """url""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.navigate", "{""frame"":""pane""}", 3
+        Assert.Strict.AreEqual """url""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "web.navigate", "{""frame"":""nowhere"",""url"":""about:blank""}", 4
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.WebFake.TakeLog()
+        Request "web.navigate", "{""frame"":""pane"",""url"":""https://nowhere.test/""}", 5
+        Kit.WebFake.LastOp.Fail IaWire.ErrRefused, "the page did not load"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        ' the action has ended: another may run
+        Request "web.navigate", "{""frame"":""pane"",""url"":""about:blank""}", 6
+        Assert.Strict.AreEqual "navigate pane https://nowhere.test/" & vbLf & "navigate pane about:blank", Kit.WebFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub End_EndsEveryFramesEvents()
+        Kit.BeginWeb
+        Request "web.subscribe", "{""frame"":""pane"",""events"":[""DOM.*""]}"
+        Request "web.subscribe", "{""frame"":""tool"",""events"":[""Page.*""]}", 2
+        Request "web.subscribe", "{""frame"":""tool"",""events"":[]}", 3
+        Request "web.subscribe", "{""frame"":""tool"",""events"":[""CSS.*""]}", 4
+        Kit.WebFake.TakeLog
+        Kit.Server.ClientLeft
+        Assert.Strict.AreEqual "events pane" & vbLf & "events tool", Kit.WebFake.TakeLog()
+    End Sub
+End Module

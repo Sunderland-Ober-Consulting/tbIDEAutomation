@@ -1,0 +1,128 @@
+' The stand-in's embedded browsers (SPEC.md section 5.16, web.*), behind StandinBackend's
+' IaWebModel.
+'
+' The stand-in has two frames and no browser: "pane", the Webpage pane, and "tool", a tool
+' window's iframe, each a document of its URL alone, with no elements. Their hosts are 0, since the
+' stand-in has no element tree. Its "browser" answers the enable and disable methods of the
+' allow-list, DOM.getDocument, Page.getFrameTree and Page.getLayoutMetrics, and refuses the rest
+' of the list as not implemented. web.navigate takes the pane to the URL on the next pump: it
+' raises Page.frameNavigated, DOM.documentUpdated and Page.loadEventFired, in that order, and
+' then completes.
+
+[COMCreatable(False)]
+Class StandinWeb
+    Public Server As IaServer
+
+    Private mFrames As Collection
+    ' The navigation not done yet, its frame and its URL.
+    Private mOp As IaOperation
+    Private mFrame As IaWebFrame
+    Private mUrl As String
+
+    Private Sub Class_Initialize()
+        Set mFrames = New Collection
+        mFrames.Add NewFrame("pane", "about:blank", "webpagePane", 500, 40, 300, 400)
+        mFrames.Add NewFrame("tool", "about:blank#tool", "toolWindow", 0, 440, 500, 160)
+    End Sub
+
+    Public Function Frames() As Collection
+        Return mFrames
+    End Function
+
+    Public Sub CallDevTools(ByVal frameId As String, ByVal method As String, ByVal params As IaValue, ByVal op As IaOperation)
+        Dim f As IaWebFrame = Find(frameId)
+        Dim r As IaValue = IaJson.NewObject()
+        Select Case method
+            Case "DOM.enable", "DOM.disable", "DOMSnapshot.enable", "DOMSnapshot.disable", "CSS.enable", "CSS.disable", _
+                    "Accessibility.enable", "Accessibility.disable", "Page.enable", "Page.disable"
+            Case "DOM.getDocument"
+                Dim root As IaValue = IaJson.NewObject()
+                root.SetMember "nodeId", IaJson.NewInt(1)
+                root.SetMember "backendNodeId", IaJson.NewInt(1)
+                root.SetMember "nodeType", IaJson.NewInt(9)
+                root.SetMember "nodeName", IaJson.NewString("#document")
+                root.SetMember "localName", IaJson.NewString("")
+                root.SetMember "nodeValue", IaJson.NewString("")
+                root.SetMember "childNodeCount", IaJson.NewInt(0)
+                root.SetMember "documentURL", IaJson.NewString(f.Url)
+                root.SetMember "baseURL", IaJson.NewString(f.Url)
+                r.SetMember "root", root
+            Case "Page.getFrameTree"
+                Dim fr As IaValue = IaJson.NewObject()
+                fr.SetMember "id", IaJson.NewString(f.Id)
+                fr.SetMember "loaderId", IaJson.NewString("")
+                fr.SetMember "url", IaJson.NewString(f.Url)
+                fr.SetMember "securityOrigin", IaJson.NewString("")
+                fr.SetMember "mimeType", IaJson.NewString("text/html")
+                Dim tree As IaValue = IaJson.NewObject()
+                tree.SetMember "frame", fr
+                r.SetMember "frameTree", tree
+            Case "Page.getLayoutMetrics"
+                Dim vp As IaValue = IaJson.NewObject()
+                vp.SetMember "pageX", IaJson.NewInt(0)
+                vp.SetMember "pageY", IaJson.NewInt(0)
+                vp.SetMember "clientWidth", IaJson.NewDouble(f.Bounds.W)
+                vp.SetMember "clientHeight", IaJson.NewDouble(f.Bounds.H)
+                r.SetMember "cssLayoutViewport", vp
+            Case Else
+                op.Fail IaWire.ErrRefused, "the stand-in's browser does not implement " & method
+                Exit Sub
+        End Select
+        Set op.Result = r
+        op.Complete
+    End Sub
+
+    Public Sub SetEvents(ByVal frameId As String, ByVal events As Collection)
+        ' the stand-in raises every event it has; the library drops those not asked for
+    End Sub
+
+    Public Sub Navigate(ByVal frameId As String, ByVal url As String, ByVal op As IaOperation)
+        If Not mOp Is Nothing Then
+            op.Fail IaWire.ErrRefused, "the Webpage pane is navigating already"
+            Exit Sub
+        End If
+        Set mOp = op
+        Set mFrame = Find(frameId)
+        mUrl = url
+    End Sub
+
+    ' The navigation asked for loads.
+    Public Sub Pump()
+        If mOp Is Nothing Then Exit Sub
+        Dim op As IaOperation = mOp
+        Set mOp = Nothing
+        If op.TimedOut Then Exit Sub
+        mFrame.Url = mUrl
+        Dim p As IaValue = IaJson.NewObject()
+        Dim fr As IaValue = IaJson.NewObject()
+        fr.SetMember "id", IaJson.NewString(mFrame.Id)
+        fr.SetMember "url", IaJson.NewString(mUrl)
+        p.SetMember "frame", fr
+        p.SetMember "type", IaJson.NewString("Navigation")
+        Server.Web.Raised mFrame.Id, "Page.frameNavigated", p
+        Server.Web.Raised mFrame.Id, "DOM.documentUpdated"
+        Set p = IaJson.NewObject()
+        p.SetMember "timestamp", IaJson.NewInt(0)
+        Server.Web.Raised mFrame.Id, "Page.loadEventFired", p
+        op.Complete
+    End Sub
+
+    Private Function Find(ByVal frameId As String) As IaWebFrame
+        Dim f As IaWebFrame
+        For Each f In mFrames
+            If f.Id = frameId Then Return f
+        Next
+        Return Nothing
+    End Function
+
+    Private Function NewFrame(ByVal id As String, ByVal url As String, ByVal kind As String, _
+            ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaWebFrame
+        Dim f As New IaWebFrame
+        f.Id = id
+        f.Url = url
+        f.Kind = kind
+        Set f.Bounds = New IaRect
+        f.Bounds.SetTo x, y, w, h
+        Return f
+    End Function
+End Class

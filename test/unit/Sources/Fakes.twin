@@ -3267,3 +3267,112 @@ Class FakeCompilerFeed
         Return UnreadBytes
     End Function
 End Class
+
+' Embedded browsers: the frames "pane" (webpagePane) and "tool" (toolWindow), hosts 7 and 8. Each
+' call is logged; the last operation is kept for the case to complete or fail.
+Class FakeWeb
+    Implements IaIdeBackend
+    Implements IaWebModel
+    Implements IaWithheld
+
+    Public Inner As New FakeBackend
+    Public Frames As New Collection
+    Public Log As New Collection
+    Public LastOp As IaOperation
+    Public WithheldNames As String
+
+    Private Sub Class_Initialize()
+        Frames.Add NewFrame("pane", 7, "about:blank", "webpagePane")
+        Frames.Add NewFrame("tool", 8, "https://example.test/tool", "toolWindow")
+    End Sub
+
+    Private Function NewFrame(ByVal id As String, ByVal host As Long, ByVal url As String, ByVal kind As String) As IaWebFrame
+        Dim f As New IaWebFrame
+        f.Id = id
+        f.Host = host
+        f.Url = url
+        f.Kind = kind
+        Set f.Bounds = New IaRect
+        f.Bounds.SetTo 10, 20, 300, 200
+        Return f
+    End Function
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Private Function IaWebModel_Frames() As Collection
+        Return Frames
+    End Function
+
+    Private Sub IaWebModel_CallDevTools(ByVal frameId As String, ByVal method As String, ByVal params As IaValue, ByVal op As IaOperation)
+        Log.Add "call " & frameId & " " & method & " " & IaJson.Serialize(params)
+        Set LastOp = op
+    End Sub
+
+    Private Sub IaWebModel_SetEvents(ByVal frameId As String, ByVal events As Collection)
+        Dim s As String = "events " & frameId
+        Dim e As Variant
+        For Each e In events
+            s = s & " " & e
+        Next
+        Log.Add s
+    End Sub
+
+    Private Sub IaWebModel_Navigate(ByVal frameId As String, ByVal url As String, ByVal op As IaOperation)
+        Log.Add "navigate " & frameId & " " & url
+        Set LastOp = op
+    End Sub
+
+    Private Function IaWithheld_Withheld() As IaValue
+        If Len(WithheldNames) = 0 Then Return Nothing
+        Dim a As IaValue = IaJson.NewArray()
+        Dim n As Variant
+        For Each n In Split(WithheldNames, ",")
+            a.AddItem IaJson.NewString(CStr(n))
+        Next
+        Return a
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

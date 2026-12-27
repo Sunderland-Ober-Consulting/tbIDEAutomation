@@ -201,6 +201,8 @@ Class IaServer
     ' The test domain (IaTest.twin), when the backend implements IaTestModel or the host has set
     ' a compiler link.
     Private mTests As IaTests
+    ' The web domain (IaWeb.twin), when the backend implements IaWebModel.
+    Private mWebs As IaWebs
     ' The substitutions (IaSubstitute.twin), rebuilt when the configuration's change: the
     ' configuration's substitutions as JSON text when they were built.
     Private mSubstitutions As IaSubstitutions
@@ -308,6 +310,12 @@ Class IaServer
     ' (IaDebugger.twin); Nothing until Start, and when the backend has no IaDebuggerModel.
     Public Property Get Debugger() As IaDebugger
         Return mDebugger
+    End Property
+
+    ' The web domain, through which the backend forwards its browsers' events (IaWeb.twin);
+    ' Nothing until Start, and when the backend has no IaWebModel.
+    Public Property Get Web() As IaWebs
+        Return mWebs
     End Property
 
     ' The substitutions as configured now (SPEC.md section 9, IaSubstitute.twin).
@@ -549,6 +557,14 @@ Class IaServer
             Set mTests = New IaTests
             mTests.Init testModel, mLink, mBackend, mClock
             AddServed caps, mTests.Methods()
+        End If
+        ' the web domain (IaWeb.twin)
+        Set mWebs = Nothing
+        If TypeOf mBackend Is IaWebModel Then
+            Dim webModel As IaWebModel = mBackend
+            Set mWebs = New IaWebs
+            mWebs.Init webModel, mBackend, Me, mClock
+            AddServed caps, mWebs.Methods()
         End If
         ' the options, keymap and theme domains (IaPreferences.twin), keymap.bind's commands
         ' checked against the command table
@@ -916,6 +932,10 @@ Class IaServer
         End If
         If Not mTests Is Nothing And Not inNative Then
             If mTests.Running Then mTests.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mWebs Is Nothing And Not inNative Then
+            If mWebs.Running Then mWebs.Tick
             If mEnded Then Exit Sub
         End If
         ' console.wait answers its own result at its timeout, a native call or not
@@ -1731,6 +1751,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mWebs Is Nothing Then
+            If mWebs.Serves(c.Method) Then
+                mWebs.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1898,6 +1924,7 @@ Class IaServer
         If Not mPreferences Is Nothing Then mPreferences.Abandon
         If Not mDesigners Is Nothing Then mDesigners.Abandon
         If Not mTests Is Nothing Then mTests.Abandon
+        If Not mWebs Is Nothing Then mWebs.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
