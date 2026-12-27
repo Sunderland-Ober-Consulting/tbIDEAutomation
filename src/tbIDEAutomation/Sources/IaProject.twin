@@ -123,6 +123,16 @@ End Class
 Module IaParams
     Private Const MaxInt As Double = 2147483647#
 
+    ' project.close's answer to the save prompt (SPEC.md section 5.7, discard).
+    Public Enum IaCloseAnswer
+        ' discard not given: the IDE shows its save prompt, for the client to answer.
+        iaCloseAsk = 0
+        ' discard false: the changes are saved.
+        iaCloseSave = 1
+        ' discard true: the changes are discarded.
+        iaCloseDiscard = 2
+    End Enum
+
     [MustBeQualified]
     Public Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
         Dim d As IaValue = IaJson.NewObject()
@@ -400,8 +410,11 @@ Class IaProjectModel
     Public Sub OpenProject(ByVal path As String, ByVal op As IaOperation)
     End Sub
 
-    ' discard answers the save prompt: true discards the changes, false saves them.
-    Public Sub CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+    ' answer is discard's answer to the save prompt: iaCloseDiscard discards the changes,
+    ' iaCloseSave saves them, and iaCloseAsk, with discard not given, shows the prompt of a
+    ' project with changes as a dialog the client answers (dialog.answer), and completes op
+    ' once the project has closed. A prompt the client cancels fails op refused.
+    Public Sub CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
     End Sub
 
     ' Completes op with op.Path, the new project's file.
@@ -634,7 +647,11 @@ Class IaProjects
             Case "project.close"
                 If Not IaParams.ReadBool(c, pr, "discard", "discard", False, b) Then Exit Sub
                 If Not NeedsProject(c) Then Exit Sub
-                mModel.CloseProject b, NewOp(c)
+                Dim answer As IaCloseAnswer = iaCloseAsk
+                If Not pr.Member("discard") Is Nothing Then
+                    If b Then answer = iaCloseDiscard Else answer = iaCloseSave
+                End If
+                mModel.CloseProject answer, NewOp(c)
             Case "project.new"
                 Dim template As String
                 Dim projectName As String

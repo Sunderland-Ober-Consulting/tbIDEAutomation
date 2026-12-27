@@ -1,0 +1,220 @@
+// Modal states (SPEC.md sections 5.5 and 7, and section 11's first item), over the fixture project
+// opened on the command line. With a message box of the IDE's own up (the save prompt that
+// project.close without discard shows for a project with changes), ide.get, dialog.list and
+// wait.idle {for: ["unlocked"]} answer within their limits, and dialog.answer closes the box. With
+// the same prompt shown from File > Close Project, so that no action of the client's runs, a click
+// on an element beneath it is covered. With a native picker pending on the UI thread (File > Open
+// Project...), the reads answer, a
+// request that needs the UI is answered timeout, and the picker's caller gets the answer given:
+// the project opens from the menu. An IDE that does not list what a case needs skips it.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
+
+// How long a read may take while a dialog is up: section 7 has it answered without the UI thread.
+const READ_MS = 2000;
+const OPEN_MS = 60000;
+
+let stage = null;
+let run = null;
+let failed = null;
+
+before(async () => {
+  stage = stageProject();
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get").length) await loadedProject(run.c);
+    assert.deepEqual((await run.c.request("subscribe", { events: ["dialog.*", "project.*"] })).result, {});
+  } catch (e) {
+    failed = await setUpFailed(e, run);
+  }
+});
+
+after(async () => {
+  run?.c.close();
+  await stopIde(run?.ide);
+  stage?.remove();
+});
+
+function skipUnless(t, ...names) {
+  return skipsFor(t, run?.hello, failed, "project.get", "dialog.list", "dialog.wait", "dialog.opened", "dialog.closed", ...names);
+}
+
+// A menu item's text as a menu path compares it (section 5.4): no white space at the ends, no
+// mnemonic marker, lower case.
+const pathName = (text) => text.trim().replaceAll("&&", "\u0000").replaceAll("&", "").replaceAll("\u0000", "&").toLowerCase();
+
+// The File menu's item whose text begins with `prefix` (as a menu path compares it), as {file, item}
+// with each one's text; null after t.skip when the IDE has no such menu or item.
+async function fileItem(t, c, prefix) {
+  const bar = (await c.request("menu.bar", {})).result.items;
+  const file = bar.find((i) => pathName(i.text) === "file");
+  if (!file) {
+    t.skip(`the menu bar has no File: ${JSON.stringify(bar.map((i) => i.text))}`);
+    return null;
+  }
+  const m = await c.request("menu.open", { path: [file.text] }, { timeout: 15000 });
+  assert.ok(m.result, `menu.open File: ${JSON.stringify(m)}`);
+  const item = m.result.items.find((i) => !i.separator && !i.submenu && pathName(i.text).startsWith(prefix));
+  assert.deepEqual((await c.request("menu.close", {}, { timeout: 15000 })).result, {});
+  if (!item) {
+    t.skip(`the File menu has no item that begins ${prefix}: ${JSON.stringify(m.result.items.map((i) => i.text))}`);
+    return null;
+  }
+  return { file: file.text, item: item.text };
+}
+
+// The project with a change of the client's: a comment line put before Main.twin's first line.
+async function makeDirty(c) {
+  const main = await mainPath(c);
+  const o = await c.request("editor.open", { file: main }, { timeout: 30000 });
+  assert.ok(o.result, `editor.open: ${JSON.stringify(o)}`);
+  const at = { file: main, line: 1, column: 1 };
+  const r = await c.request("editor.replace", { range: { start: at, end: at }, text: "' a change\n" }, { timeout: 30000 });
+  assert.ok(r.result, `editor.replace: ${JSON.stringify(r)}`);
+  const deadline = Date.now() + 10000;
+  while (!(await c.request("project.get", {})).result.dirty) {
+    assert.ok(Date.now() < deadline, "the project is not dirty after an edit");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+// The project loaded again, opened as the client would, when it is not.
+async function reopen(c) {
+  if ((await c.request("project.get", {})).result.loaded) return;
+  const r = await c.request("project.open", { path: stage.open }, { timeout: OPEN_MS });
+  assert.deepEqual(r.result, {}, `project.open: ${JSON.stringify(r)}`);
+  // its events, taken so that a later case reads only its own
+  await c.event("project.opening", { timeout: OPEN_MS });
+  await c.event("project.opened", { timeout: OPEN_MS });
+  await loadedProject(c);
+}
+
+// A read answered within READ_MS, and its result.
+async function quickRead(c, method, params = {}) {
+  const started = Date.now();
+  const r = await c.request(method, params, { timeout: READ_MS + 3000 });
+  assert.ok(r.result, `${method}: ${JSON.stringify(r)}`);
+  assert.ok(Date.now() - started <= READ_MS, `${method} took ${Date.now() - started} ms with a dialog up`);
+  return r.result;
+}
+
+// wait.idle for unlocked, which must not hold while the dialog is up.
+async function notUnlocked(c) {
+  const r = await c.request("wait.idle", { for: ["unlocked"], timeout: 500 }, { timeout: 5000 });
+  assert.equal(r.result?.idle, false, `wait.idle {for: ["unlocked"]} with a dialog up: ${JSON.stringify(r)}`);
+  assert.ok(r.result.pending.includes("unlocked"), JSON.stringify(r));
+}
+
+async function unlocked(c) {
+  const r = await c.request("wait.idle", { for: ["unlocked"], timeout: 10000 }, { timeout: 15000 });
+  assert.equal(r.result?.idle, true, `wait.idle {for: ["unlocked"]} once the dialog is gone: ${JSON.stringify(r)}`);
+}
+
+// The dialog the IDE shows next, of the IDE's own: a case skips when the save prompt is a native call.
+async function ownDialog(t, c) {
+  const w = await c.request("dialog.wait", { timeout: 10000 }, { timeout: 15000 });
+  assert.ok(w.result?.dialog, `the save prompt did not come: ${JSON.stringify(w)}`);
+  const d = w.result.dialog;
+  if (d.kind === "native") {
+    await c.request("dialog.answer", { handle: d.handle });
+    t.skip("the IDE's save prompt is a native call, not a dialog of its own");
+    return null;
+  }
+  assert.ok(d.kind === "messageBox" || d.kind === "dialog", JSON.stringify(d));
+  assert.equal(d.modal, true, JSON.stringify(d));
+  return d;
+}
+
+test("with the IDE's own message box up, ide.get, dialog.list and wait.idle answer, and dialog.answer closes it", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "project.close", "project.open", "dialog.answer", "editor.open", "editor.replace", "project.files")) return;
+  const { c } = run;
+  await makeDirty(c);
+  const closing = c.request("project.close", { timeout: 60000 }, { timeout: 65000 });
+  const d = await ownDialog(t, c);
+  if (!d) return;
+  const opened = await c.event("dialog.opened");
+  assert.equal(opened.params.dialog.handle, d.handle, JSON.stringify(opened));
+  await quickRead(c, "ide.get");
+  const list = await quickRead(c, "dialog.list");
+  assert.ok(list.dialogs.some((x) => x.handle === d.handle), `dialog.list: ${JSON.stringify(list)}`);
+  await notUnlocked(c);
+  const button = d.buttons.find((b) => b.default) ?? d.buttons[0];
+  assert.ok(button, `the box has no button: ${JSON.stringify(d)}`);
+  const caption = button.caption.trim();
+  const a = await c.request("dialog.answer", { handle: d.handle, button: caption }, { timeout: 30000 });
+  assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
+  const closed = await c.event("dialog.closed");
+  assert.deepEqual(closed.params, { handle: d.handle, answer: caption });
+  const after = await quickRead(c, "dialog.list");
+  assert.ok(!after.dialogs.some((x) => x.handle === d.handle), `dialog.list after the answer: ${JSON.stringify(after)}`);
+  const r = await closing;
+  assert.ok(r.result || r.error, `project.close: ${JSON.stringify(r)}`);
+  await unlocked(c);
+  await reopen(c);
+});
+
+test("with the save prompt shown from the menu, a click on an element beneath it is covered", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "dialog.close", "editor.open", "editor.replace", "project.files", "element.find", "element.click", "menu.bar", "menu.open", "menu.invoke", "menu.close")) return;
+  const { c } = run;
+  const found = await c.request("element.find", { selector: { id: "toolbar.build" } });
+  if (!found.result) {
+    t.skip(`the IDE has no toolbar.build: ${JSON.stringify(found)}`);
+    return;
+  }
+  const close = await fileItem(t, c, "close project");
+  if (!close) return;
+  await makeDirty(c);
+  const r = await c.request("menu.invoke", { path: [close.file, close.item] }, { timeout: 30000 });
+  assert.deepEqual(r.result, {}, `menu.invoke: ${JSON.stringify(r)}`);
+  const d = await ownDialog(t, c);
+  if (!d) return;
+  const click = await c.request("element.click", { selector: { id: "toolbar.build" }, waitMs: 500 }, { timeout: 15000 });
+  assert.equal(click.error?.code, "covered", `element.click beneath the box: ${JSON.stringify(click)}`);
+  assert.equal(typeof click.error.data?.by?.handle, "number", JSON.stringify(click));
+  const x = await c.request("dialog.close", { handle: d.handle }, { timeout: 30000 });
+  assert.deepEqual(x.result, {}, `dialog.close: ${JSON.stringify(x)}`);
+  const closed = await c.event("dialog.closed");
+  assert.equal(closed.params.handle, d.handle, JSON.stringify(closed));
+  await unlocked(c);
+  assert.equal((await c.request("project.get", {})).result.loaded, true, "a cancelled save prompt closes the project");
+});
+
+test("with a native picker pending, the reads answer, a request that needs the UI times out, and the caller gets the answer", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "project.close", "project.opening", "project.opened", "menu.bar", "menu.open", "menu.invoke", "menu.close", "dialog.answer")) return;
+  const { c } = run;
+  const open = await fileItem(t, c, "open project");
+  if (!open) return;
+  if ((await c.request("project.get", {})).result.loaded) {
+    const r = await c.request("project.close", { discard: true }, { timeout: 30000 });
+    assert.deepEqual(r.result, {}, `project.close: ${JSON.stringify(r)}`);
+  }
+  const invoking = c.request("menu.invoke", { path: [open.file, open.item], timeout: 60000 }, { timeout: 65000 });
+  const w = await c.request("dialog.wait", { kind: "native", timeout: 15000 }, { timeout: 20000 });
+  assert.ok(w.result?.dialog, `the picker did not come: ${JSON.stringify(w)}`);
+  const d = w.result.dialog;
+  assert.equal(d.picker, "openProject", JSON.stringify(d));
+  assert.equal(d.bounds, null, JSON.stringify(d));
+  assert.equal(typeof d.pickerArgs, "object", JSON.stringify(d));
+  await quickRead(c, "ide.get");
+  const list = await quickRead(c, "dialog.list");
+  const listed = list.dialogs.find((x) => x.handle === d.handle);
+  assert.equal(listed?.kind, "native", `dialog.list: ${JSON.stringify(list)}`);
+  assert.equal(list.dialogs.at(-1).handle, d.handle, "a native call is listed above the IDE's dialogs");
+  await notUnlocked(c);
+  const held = await c.request("editor.get", { timeout: 1000 }, { timeout: 10000 });
+  assert.equal(held.error?.code, "timeout", `a request that needs the UI while the picker waits: ${JSON.stringify(held)}`);
+  const a = await c.request("dialog.answer", { handle: d.handle, path: stage.open }, { timeout: 30000 });
+  assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
+  const closed = await c.event("dialog.closed");
+  assert.deepEqual(closed.params, { handle: d.handle, answer: stage.open });
+  const opening = await c.event("project.opening", { timeout: OPEN_MS });
+  assert.deepEqual(opening.params, { path: stage.open, source: "menu" });
+  await c.event("project.opened", { timeout: OPEN_MS });
+  assert.equal((await loadedProject(c)).loaded, true);
+  const inv = await invoking;
+  assert.deepEqual(inv.result, {}, `menu.invoke: ${JSON.stringify(inv)}`);
+  await unlocked(c);
+});

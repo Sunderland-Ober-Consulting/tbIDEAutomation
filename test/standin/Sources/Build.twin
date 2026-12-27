@@ -61,6 +61,14 @@ Class StandinBuild
         mStep = 1
     End Sub
 
+    ' A click on the toolbar's Build button (Screen.twin): a build as build.start {kind:
+    ' "build"} starts one, unless one is running.
+    Public Sub StartFromButton()
+        If Not Work.Loaded Or Len(mKind) > 0 Then Exit Sub
+        mKind = "build"
+        mStep = 1
+    End Sub
+
     ' ---- IaConsoleModel ----------------------------------------------------------------------
 
     Public Sub ClearConsole()

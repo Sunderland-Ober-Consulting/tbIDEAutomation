@@ -5,12 +5,17 @@
 ' editor.wordWrap (false). Two groups of shortcuts: Default, the IDE's own, active, with the
 ' debugger's commands and their keys; and Mine, custom, inactive and empty. Three themes: Dark,
 ' shown first, Light and Ocean, a custom dark one. A change shows on the next Pump, and the
-' server is told then.
+' server is told then. An option set or reset is saved then too, as the IDE's SaveSetting saves
+' it: a REG_SZ of its value's JSON, named as the option, under SettingsKey, in the registry tree
+' when the client gave one (IaRegistry), and nowhere otherwise.
 
 [COMCreatable(False)]
 Class StandinPreferences
     Public Server As IaServer
     Public Debugger As StandinDebugger
+    Public Registry As IaRegistry
+
+    Private Const SettingsKey As String = "HKEY_CURRENT_USER\Software\VB and VBA Program Settings\twinBASIC_IDE\Options"
 
     Private mOptions As New Collection
     Private mMine As New IaKeyGroup
@@ -134,12 +139,16 @@ Class StandinPreferences
                     Dim i As Long
                     For i = 0 To values.Count - 1
                         For Each o In mOptions
-                            If o.Name = values.KeyAt(i) Then Set o.Value = values.ItemAt(i)
+                            If o.Name = values.KeyAt(i) Then
+                                Set o.Value = values.ItemAt(i)
+                                Save o
+                            End If
                         Next
                     Next
                 Case "reset"
                     For Each o In mOptions
                         Set o.Value = o.DefaultValue
+                        Save o
                     Next
                 Case "active"
                     Dim names As Collection = e(1)
@@ -170,5 +179,12 @@ Class StandinPreferences
             End Select
         Next
         If Not Server.Preferences Is Nothing Then Server.Preferences.Changed
+    End Sub
+
+    ' Saves the option's value, as the IDE's SaveSetting does.
+    Private Sub Save(ByVal o As IaOption)
+        If Registry Is Nothing Then Exit Sub
+        If Not Registry.Active Then Exit Sub
+        Registry.SetString SettingsKey, o.Name, IaJson.Serialize(o.Value)
     End Sub
 End Class

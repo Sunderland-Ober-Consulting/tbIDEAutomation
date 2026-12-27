@@ -1,7 +1,8 @@
 // Waits and time limits (SPEC.md sections 2, 5.15 and 6): a wait that can say what it waited for
 // did not come answers with that result at its timeout; any other request past its timeout is
 // answered timeout with the ide view; wait.event sees an event the client has not subscribed to;
-// reads run beside a wait. One IDE serves every case.
+// reads run beside a wait; each view read twice between two wait.idle is identical (section 11,
+// determinism). One IDE serves every case.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -108,4 +109,30 @@ test("a read is answered while a wait runs", async () => {
   const answers = c.log.filter((m) => "id" in m && !("event" in m));
   const at = (id) => answers.findIndex((m) => m.id === id);
   assert.ok(at(read.id) < at(w.id), `ide.get was answered after wait.event:\n${c.traffic(since)}`);
+});
+
+// The reads a still IDE answers the same way each time, when it serves them, with no project open.
+const VIEWS = ["ide.get", "window.get", "registry.read", "settings.get", "options.get", "keymap.get", "theme.get", "theme.list", "layout.get", "dialog.list", "notification.list", "command.list", "menu.bar", "menu.items", "element.tree"];
+
+test("each view read twice between two wait.idle is identical", async () => {
+  const { c } = run;
+  const views = VIEWS.filter((v) => !lacks(run.hello, v).length);
+  const idle = async () => {
+    const { r } = await timed("wait.idle", { for: ["ui"], quietMs: 100, timeout: 20000 });
+    assert.equal(r.result?.idle, true, JSON.stringify(r));
+  };
+  const readAll = async () => {
+    const out = {};
+    for (const v of views) {
+      const r = await c.request(v, {});
+      assert.ok(r.result, `${v}: ${JSON.stringify(r)}`);
+      out[v] = r.result;
+    }
+    return out;
+  };
+  await idle();
+  const first = await readAll();
+  const second = await readAll();
+  await idle();
+  for (const v of views) assert.deepEqual(second[v], first[v], `${v} changed between two reads of a still IDE`);
 });

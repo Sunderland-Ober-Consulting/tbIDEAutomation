@@ -1,10 +1,14 @@
 // The lifecycle (SPEC.md sections 1 to 3): hello first, configure first, ready after it, quit and
 // exiting, the client leaving, a line that is not a JSON object (answered badLine), no client, a
-// second client, and a pipe name in use. Each case starts an IDE of its own.
+// second client, and a pipe name in use; the real registry and the user's profile are the same after a
+// run as before it (section 11). Each case starts an IDE of its own.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
+import { spawnSync } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { connect, openPipe, pipePath } from "./lib/client.mjs";
 import { startIde, stopIde, exitCode, visibleWindows, freeProfile, readyIde, READY_MS, END_MS } from "./lib/ide.mjs";
 
@@ -166,4 +170,51 @@ test("a pipe name in use ends a second IDE with exit code 2", { timeout: 120000 
     await stopIde(other);
     await stopIde(first);
   }
+});
+
+// The real registry's twinBASIC_IDE key, as reg query prints it ("" when there is none), and every
+// file of the user's twinBASIC folders with its size and time: what a run must leave as it was.
+function userState() {
+  const q = spawnSync("reg", ["query", "HKCU\\Software\\VB and VBA Program Settings\\twinBASIC_IDE", "/s"], { encoding: "utf8" });
+  const files = {};
+  const walk = (dir) => {
+    let names;
+    try {
+      names = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const d of names) {
+      const p = path.join(dir, d.name);
+      if (d.isDirectory()) walk(p);
+      else {
+        try {
+          const st = statSync(p);
+          files[p] = `${st.size} ${st.mtimeMs}`;
+        } catch {
+          files[p] = "unreadable";
+        }
+      }
+    }
+  };
+  for (const base of [process.env.APPDATA, process.env.LOCALAPPDATA]) if (base) walk(path.join(base, "twinBASIC"));
+  return { registry: q.status === 0 ? q.stdout : "", files };
+}
+
+test("the real registry and the user's profile are the same after a run as before it", { timeout: 120000 }, async () => {
+  const before = userState();
+  const run = await readyIde({});
+  try {
+    const q = await run.c.request("quit", { code: 0 });
+    assert.deepEqual(q.result, {}, JSON.stringify(q));
+    assert.equal(await exitCode(run.ide, END_MS), 0);
+    await freeProfile(run.ide);
+  } finally {
+    run.c.close();
+    await stopIde(run.ide);
+  }
+  const after = userState();
+  assert.equal(after.registry, before.registry, "the real registry's twinBASIC_IDE key changed");
+  const changed = Object.keys({ ...before.files, ...after.files }).filter((p) => before.files[p] !== after.files[p]);
+  assert.deepEqual(changed, [], "files of the user's twinBASIC folders changed");
 });

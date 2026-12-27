@@ -6,8 +6,9 @@
 ' command.*, Debugger.twin), a form designer (section 5.13, Designer.twin), options, keyboard
 ' shortcuts and themes (section 5.14, Preferences.twin), captures of a window it draws for
 ' itself (section 5.16, Capture.twin), two embedded browser frames (section 5.16, Web.twin),
-' and notifications and the test hooks (sections 5.5 and 5.17, Hooks.twin). It has no real
-' window. The conformance suite
+' notifications and the test hooks (sections 5.5 and 5.17, Hooks.twin), and an element tree, input,
+' a menu bar, a context menu, a save prompt and a native picker (sections 5.2 to 5.5,
+' Screen.twin). It has no real window. The conformance suite
 ' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -46,6 +47,7 @@ Module Standin
         Set backend.Debugger.Build = backend.Build
         Set backend.Preferences.Server = server
         Set backend.Preferences.Debugger = backend.Debugger
+        Set backend.Preferences.Registry = backend.Registry
         Set backend.Designer.Server = server
         Set backend.Hooks.Server = server
         Set backend.Hooks.Work = backend.Work
@@ -53,6 +55,10 @@ Module Standin
         Set backend.Work.Hooks = backend.Hooks
         Set backend.Compiler.Hooks = backend.Hooks
         Set backend.Web.Server = server
+        Set backend.Screen.Server = server
+        Set backend.Screen.Work = backend.Work
+        Set backend.Screen.Build = backend.Build
+        Set backend.Work.Screen = backend.Screen
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -70,6 +76,7 @@ Module Standin
             backend.Preferences.Pump
             backend.Designer.Pump
             backend.Web.Pump
+            backend.Screen.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -130,8 +137,8 @@ End Module
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
 ' connection; the project, the editor, the compiler, the build and the console, the debugger and
 ' its commands, the designer, the options, keymap and themes, the notifications and test hooks,
-' and the embedded browsers, by Work, Compiler, Build, Debugger, Designer, Preferences, Hooks and
-' Web.
+' the embedded browsers, and the screen's elements, input, menus and save prompt, by Work,
+' Compiler, Build, Debugger, Designer, Preferences, Hooks, Web and Screen.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -149,6 +156,9 @@ Class StandinBackend
     Implements IaTestModel
     Implements IaDialogModel
     Implements IaWebModel
+    Implements IaElementTree
+    Implements IaInputSink
+    Implements IaMenuModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -167,6 +177,7 @@ Class StandinBackend
     Public Designer As New StandinDesigner
     Public Hooks As New StandinHooks
     Public Web As New StandinWeb
+    Public Screen As New StandinScreen
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -216,6 +227,9 @@ Class StandinBackend
         a.AddItem IaJson.NewString("capture.alpha")
         ' its drawn text goes through the capture's substitutions (Capture.twin)
         a.AddItem IaJson.NewString("substitutions")
+        ' its screen's elements go, and its menus open and close (Screen.twin)
+        a.AddItem IaJson.NewString("element.destroyed")
+        a.AddItem IaJson.NewString("menu.changed")
         Return a
     End Function
 
@@ -244,8 +258,54 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications, the test hooks and the embedded browsers alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications, the test hooks, the embedded browsers, its elements, input and menus alone"
     End Sub
+
+    ' ---- IaElementTree, IaInputSink and IaMenuModel, by Screen ----
+
+    Private Function IaElementTree_Root() As Long
+        Return Screen.Root()
+    End Function
+
+    Private Function IaElementTree_Node(ByVal handle As Long) As IaNode
+        Return Screen.Node(handle)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal handle As Long) As Collection
+        Return Screen.Children(handle)
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal handle As Long) As Long
+        Return Screen.Parent(handle)
+    End Function
+
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        Return Screen.HitTest(atX, atY)
+    End Function
+
+    Private Function IaElementTree_Items(ByVal handle As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        Return Screen.Items(handle, first, limit, total)
+    End Function
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        Screen.Pointer s
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        Screen.Key s
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        Screen.ScrollIntoView s
+    End Sub
+
+    Private Function IaMenuModel_Bar() As Collection
+        Return Screen.Bar()
+    End Function
+
+    Private Function IaMenuModel_OpenMenus() As Collection
+        Return Screen.OpenMenus()
+    End Function
 
     ' ---- IaWebModel, by Web ----
 
@@ -294,7 +354,7 @@ Class StandinBackend
     End Function
 
     Private Function IaDialogModel_Dialogs() As Collection
-        Return New Collection
+        Return Screen.Dialogs()
     End Function
 
     Private Function IaDialogModel_Notifications() As Collection
@@ -302,9 +362,11 @@ Class StandinBackend
     End Function
 
     Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+        Screen.PressButton dialogHandle, caption
     End Sub
 
     Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+        Screen.CloseDialog dialogHandle
     End Sub
 
     Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
@@ -589,8 +651,8 @@ Class StandinBackend
         Work.OpenProject path, op
     End Sub
 
-    Private Sub IaProjectModel_CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
-        Work.CloseProject discard, op
+    Private Sub IaProjectModel_CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
+        Work.CloseProject answer, op
     End Sub
 
     Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
@@ -837,6 +899,7 @@ Class StandinBackend
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
         If condition = "compiler" Then Return Compiler.IdleSince()
         If condition = "debugger" Then Return Debugger.IdleSince()
+        If condition = "unlocked" Then Return Screen.UnlockedSince()
         Return 0
     End Function
 

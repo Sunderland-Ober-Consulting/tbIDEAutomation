@@ -1514,8 +1514,8 @@ Class FakeProject
         Keep "open " & path, op
     End Sub
 
-    Private Sub IaProjectModel_CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
-        Keep "close " & discard, op
+    Private Sub IaProjectModel_CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
+        Keep "close " & Choose(answer + 1, "ask", "save", "discard"), op
     End Sub
 
     Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)

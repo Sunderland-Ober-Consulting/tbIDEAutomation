@@ -99,6 +99,7 @@ const STANDIN_DOMAINS = {
   Capture: ["capture."],
   Build: ["build.", "run.", "console."],
   Debugger: ["debugger.", "command.", "console."],
+  Screen: ["element.", "input.", "menu.", "dialog."],
   Compiler: PROJECT,
   Work: PROJECT,
 };

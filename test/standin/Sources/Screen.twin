@@ -1,0 +1,476 @@
+' The stand-in's screen (SPEC.md sections 5.2 to 5.5, and the modal states of section 7), behind
+' StandinBackend's IaElementTree, IaInputSink, IaMenuModel and IaDialogModel. It draws nothing:
+' the elements have bounds of a fixed layout in the 800x600 window, and input acts on them as a
+' user's would.
+'
+'   window              0,0 800x600
+'     menuBar           0,0 800x20
+'       menu.file       0,0 40x20, the File menu: Open Project... (a picker), Close Project
+'     toolbar           0,20 800x24
+'       toolbar.build   4,22 60x20, Build, properties.command tbBuild_Build: a click starts a build
+'     editor            200,80 600x480, shown while a file is open: a right click opens its
+'                       context menu (Cut, Copy, Paste), which runs nothing
+'     modal             0,0 800x600, while the save prompt is up, above everything else
+'       dialog.saveChanges   250,220 300x140, a message box: Save (default), Don't Save, Cancel
+'
+' A press on File opens its menu, and a press on it again, or anywhere outside the menus, closes
+' it; a release on an item runs it and closes the menu; Escape closes the menu, or else cancels
+' the save prompt. An item's action runs on the next Pump, after the click has been answered, as
+' a UI posts it: Open Project... makes a native call (IaServer.NativeCall, picker openProject)
+' and opens the path given, as from the menu; Close Project closes the project as
+' project.close {} does. The save prompt is Work's: project.close without discard on a project
+' with changes shows it, and a press of a button answers it. While it is up the unlocked
+' condition does not hold.
+
+[COMCreatable(False)]
+Class StandinScreen
+    Public Server As IaServer
+    Public Work As StandinWork
+    Public Build As StandinBuild
+
+    Private Const HWindow As Long = 1
+    Private Const HMenuBar As Long = 2
+    Private Const HFile As Long = 3
+    Private Const HToolbar As Long = 4
+    Private Const HBuild As Long = 5
+    Private Const HEditor As Long = 6
+
+    Private mClock As IaClock
+    ' The save prompt's handles, 0 when it is not up; the next handle to give.
+    Private mModal As Long
+    Private mDialog As Long
+    Private mButtons(1 To 3) As Long
+    Private mNextHandle As Long
+    ' When the unlocked condition last began to hold.
+    Private mUnlockedMs As Double
+    ' The open menu: "" for none, "file" or "context"; the context menu's place.
+    Private mMenu As String
+    Private mMenuX As Double
+    Private mMenuY As Double
+    ' The press: the element it landed on and its button.
+    Private mPressed As Long
+    Private mPressButton As String
+    ' The menu item to run on the next Pump.
+    Private mDue As String
+
+    Private Sub Class_Initialize()
+        Set mClock = New IaSystemClock
+        mNextHandle = 100
+        mUnlockedMs = mClock.NowMs()
+    End Sub
+
+    ' ---- the save prompt ----------------------------------------------------------------------
+
+    ' Shows the save prompt; Work.SavePromptAnswered is told the caption pressed, "" for Cancel.
+    Public Sub ShowSavePrompt()
+        If mDialog <> 0 Then Exit Sub
+        CloseMenus
+        mModal = NewHandle()
+        mDialog = NewHandle()
+        Dim i As Long
+        For i = 1 To 3
+            mButtons(i) = NewHandle()
+        Next
+        Server.Changed "dialog.list"
+    End Sub
+
+    Private Function NewHandle() As Long
+        mNextHandle = mNextHandle + 1
+        Return mNextHandle
+    End Function
+
+    Private Function Caption(ByVal i As Long) As String
+        Return Choose(i, "Save", "Don't Save", "Cancel")
+    End Function
+
+    Private Function ButtonBounds(ByVal i As Long) As IaRect
+        Dim r As New IaRect
+        r.SetTo Choose(i, 262, 352, 462), 324, Choose(i, 80, 100, 76), 24
+        Return r
+    End Function
+
+    ' The prompt goes, with the caption pressed ("" for Cancel or a close).
+    Private Sub AnswerPrompt(ByVal pressed As String)
+        If mDialog = 0 Then Exit Sub
+        Dim gone As New Collection
+        Dim i As Long
+        For i = 1 To 3
+            gone.Add mButtons(i)
+            mButtons(i) = 0
+        Next
+        gone.Add mDialog
+        gone.Add mModal
+        mDialog = 0
+        mModal = 0
+        mUnlockedMs = mClock.NowMs()
+        Server.Changed "dialog.list"
+        Dim h As Variant
+        Dim p As IaValue
+        For Each h In gone
+            Set p = IaJson.NewObject()
+            p.SetMember "handle", IaJson.NewInt(CLng(h))
+            Server.Emit "element.destroyed", p
+        Next
+        If pressed = "Cancel" Then pressed = ""
+        Work.SavePromptAnswered pressed
+    End Sub
+
+    Public Function Dialogs() As Collection
+        Dim r As New Collection
+        If mDialog = 0 Then Return r
+        Dim d As New IaDialog
+        d.Handle = mDialog
+        d.Kind = "messageBox"
+        d.Title = "twinBASIC stand-in"
+        d.Text = "Save the changes to " & Work.ProjectName & "?"
+        Set d.Bounds = New IaRect
+        d.Bounds.SetTo 250, 220, 300, 140
+        d.Modal = True
+        Dim i As Long
+        Dim b As IaDialogButton
+        For i = 1 To 3
+            Set b = New IaDialogButton
+            b.Caption = Caption(i)
+            b.IsDefault = i = 1
+            b.Enabled = True
+            Set b.Bounds = ButtonBounds(i)
+            d.Buttons.Add b
+        Next
+        r.Add d
+        Return r
+    End Function
+
+    Public Sub PressButton(ByVal dialogHandle As Long, ByVal pressed As String)
+        If dialogHandle = mDialog Then AnswerPrompt pressed
+    End Sub
+
+    Public Sub CloseDialog(ByVal dialogHandle As Long)
+        If dialogHandle = mDialog Then AnswerPrompt ""
+    End Sub
+
+    ' The unlocked condition of wait.idle: no dialog of the stand-in's holds the UI.
+    Public Function UnlockedSince() As Double
+        If mDialog <> 0 Then Return iaHeldNot
+        Return mUnlockedMs
+    End Function
+
+    ' ---- the menus ----------------------------------------------------------------------------
+
+    Private Function MakeItem(ByVal t As String, ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double, _
+            ByVal id As String) As IaMenuItem
+        Dim it As New IaMenuItem
+        it.Text = t
+        it.Id = id
+        Set it.Bounds = New IaRect
+        it.Bounds.SetTo x, y, w, h
+        Return it
+    End Function
+
+    Public Function Bar() As Collection
+        Dim r As New Collection
+        Dim f As IaMenuItem = MakeItem("File", 0, 0, 40, 20, "menu.file")
+        f.Submenu = True
+        r.Add f
+        Return r
+    End Function
+
+    ' The open menu's items.
+    Private Function MenuItems() As Collection
+        Dim r As New Collection
+        Select Case mMenu
+            Case "file"
+                r.Add MakeItem("Open Project...", 0, 20, 160, 20, "menu.file.openProject")
+                Dim sep As IaMenuItem = MakeItem("", 0, 40, 160, 4, "")
+                sep.Separator = True
+                r.Add sep
+                Dim cl As IaMenuItem = MakeItem("Close Project", 0, 44, 160, 20, "menu.file.closeProject")
+                cl.Enabled = Work.Loaded
+                r.Add cl
+            Case "context"
+                Dim x As Double = mMenuX
+                Dim y As Double = mMenuY
+                If x > 680 Then x = 680
+                If y > 540 Then y = 540
+                r.Add MakeItem("Cut", x, y, 120, 20, "editor.context.cut")
+                r.Add MakeItem("Copy", x, y + 20, 120, 20, "editor.context.copy")
+                r.Add MakeItem("Paste", x, y + 40, 120, 20, "editor.context.paste")
+        End Select
+        Return r
+    End Function
+
+    Public Function OpenMenus() As Collection
+        Dim r As New Collection
+        If Len(mMenu) > 0 Then r.Add MenuItems()
+        Return r
+    End Function
+
+    Private Sub OpenMenu(ByVal which As String)
+        mMenu = which
+        Server.Emit "menu.changed"
+    End Sub
+
+    Private Sub CloseMenus()
+        If Len(mMenu) = 0 Then Exit Sub
+        mMenu = ""
+        Server.Emit "menu.changed"
+    End Sub
+
+    ' The item of the open menu at the point, or Nothing.
+    Private Function MenuItemAt(ByVal x As Double, ByVal y As Double) As IaMenuItem
+        Dim it As IaMenuItem
+        For Each it In MenuItems()
+            If Not it.Separator Then
+                If it.Bounds.HoldsPoint(x, y) Then Return it
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    ' Runs the item posted by a click, after the click has been answered.
+    Public Sub Pump()
+        If Len(mDue) = 0 Then Exit Sub
+        Dim id As String = mDue
+        mDue = ""
+        Select Case id
+            Case "menu.file.openProject"
+                Dim nc As New IaNativeCall
+                nc.Picker = "openProject"
+                nc.Title = "Open Project"
+                Dim answer As IaValue = Server.NativeCall(nc)
+                If answer.Kind = iaString Then
+                    If Len(answer.StrValue) > 0 Then Work.OpenFromMenu answer.StrValue
+                End If
+            Case "menu.file.closeProject"
+                Work.CloseFromMenu
+        End Select
+    End Sub
+
+    ' ---- the element tree -----------------------------------------------------------------------
+
+    Private Function EditorShown() As Boolean
+        Return Len(Work.EditorState().File) > 0
+    End Function
+
+    Public Function Root() As Long
+        Return HWindow
+    End Function
+
+    Public Function Node(ByVal h As Long) As IaNode
+        Dim n As New IaNode
+        n.Handle = h
+        Dim i As Long
+        Select Case h
+            Case HWindow
+                n.Id = "window"
+                n.Role = "window"
+                n.Name = "twinBASIC stand-in"
+                n.Bounds.SetTo 0, 0, 800, 600
+            Case HMenuBar
+                n.Id = "menuBar"
+                n.Role = "menuBar"
+                n.Bounds.SetTo 0, 0, 800, 20
+            Case HFile
+                n.Id = "menu.file"
+                n.Role = "menuItem"
+                n.Name = "File"
+                n.Text = "File"
+                n.Bounds.SetTo 0, 0, 40, 20
+                If mMenu = "file" Then n.States.Add "expanded"
+            Case HToolbar
+                n.Id = "toolbar"
+                n.Role = "toolbar"
+                n.Bounds.SetTo 0, 20, 800, 24
+            Case HBuild
+                n.Id = "toolbar.build"
+                n.Role = "button"
+                n.Name = "Build"
+                n.Bounds.SetTo 4, 22, 60, 20
+                n.Enabled = Work.Loaded
+                Set n.Properties = IaJson.NewObject()
+                n.Properties.SetMember "command", IaJson.NewString("tbBuild_Build")
+            Case HEditor
+                If Not EditorShown() Then Return Nothing
+                n.Id = "editor"
+                n.Role = "editor"
+                n.Name = Work.EditorState().File
+                n.Bounds.SetTo 200, 80, 600, 480
+            Case Else
+                If h = 0 Then Return Nothing
+                If h = mModal Then
+                    n.Id = "modal"
+                    n.Role = "panel"
+                    n.Bounds.SetTo 0, 0, 800, 600
+                    n.States.Add "modal"
+                ElseIf h = mDialog Then
+                    n.Id = "dialog.saveChanges"
+                    n.Role = "dialog"
+                    n.Name = "twinBASIC stand-in"
+                    n.Text = "Save the changes to " & Work.ProjectName & "?"
+                    n.Bounds.SetTo 250, 220, 300, 140
+                    n.States.Add "modal"
+                Else
+                    For i = 1 To 3
+                        If h = mButtons(i) Then
+                            n.Id = "dialog.saveChanges." & Choose(i, "save", "dontSave", "cancel")
+                            n.Role = "button"
+                            n.Name = Caption(i)
+                            n.Text = Caption(i)
+                            Set n.Bounds = ButtonBounds(i)
+                            Return n
+                        End If
+                    Next
+                    Return Nothing
+                End If
+        End Select
+        Return n
+    End Function
+
+    Public Function Children(ByVal h As Long) As Collection
+        Dim r As New Collection
+        Dim i As Long
+        Select Case h
+            Case HWindow
+                r.Add HMenuBar
+                r.Add HToolbar
+                If EditorShown() Then r.Add HEditor
+                If mModal <> 0 Then r.Add mModal
+            Case HMenuBar
+                r.Add HFile
+            Case HToolbar
+                r.Add HBuild
+            Case Else
+                If h = 0 Then Return r
+                If h = mModal Then
+                    r.Add mDialog
+                ElseIf h = mDialog Then
+                    For i = 1 To 3
+                        r.Add mButtons(i)
+                    Next
+                End If
+        End Select
+        Return r
+    End Function
+
+    Public Function Parent(ByVal h As Long) As Long
+        Dim i As Long
+        Select Case h
+            Case HMenuBar, HToolbar
+                Return HWindow
+            Case HEditor
+                If EditorShown() Then Return HWindow
+                Return 0
+            Case HFile
+                Return HMenuBar
+            Case HBuild
+                Return HToolbar
+            Case Else
+                If h = 0 Then Return 0
+                If h = mModal Then Return HWindow
+                If h = mDialog Then Return mModal
+                For i = 1 To 3
+                    If h = mButtons(i) Then Return mDialog
+                Next
+        End Select
+        Return 0
+    End Function
+
+    ' The innermost element at the point: the children are searched last first, as the last is
+    ' drawn on top.
+    Public Function HitTest(ByVal x As Double, ByVal y As Double) As Long
+        If x < 0 Or y < 0 Or x >= 800 Or y >= 600 Then Return 0
+        Return HitIn(HWindow, x, y)
+    End Function
+
+    Private Function HitIn(ByVal h As Long, ByVal x As Double, ByVal y As Double) As Long
+        Dim kids As Collection = Children(h)
+        Dim i As Long
+        Dim k As Long
+        Dim n As IaNode
+        For i = kids.Count To 1 Step -1
+            k = kids(i)
+            Set n = Node(k)
+            If Not n Is Nothing Then
+                If n.Bounds.HoldsPoint(x, y) Then Return HitIn(k, x, y)
+            End If
+        Next
+        Return h
+    End Function
+
+    Public Function Items(ByVal h As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        Return Nothing
+    End Function
+
+    ' ---- input --------------------------------------------------------------------------------
+
+    Public Sub Pointer(ByVal s As IaInputStep)
+        Dim hit As Long = HitTest(s.X, s.Y)
+        Dim it As IaMenuItem
+        Select Case s.Kind
+            Case "down"
+                mPressed = hit
+                mPressButton = s.Button
+                If s.Button = "left" Then
+                    If Len(mMenu) > 0 Then
+                        ' a press on an item waits for its release; anywhere else closes the menu
+                        If MenuItemAt(s.X, s.Y) Is Nothing Then
+                            CloseMenus
+                            mPressed = 0
+                        End If
+                    ElseIf hit = HFile Then
+                        OpenMenu "file"
+                        mPressed = 0
+                    End If
+                End If
+                s.Done hit
+                Exit Sub
+            Case "up"
+                If s.Button = "left" Then
+                    If Len(mMenu) > 0 Then
+                        Set it = MenuItemAt(s.X, s.Y)
+                        If Not it Is Nothing Then
+                            If it.Enabled Then
+                                CloseMenus
+                                If Len(it.Id) > 0 And Left$(it.Id, 15) <> "editor.context." Then mDue = it.Id
+                            End If
+                        End If
+                    ElseIf mDialog <> 0 Then
+                        Dim i As Long
+                        For i = 1 To 3
+                            If hit = mButtons(i) And mPressed = hit Then
+                                AnswerPrompt Caption(i)
+                                Exit For
+                            End If
+                        Next
+                    ElseIf hit = HBuild And mPressed = HBuild And Work.Loaded Then
+                        Build.StartFromButton
+                    End If
+                ElseIf s.Button = "right" And mPressButton = "right" Then
+                    If mDialog = 0 And hit = HEditor Then
+                        mMenuX = s.X
+                        mMenuY = s.Y
+                        CloseMenus
+                        OpenMenu "context"
+                    End If
+                End If
+                mPressed = 0
+                mPressButton = ""
+        End Select
+        s.Done
+    End Sub
+
+    Public Sub Key(ByVal s As IaInputStep)
+        If s.Kind = "down" And s.Key = "Escape" Then
+            If Len(mMenu) > 0 Then
+                CloseMenus
+            ElseIf mDialog <> 0 Then
+                AnswerPrompt ""
+            End If
+        End If
+        s.Done
+    End Sub
+
+    Public Sub ScrollIntoView(ByVal s As IaInputStep)
+        ' every element is in view whole
+        s.Done
+    End Sub
+End Class

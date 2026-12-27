@@ -101,7 +101,7 @@ Module ProjectTests
         Request "project.close", "{""discard"":true}", 6
         Request "project.saveAs", "{""path"":""C:\\p\\Copy.twinproj""}", 7
         Assert.Strict.AreEqual "busy", Kit.LastCode()
-        Assert.Strict.AreEqual "new Standard EXE Hello C:\p" & vbLf & "export C:\out" & vbLf & "settings {""a"":1}" & vbLf & "close True", _
+        Assert.Strict.AreEqual "new Standard EXE Hello C:\p" & vbLf & "export C:\out" & vbLf & "settings {""a"":1}" & vbLf & "close discard", _
             Kit.ProjectFake.TakeLog()
     End Sub
 
@@ -118,6 +118,18 @@ Module ProjectTests
         Kit.ProjectFake.TakeLog
         Request "project.import", "{""path"":""C:\\vb\\Old.vbp""}", 2
         Assert.Strict.AreEqual "import C:\vb\Old.vbp", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Close_DiscardGivesTheAnswerAndItsAbsenceAsksTheClient()
+        Kit.BeginProject
+        Request "project.close", "{}", 1
+        Kit.ProjectFake.Op("project.close").Complete
+        Request "project.close", "{""discard"":false}", 2
+        Kit.ProjectFake.Op("project.close").Complete
+        Request "project.close", "{""discard"":true}", 3
+        Kit.ProjectFake.Op("project.close").Complete
+        Assert.Strict.AreEqual "close ask" & vbLf & "close save" & vbLf & "close discard", Kit.ProjectFake.TakeLog()
     End Sub
 
     [TestCase]

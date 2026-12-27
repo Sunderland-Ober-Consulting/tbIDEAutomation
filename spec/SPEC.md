@@ -594,6 +594,12 @@ still. `layout.show` and `layout.hide` answer the panel's `bounds` then, null wh
 | `explorer.expand {path}` **A**, `explorer.collapse {path}` **A**, `explorer.select {paths}` **A**, `explorer.reveal {path}` **A** | `{ bounds }` |
 | `explorer.setMode {mode}` **A**, `explorer.setFilter {text}` **A** | `{}` |
 
+`project.close` with `discard` answers the save prompt of a project with changes itself: `true`
+discards them, `false` saves them, and no prompt is shown. Without `discard` the IDE shows its
+prompt as a dialog, which the client answers through the dialog domain (section 5.5); the
+request answers once the project has closed, and is `refused` when the prompt is cancelled. A
+project with no changes closes with no prompt.
+
 | event | params |
 |---|---|
 | `project.opening` | `{path, source: "commandLine" | "menu" | "recent" | "startPage" | "dragDrop" | "api"}` |

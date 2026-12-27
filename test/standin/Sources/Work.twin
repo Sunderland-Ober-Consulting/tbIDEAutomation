@@ -31,6 +31,7 @@ Class StandinWork
     Public Server As IaServer
     Public Compiler As StandinCompiler
     Public Hooks As StandinHooks
+    Public Screen As StandinScreen
 
     ' The project: its folder as the client gave it ("" when none is open), its name and id.
     Private mPath As String
@@ -41,6 +42,9 @@ Class StandinWork
     Private mFiles As New Collection
     Private mDirty As Boolean
     Private mTrace As Boolean
+    ' The save prompt is up, and the close that waits for it (Nothing for one from the menu).
+    Private mPromptShown As Boolean
+    Private mPromptOp As IaOperation
     ' The open the client holds under projectOpens "hold", and its operation (Nothing for one
     ' from the command line).
     Private mPendingPath As String
@@ -177,13 +181,66 @@ Class StandinWork
         End If
     End Sub
 
-    Public Sub CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+    ' discard's answer, or the save prompt (Screen.twin) for a project with changes when discard
+    ' is not given: the close waits for the client to answer it.
+    Public Sub CloseProject(ByVal answer As IaCloseAnswer, ByVal op As IaOperation)
+        If answer = iaCloseAsk And mDirty Then
+            If Not mPromptOp Is Nothing Or mPromptShown Then
+                op.Fail IaWire.ErrRefused, "the save prompt is up already"
+                Exit Sub
+            End If
+            Set mPromptOp = op
+            mPromptShown = True
+            Screen.ShowSavePrompt
+            Exit Sub
+        End If
         Dim why As String
-        If Not CloseNow(discard, why) Then
+        If Not CloseNow(answer = iaCloseDiscard, why) Then
             op.Fail IaWire.ErrRefused, why
             Exit Sub
         End If
         op.Complete
+    End Sub
+
+    ' The save prompt was answered with the caption pressed: "Save", "Don't Save", or "" for
+    ' Cancel, which leaves the project open.
+    Public Sub SavePromptAnswered(ByVal pressed As String)
+        Dim op As IaOperation = mPromptOp
+        Set mPromptOp = Nothing
+        mPromptShown = False
+        Dim why As String
+        If Len(pressed) = 0 Then
+            If Not op Is Nothing Then op.Fail IaWire.ErrRefused, "the save prompt was cancelled"
+            Exit Sub
+        End If
+        If Not CloseNow(pressed = "Don't Save", why) Then
+            If Not op Is Nothing Then op.Fail IaWire.ErrRefused, why
+            Exit Sub
+        End If
+        If Not op Is Nothing Then op.Complete
+    End Sub
+
+    ' File > Close Project: as project.close {}, with no request to answer.
+    Public Sub CloseFromMenu()
+        If Len(mPath) = 0 Then Exit Sub
+        If mDirty Then
+            If mPromptShown Then Exit Sub
+            mPromptShown = True
+            Screen.ShowSavePrompt
+            Exit Sub
+        End If
+        Dim why As String
+        CloseNow False, why
+    End Sub
+
+    ' File > Open Project..., with the path the picker gave.
+    Public Sub OpenFromMenu(ByVal path As String)
+        If Server.Projects.Opening(path, "menu") Then
+            OpenNow path, Nothing
+        Else
+            mPendingPath = path
+            Set mPendingOp = Nothing
+        End If
     End Sub
 
     Public Sub NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
