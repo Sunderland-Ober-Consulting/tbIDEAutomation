@@ -864,7 +864,12 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 - **Raster.** The layout is at scale 1 and the pixels at `scale`; the drawing is software
   rasterisation with grey-level antialiasing, so two captures of a still state are identical.
   `background: "transparent"` (capability `capture.alpha`) draws only `keep` (and their subtrees) on alpha 0; `exclude` hides
-  subtrees; a colour string draws on that colour. `theme` switches for the capture and back. A
+  subtrees; a colour string draws on that colour. A colour is `#rgb`, `#rrggbb` or `#rrggbbaa`,
+  in hexadecimal digits of either case; anything else is `invalidParams`. A colour whose alpha is
+  below `ff` needs `capture.alpha`, as `"transparent"` does: without it, the capture is
+  `unsupported`. `keep` is given only with `background: "transparent"`; with any other
+  background it is `invalidParams`. A picture is at most 16384 pixels a side: a target and a
+  `scale` that would make a larger one are `invalidParams`. `theme` switches for the capture and back. A
   `webContent` node in the target is composited from the browser's pixels. A child window of the
   IDE's own in the target (a WebView2) is composited in under capability `capture.childWindows`;
   without it, the area is drawn as the framework sees it. `requireIdle` fails
@@ -1022,7 +1027,12 @@ which a fixed clock does not fix, since it is a difference of two readings.
 
 `forbidden` is a list of literals or `/regex/` strings; a capture whose drawn text matches one
 fails with `forbidden`, naming the pattern and the text, before any pixel is returned. The
-views are not checked.
+views are not checked. A literal matches a run of drawn text that holds it, case included.
+
+A capture is never answered with its drawn text unchecked. An IDE that cannot check a `/regex/`
+pattern (one that does not list `substitutions`) refuses every capture while such a pattern is
+set, with `unsupported` and `capability: "substitutions"`, before it draws. An IDE that cannot
+tell which text a capture drew refuses that capture with `refused` while any pattern is set.
 
 ## 10. Capabilities and versioning
 
