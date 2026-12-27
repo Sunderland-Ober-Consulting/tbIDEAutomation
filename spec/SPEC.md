@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-26, protocol version 1.0; every owner decision taken.** A member
+**Status: draft 4, 2026-12-27, protocol version 1.0; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -69,10 +69,12 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 
 - **One JSON object per line**, UTF-8, ended by `\n` (a `\r` before it is allowed), each way.
   A line is at most 64 MB. A line that is not a JSON object, or a longer line, ends the
-  connection: what follows it cannot be trusted. The IDE then acts as when the client leaves
-  (section 1's exit code 1 under `onDisconnect: "exit"`). An unknown member is ignored.
-- **Request** `{"id": any, "method": string, "params"?: object}`. `id` is any JSON value the
-  client chooses and is returned as written.
+  connection: what follows it cannot be trusted. The IDE answers it
+  `{"id": null, "error": {"code": "badLine", ...}}`, answers nothing read after it, closes the
+  connection, and then acts as when the client leaves (section 1's exit code 1 under
+  `onDisconnect: "exit"`). An unknown member is ignored.
+- **Request** `{"id": any, "method": string, "params"?: object}`. `id` is any JSON value but
+  `null` that the client chooses, and is returned as written; `null` is the id of `badLine`.
 - **Answer** `{"id": any, "result": object}` or
   `{"id": any, "error": {"code": string, "message": string, "data"?: object}}`. Answers may come
   out of order.
@@ -99,8 +101,9 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 - **Time limits.** Every request has `timeout`. A request not finished by then is answered
   `timeout`, with `data: {state: <the ide view>}`. A wait whose result can say that what it
   waited for did not come (`wait.idle`, `wait.change`, `wait.event`, `element.wait`,
-  `console.wait`) is answered with that result at its timeout instead. A request that waits on the UI thread while it
-  is blocked is still answered within its limit.
+  `console.wait`) is answered with that result at its timeout instead. When the UI thread does
+  not respond at a request's timeout, the request is answered `timeout`, these waits included:
+  `data.state` then has `responsive: false`.
 - **Large payloads.** Pictures and the SVG go as `base64` or `string` members of ordinary
   answers; there is no binary frame.
 
@@ -108,6 +111,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 
 | code | meaning | `data` |
 |---|---|---|
+| `badLine` | the line is not a JSON object, or is over 64 MB; the connection closes (section 2) | |
 | `invalidParams` | a member missing, of the wrong type or out of range | `{member}` |
 | `unknownMethod` | a method this protocol does not have | |
 | `unsupported` | a method or feature this implementation does not serve (not in `capabilities`) | `{capability}` |
@@ -286,7 +290,8 @@ Node = { handle, id: string, role: Role, name: string, text: string, bounds: Rec
 Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuItem" | "tab" |
        "tabStrip" | "list" | "listItem" | "tree" | "treeItem" | "editor" | "textBox" | "checkBox" |
        "comboBox" | "dialog" | "statusBar" | "statusField" | "splitter" | "scrollBar" | "tooltip" |
-       "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "custom"
+       "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "caret" |
+       "custom"
 Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
              within?: Handle, visibleFirst?: boolean, nth?: int, last?: boolean }
 Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
@@ -302,6 +307,8 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   stable within a session. The command a control runs, where there is one, is
   `properties.command` (`tbBuild_Build`), never part of the id. An add-in's element keeps the id
   the add-in gave it, prefixed by its tool window's id and a slash.
+- **The editor's caret** is an element of role `caret`, a child of its editor, so that a
+  selector can name it (`wait.idle`'s `except`).
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
   `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`.
 - **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's
@@ -432,8 +439,10 @@ win, and releases them after, in reverse. `input.key` `down` presses the modifie
 MenuItem = { text, enabled, checked?: boolean, keys?: string, submenu: boolean, separator: boolean, bounds: Rect | null, id?: string, command?: string }
 ```
 
-`path` names items by their `text`, with the white space at both ends removed, case included;
-a separator matches no name. `path[0]` is an item of the menu bar, and each later name is an
+`path` names items by their `text`, compared without regard to case, once the white space at
+both ends and every mnemonic marker are removed from both: a single `&` is removed and `&&`
+stands for one `&`, so `File` matches `&File` and `Save && Close` matches `Save & Close`. A
+separator matches no name. `path[0]` is an item of the menu bar, and each later name is an
 item of the menu the one before opened. `menu.open` and `menu.invoke` first close every open
 menu, as `menu.close` does. Each item is moved onto at the centre of its `bounds`; the bar item
 is pressed and released there with the left button, and the last item of `menu.invoke` is
@@ -481,9 +490,9 @@ Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPa
 | `dialog.closed` | `{handle, answer?: string | string[]}` |
 | `notification.shown` | `{handle, text}` |
 
-A native call the IDE makes on its UI thread (a picker, a message box) blocks that thread until
-answered; `dialog.opened` is raised for it and `dialog.answer` answers it, the channel being
-served from another thread (section 7). An unanswered native call is cancelled after its
+A native call the IDE makes on its UI thread (a picker, a message box) holds that thread until
+answered; the thread takes the queue while it waits (section 7, rule 2), so `dialog.opened` is
+raised for it, `dialog.answer` answers it and waits get their own results. An unanswered native call is cancelled after its
 `timeout` (the IDE's default 60 s) and `dialog.closed {answer: ""}` says so.
 
 `dialog.list` lists the IDE's own dialogs bottom to top, and above them the native calls
@@ -807,8 +816,8 @@ Moving and sizing a control, the context menus and the toolbox are operated by `
 
 | request | result |
 |---|---|
-| `wait.idle {for?: Condition[], quietMs?: int, timeout?}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
-| `wait.change {view: string, from: Version, quietMs?: int, timeout?}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long |
+| `wait.idle {for?: Condition[], quietMs?: int, except?: Selector[], timeout?}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
+| `wait.change {view: string, from: Version, quietMs?: int, except?: Selector[], timeout?}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long; with `except`, a change that alters only what the excepted elements show is not counted |
 | `wait.event {event: string, timeout?}` | `{ event, params } | { timedOut: true }` |
 | `wait.frames {count: int, timeout?}` | `{ frame }` after `count` frames presented |
 
@@ -816,7 +825,10 @@ Moving and sizing a control, the context menus and the toolbox are operated by `
 Condition = "ui" | "compiler" | "debugger" | "io" | "editor" | "licence" | "unlocked" | "all"
 ```
 
-Section 6 defines each condition.
+Section 6 defines each condition. `except` names the elements whose own changes a wait ignores,
+such as the editor's caret or a clock in the status bar: each selector stands for every element
+it matches, as `element.find {all: true}`, matched again whenever the wait looks, and one that
+matches nothing excepts nothing.
 
 | event | params |
 |---|---|
@@ -907,7 +919,7 @@ Served only in automation mode, listed in `capabilities` as `test.<name>`.
 
 | condition | holds when |
 |---|---|
-| `ui` | the input queue is empty; no layout is dirty; no paint is pending; no animation or transition is running; no deferred UI work is queued; the frame counter has not advanced in `quietMs`; no tooltip is appearing or fading |
+| `ui` | the input queue is empty; no layout is dirty; no paint is pending; no animation or transition is running; no deferred UI work is queued; the frame counter has not advanced in `quietMs`; no tooltip is appearing or fading. With `except`, a frame whose changed area lies wholly within the bounds of excepted elements, and the layout, paint, animation and deferred work that produce only such a frame, do not break the condition |
 | `compiler` | the compiler is running (not `down`, not `safeMode`: either ends the wait at once with `idle: false` and `pending: ["compiler"]`, and `compiler.get` says which); no compile is in flight; the last `compile.ended` is at least 300 ms old; no restart is in progress |
 | `debugger` | not between a run, continue, step or break request and its stop or end; the call stack and variables are populated when paused |
 | `io` | no project load, save, import or export in progress; the file tree is complete |
@@ -924,17 +936,19 @@ The rule an implementation is most likely to get wrong, so it is stated on its o
 
 1. **The channel is served off the UI thread.** A thread reads lines and a thread writes them;
    neither runs UI code. A request that needs the UI is posted to the UI thread's queue and
-   taken there; one that does not (`ide.get`, `dialog.list`, `registry.read`, `wait.*`,
-   `console.lines`, `element.describe` of a cached node, `subscribe`) is answered from the
-   channel's thread against the implementation's own model, which the UI thread keeps current.
+   taken there. `ide.get` is answered from the channel's thread, from a copy of the ide view
+   that the UI thread publishes. An implementation may answer any other request that needs no
+   UI code from the channel's thread too. A wait is never answered with a result while the UI
+   thread does not respond: a model that the UI thread keeps current is not current then.
 2. **The UI thread takes the queue inside every loop it runs**, its main message loop and any
    nested loop a modal dialog, a menu or a drag runs. So `dialog.answer`, `menu.items`,
    `input.*` and `capture.*` work while a modal dialog is up, and a native call the IDE makes
    (a message box, a picker) is answered from the queue (section 5.5). In-window modal layers
    with no nested loop are the simpler design and the one recommended.
 3. **A blocked UI thread blocks no answer.** When the UI thread does not take the queue within a
-   request's `timeout`, the request is answered `timeout` with `data.state`, and `ide.get`
-   reports `responsive: false`. Nothing on the channel waits without a limit.
+   request's `timeout`, the request is answered `timeout` with `data.state`, a wait that answers
+   its own result at its timeout (section 2) included, and `ide.get` reports
+   `responsive: false`. Nothing on the channel waits without a limit.
 4. **No window is shown that the client cannot answer**: every message box, picker and prompt,
    the IDE's own or the operating system's, goes through the dialog model.
 5. **The UI thread takes at most a bounded slice of channel work per turn** (50 ms, as tblaunch

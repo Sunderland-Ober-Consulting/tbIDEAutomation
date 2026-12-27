@@ -104,7 +104,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   21). A stand-in compiler serves Wayne's own testing, and lets a launcher stand between the IDE
   and its compiler.
 - **Every recommendation of `spec/DESIGN.md` section 13, decisions 1 to 19, was taken**, with the
-  changes above. Decision 20 was taken on 2026-12-26, as the split above says.
+  changes above. Decision 20 was taken on 2026-12-26, as the split above says. Decisions 22 to
+  25 (a wait on an unresponsive UI thread answers `timeout`; a bad line is answered `badLine`
+  before the close; menu paths ignore case and `&`; `except` for `wait.idle` and `wait.change`)
+  were taken on 2026-12-27.
 - **The specification is not published, and does not go to Wayne, until both hold**: the
   implementation on the current IDE runs, and the documentation's tools operate the IDE through the
   protocol alone, with no CDP left. Then it becomes public and properly documented.

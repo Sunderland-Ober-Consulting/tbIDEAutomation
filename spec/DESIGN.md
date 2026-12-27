@@ -344,7 +344,7 @@ trivial to write and read in twinBASIC and Node, and readable in a log. The cost
 pictures (a 2x capture of a 1600 by 1000 window is a 1 to 3 MB PNG, 1.3 to 4 MB in base64) and a
 line scan over multi-megabyte lines, neither of which matters at the tools' rates (a few
 captures a second at most). Rules: a line is at most 64 MB; a line that is not a JSON object
-ends the connection (what follows cannot be trusted); unknown members are ignored. Length
+is answered `badLine` (id `null`) and ends the connection (what follows cannot be trusted); unknown members are ignored. Length
 prefixes stay the fallback if a measurement ever shows the scan to matter.
 
 ### Envelopes
@@ -697,8 +697,8 @@ The contract for the Skia IDE:
 1. **The channel is served off the UI thread**: a reader thread takes lines, a writer thread
    writes them, and requests that need the UI are posted to it and taken in its message loop
    (tblaunch's `Control` module does exactly this, bounded to 50 ms of channel work per turn).
-   Reads of the model that need no UI thread (a cached view, `wait.idle`'s state) are answered
-   from the channel's thread.
+   `ide.get` is answered from the channel's thread, from a copy of the ide view the UI thread
+   publishes; other reads may be (decision 22).
 2. **A nested modal loop still serves the queue.** If the framework runs a nested message loop
    for a modal dialog, that loop dispatches the channel's posted work too. In-window modal
    layers with no nested loop are the better design and the one to recommend to Wayne.
@@ -718,7 +718,8 @@ The contract for the Skia IDE:
    would deadlock the thread that must deliver the answer. Unanswered after a limit, the dialog
    is cancelled and the event says so.
 5. **Every request is answered within its limit**, with `timeout` and the IDE's state, so a
-   client never hangs on a wedged IDE; and `ide.state` is answered from the channel's thread even
+   client never hangs on a wedged IDE; a wait included, since nothing can tell truthfully
+   whether the UI is idle while its thread does not respond (decision 22); and `ide.state` is answered from the channel's thread even
    when the UI thread is not responding, so the client can tell "busy" from "dead".
 
 ## 10. What is in the API, and what stays out
@@ -1100,7 +1101,7 @@ there holds the library's version (`IaLibraryVersion`), apart from the protocol'
 ## 13. Decisions for the owner
 
 Each with the recommendation above. **All taken on 2026-12-25 as recommended, except 4, 7, 9
-and 14, changed as each says; the owner took 21, added later the same day, and 20, with changes, on 2026-12-26** (recorded in this repository's `WIP.md`, "Decisions"). The
+and 14, changed as each says; the owner took 21, added later the same day, and 20, with changes, on 2026-12-26, and 22 to 25 on 2026-12-27** (recorded in this repository's `WIP.md`, "Decisions"). The
 ones marked **asks the launcher session** need that session's work and so the owner's word to it
 (any change to tblaunch is made by that session, never by us).
 
@@ -1182,6 +1183,34 @@ ones marked **asks the launcher session** need that session's work and so the ow
     one request with `compiler.launch`, and the IDE then starts that compiler itself, so a test
     can replace the main compiler and keep the real one beside it, or the other way round
     (owner, 2026-12-26).
+
+22. **A wait while the UI thread does not respond is answered `timeout`**, with `data.state`
+    and `responsive: false`, like any other request (`SPEC.md` sections 2 and 7). **Taken
+    (owner, 2026-12-27).** The `ui` condition is about the UI thread's own queue, and nothing
+    can evaluate it truthfully while that thread is away. Two alternatives were weighed. In the
+    first, the channel's thread answers each wait's negative result itself; it cannot know
+    `frame`, the true `pending` list, or the version of a view whose `wait.change` the UI thread
+    never took. In the second, the channel's thread evaluates the waits on a model that the UI
+    thread publishes; that model is stale while the thread is blocked and could answer
+    `idle: true` for a hung IDE. So only `ide.get` must be served off the UI thread. A pending
+    native call is not a blocked thread, since the thread takes the queue while it waits.
+23. **A bad line is answered before the connection closes**:
+    `{"id": null, "error": {"code": "badLine"}}`, then nothing more is answered, and the IDE
+    acts as when the client leaves (`SPEC.md` section 2). **Taken (owner, 2026-12-27).** The
+    client learns why the connection ended. A bad line may carry no readable id, so the answer's
+    id is `null`, as JSON-RPC answers a parse error, and a client never uses `null` as an id.
+    The library's channel thread checks each line's JSON syntax in full, so that a line whose
+    braces balance but which is not JSON (`{"id":}`) is caught before any later line is answered.
+24. **Menu paths ignore case and mnemonic markers** (`SPEC.md` section 5.4): `File` matches
+    `&File`, `&&` standing for one `&`. **Taken (owner, 2026-12-27).** A client names an item as
+    a person reads it. `waitMs` (5000) and the errors stay as specified.
+25. **`wait.idle` and `wait.change` take `except: Selector[]`**, the elements whose own changes
+    the wait ignores, such as the editor's caret or a clock (`SPEC.md` sections 5.15 and 6).
+    **Taken (owner, 2026-12-27).** `configure.quiet` stops the caret's blink but not a caret
+    that moves as text arrives, nor a clock, nor an add-in's own animated widget; selectors
+    reach all of them. The caret becomes an element (role `caret`). A `ui` frame breaks the
+    condition unless its changed area lies wholly within excepted elements. Captures take no
+    `except`.
 
 ## 14. Open questions, for the lead and for Wayne
 
