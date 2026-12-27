@@ -3,7 +3,7 @@
 	"project.appTitle": "Standin",
 	"project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
 	"project.buildType": "Standard EXE",
-	"project.description": "A stand-in IDE over tbIDEAutomation, with a backend that serves the lifecycle alone: what the conformance suite runs against to test itself. tblaunch build test/standin; the library's sources included by tBLaunch.json.",
+	"project.description": "A stand-in IDE over tbIDEAutomation, with a backend that serves the lifecycle, the registry tree, and a project and an editor held in memory: what the conformance suite runs against to test itself. tblaunch build test/standin; the library's sources included by tBLaunch.json.",
 	"project.exportPathIsV2": true,
 	"project.id": "{1E16B3D7-696B-4348-ABC6-1899B2A1DA97}",
 	"project.name": "Standin",

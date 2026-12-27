@@ -1,0 +1,900 @@
+' The stand-in's project and editor (SPEC.md sections 5.7 and 5.8), behind StandinBackend's
+' IaProjectModel and IaEditorModel.
+'
+' A project is a folder as tblaunch unpacks one: a Settings file of JSON and Sources\*.twin. The
+' stand-in reads it whole when it opens it, holds every file's text in memory, and writes the
+' texts back on a save. Its file paths are /<project.name>/Sources/<file>. It draws nothing: the
+' explorer's rows and the tabs have bounds of a fixed layout, a row 20 px high from y 40, a tab
+' 100 px wide from x 200. It has no compiler: every edit is acknowledged at once, and the
+' language requests answer nothing found.
+
+' A file of the project, as the stand-in holds it.
+[COMCreatable(False)]
+Class StandinFile
+    Public IdePath As String
+    Public DiskPath As String
+    Public Name As String
+    Public Text As String
+    Public Version As LongLong
+    ' The highest version given so far: an edit after an undo takes the next one.
+    Public LastVersion As LongLong
+    ' Each version's text: Array(version, text).
+    Public History As New Collection
+    Public Dirty As Boolean
+End Class
+
+[COMCreatable(False)]
+Class StandinWork
+    Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path As LongPtr) As Long
+
+    Public Server As IaServer
+
+    ' The project: its folder as the client gave it ("" when none is open), its name and id.
+    Private mPath As String
+    Private mName As String
+    Private mId As String
+    Private mSettings As IaValue
+    Private mSettingsDirty As Boolean
+    Private mFiles As New Collection
+    Private mDirty As Boolean
+    Private mTrace As Boolean
+    ' The open the client holds under projectOpens "hold", and its operation (Nothing for one
+    ' from the command line).
+    Private mPendingPath As String
+    Private mPendingOp As IaOperation
+    ' The explorer.
+    Private mMode As String
+    Private mFilter As String
+    Private mSelected As New Collection
+    Private mExpanded As Boolean
+    ' The editor: the active file's path ("" for none), the cursor, the selection, the tabs as
+    ' Array(handle, path), and the files of the tabs closed lately, the latest first.
+    Private mActive As String
+    Private mLine As Long
+    Private mColumn As Long
+    Private mSelection As IaRange
+    Private mTabs As New Collection
+    Private mNextHandle As Long
+    Private mRecent As New Collection
+
+    Private Sub Class_Initialize()
+        mMode = "object"
+        mNextHandle = 100
+    End Sub
+
+    ' ---- the project --------------------------------------------------------------------------
+
+    ' The project of the command line, once configure has been answered.
+    Public Sub StartOpen(ByVal path As String)
+        If Len(path) = 0 Then Exit Sub
+        If Server.Projects.Opening(path, "commandLine") Then
+            OpenNow path, Nothing
+        Else
+            mPendingPath = path
+            Set mPendingOp = Nothing
+        End If
+    End Sub
+
+    Public Function State() As IaProjectState
+        Dim s As New IaProjectState
+        s.Path = mPath
+        s.Id = mId
+        s.Loaded = Len(mPath) > 0
+        s.Dirty = mDirty
+        s.TraceMode = mTrace
+        #If Win64 Then
+            s.Target = "win64"
+        #Else
+            s.Target = "win32"
+        #End If
+        Return s
+    End Function
+
+    Public Function Settings() As IaValue
+        Return mSettings
+    End Function
+
+    Private Property Get SourcesPath() As String
+        Return "/" & mName & "/Sources"
+    End Property
+
+    Public Function Files(ByVal folder As String) As Collection
+        Dim c As New Collection
+        Dim pf As IaProjectFile
+        If Len(folder) = 0 Then
+            Set pf = New IaProjectFile
+            pf.Path = SourcesPath
+            pf.Name = "Sources"
+            pf.FileType = "folder"
+            c.Add pf
+        ElseIf StrComp(folder, SourcesPath, vbBinaryCompare) <> 0 Then
+            Return Nothing
+        End If
+        Dim f As StandinFile
+        For Each f In mFiles
+            Set pf = New IaProjectFile
+            pf.Path = f.IdePath
+            pf.Name = f.Name
+            pf.FileType = "twin"
+            c.Add pf
+        Next
+        Return c
+    End Function
+
+    Public Function ReadFile(ByVal path As String, ByRef text As String) As Boolean
+        Dim f As StandinFile = FileOf(path)
+        If f Is Nothing Then Return False
+        text = f.Text
+        Return True
+    End Function
+
+    Public Sub SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
+        Set mSettings = settings
+        mSettingsDirty = True
+        MarkDirty
+        op.Complete
+    End Sub
+
+    Public Sub OpenProject(ByVal path As String, ByVal op As IaOperation)
+        If Server.Projects.Opening(path, "api") Then
+            OpenNow path, op
+        Else
+            mPendingPath = path
+            Set mPendingOp = op
+        End If
+    End Sub
+
+    Public Sub OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+        Dim op As IaOperation
+        If StrComp(path, mPendingPath, vbBinaryCompare) = 0 Then Set op = mPendingOp
+        mPendingPath = ""
+        Set mPendingOp = Nothing
+        If proceed Then
+            OpenNow path, op
+        ElseIf Not op Is Nothing Then
+            op.Fail IaWire.ErrRefused, "the client cancelled the open of " & path
+        End If
+    End Sub
+
+    Public Sub CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+        Dim why As String
+        If Not CloseNow(discard, why) Then
+            op.Fail IaWire.ErrRefused, why
+            Exit Sub
+        End If
+        op.Complete
+    End Sub
+
+    Public Sub NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
+        Dim where As String = Trailless(folder) & "\" & projectName
+        If Exists(where) Then
+            op.Fail IaWire.ErrRefused, where & " exists already"
+            Exit Sub
+        End If
+        Dim s As IaValue = IaJson.NewObject()
+        s.SetMember "project.name", IaJson.NewString(projectName)
+        s.SetMember "project.buildType", IaJson.NewString(template)
+        On Error GoTo Failed
+        MkDir where
+        MkDir where & "\Sources"
+        WriteText where & "\Settings", IaJson.Serialize(s)
+        WriteText where & "\Sources\Main.twin", "Module Main" & vbCrLf & "End Module" & vbCrLf
+        On Error GoTo 0
+        op.Path = where
+        OpenProject where, op
+        Exit Sub
+    Failed:
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        op.Fail IaWire.ErrRefused, "the stand-in could not make " & where & ": " & message
+    End Sub
+
+    Public Sub SaveAll(ByVal op As IaOperation)
+        Dim why As String
+        If Not SaveNow(why) Then
+            op.Fail IaWire.ErrRefused, why
+            Exit Sub
+        End If
+        op.Complete
+    End Sub
+
+    Public Sub ExportProject(ByVal folder As String, ByVal op As IaOperation)
+        Dim where As String = Trailless(folder)
+        Dim written As New Collection
+        Dim f As StandinFile
+        On Error GoTo Failed
+        If Not Exists(where) Then MkDir where
+        For Each f In mFiles
+            WriteText where & "\" & f.Name, f.Text
+            written.Add where & "\" & f.Name
+        Next
+        On Error GoTo 0
+        Set op.Strings = written
+        op.Complete
+        Exit Sub
+    Failed:
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        op.Fail IaWire.ErrRefused, "the stand-in could not write into " & where & ": " & message
+    End Sub
+
+    Public Sub SetTraceMode(ByVal turnOn As Boolean, ByVal op As IaOperation)
+        mTrace = turnOn
+        Server.Changed "project.get"
+        op.Complete
+    End Sub
+
+    Private Sub OpenNow(ByVal path As String, ByVal op As IaOperation)
+        Dim why As String
+        If Len(mPath) > 0 Then
+            If Not CloseNow(False, why) Then
+                If Not op Is Nothing Then op.Fail IaWire.ErrRefused, why
+                Exit Sub
+            End If
+        End If
+        If Not Load(path, why) Then
+            If Not op Is Nothing Then op.Fail IaWire.ErrRefused, why
+            Exit Sub
+        End If
+        Server.Changed "explorer.get"
+        Server.Projects.Opened mPath
+        If Not op Is Nothing Then op.Complete
+    End Sub
+
+    ' Reads the project folder: Settings and Sources\*.twin.
+    Private Function Load(ByVal path As String, ByRef why As String) As Boolean
+        Dim where As String = Trailless(path)
+        If Not Exists(where & "\Settings") Then
+            why = "the stand-in opens a project folder with a Settings file, and " & path & " is not one"
+            Return False
+        End If
+        Dim s As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(ReadText(where & "\Settings"), s, problem) Then
+            why = "the project's Settings are not JSON: " & problem
+            Return False
+        End If
+        If s.Kind <> iaObject Then
+            why = "the project's Settings are not a JSON object"
+            Return False
+        End If
+        Dim nm As String = VBA.Mid$(where, InStrRev(where, "\") + 1)
+        Dim nv As IaValue = s.Member("project.name")
+        If Not nv Is Nothing Then
+            If nv.Kind = iaString And Len(nv.StrValue) > 0 Then nm = nv.StrValue
+        End If
+        Dim id As String
+        Dim iv As IaValue = s.Member("project.id")
+        If Not iv Is Nothing Then
+            If iv.Kind = iaString Then id = iv.StrValue
+        End If
+        Dim files As New Collection
+        Dim names As New Collection
+        Dim f As StandinFile
+        Dim n As String = Dir$(where & "\Sources\*.twin")
+        Do While Len(n) > 0
+            names.Add n
+            n = Dir$()
+        Loop
+        Dim v As Variant
+        For Each v In names
+            Set f = New StandinFile
+            f.Name = v
+            f.DiskPath = where & "\Sources\" & v
+            f.IdePath = "/" & nm & "/Sources/" & v
+            f.Text = ReadText(f.DiskPath)
+            f.Version = 1
+            f.LastVersion = 1
+            f.History.Add Array(CLngLng(1), f.Text)
+            files.Add f
+        Next
+        mPath = path
+        mName = nm
+        mId = id
+        Set mSettings = s
+        mSettingsDirty = False
+        Set mFiles = files
+        mDirty = False
+        mTrace = False
+        mExpanded = False
+        mFilter = ""
+        Set mSelected = New Collection
+        Return True
+    End Function
+
+    ' Closes the project: saves it first unless discard.
+    Private Function CloseNow(ByVal discard As Boolean, ByRef why As String) As Boolean
+        If Not discard And mDirty Then
+            If Not SaveNow(why) Then Return False
+        End If
+        Dim old As String = mPath
+        Dim hadTabs As Boolean = mTabs.Count > 0
+        mPath = ""
+        mName = ""
+        mId = ""
+        Set mSettings = Nothing
+        Set mFiles = New Collection
+        mDirty = False
+        mTrace = False
+        Set mSelected = New Collection
+        mActive = ""
+        Set mSelection = Nothing
+        Set mTabs = New Collection
+        Set mRecent = New Collection
+        Server.Changed "explorer.get"
+        Server.Changed "editor.get"
+        If hadTabs Then Server.Editors.TabsChanged
+        Server.Projects.Closed old
+        Return True
+    End Function
+
+    Private Function SaveNow(ByRef why As String) As Boolean
+        Dim written As New Collection
+        Dim f As StandinFile
+        Dim where As String = Trailless(mPath)
+        On Error GoTo Failed
+        If mSettingsDirty Then
+            WriteText where & "\Settings", IaJson.Serialize(mSettings)
+            written.Add where & "\Settings"
+            mSettingsDirty = False
+        End If
+        For Each f In mFiles
+            If f.Dirty Then
+                WriteText f.DiskPath, f.Text
+                written.Add f.DiskPath
+                f.Dirty = False
+            End If
+        Next
+        On Error GoTo 0
+        If written.Count > 0 Then Server.Projects.Saved written
+        If mDirty Then
+            mDirty = False
+            Server.Projects.DirtyChanged False
+        End If
+        If written.Count > 0 And mTabs.Count > 0 Then Server.Editors.TabsChanged
+        Return True
+    Failed:
+        why = "the stand-in could not save: " & Err.Description
+        On Error GoTo 0
+        Return False
+    End Function
+
+    Private Sub MarkDirty()
+        If mDirty Then Exit Sub
+        mDirty = True
+        Server.Projects.DirtyChanged True
+    End Sub
+
+    Private Function FileOf(ByVal path As String) As StandinFile
+        Dim f As StandinFile
+        For Each f In mFiles
+            If StrComp(f.IdePath, path, vbBinaryCompare) = 0 Then Return f
+        Next
+        Return Nothing
+    End Function
+
+    ' ---- the explorer -------------------------------------------------------------------------
+
+    Public Function ExplorerRows() As Collection
+        Dim rows As New Collection
+        If Len(mPath) = 0 Then Return rows
+        Dim folder As IaItem = Row(0, "Sources", SourcesPath, "folder", True, 40)
+        folder.Expandable = True
+        folder.Expanded = mExpanded
+        Set folder.Children = New Collection
+        Dim f As StandinFile
+        Dim j As Long
+        For Each f In mFiles
+            If Len(mFilter) = 0 Or InStr(1, f.Name, mFilter, vbTextCompare) > 0 Then
+                folder.Children.Add Row(j, f.Name, f.IdePath, "twin", mExpanded, 60 + 20 * j)
+                j = j + 1
+            End If
+        Next
+        rows.Add folder
+        Return rows
+    End Function
+
+    Private Function Row(ByVal index As Long, ByVal text As String, ByVal path As String, ByVal kind As String, _
+            ByVal drawn As Boolean, ByVal y As Double) As IaItem
+        Dim it As New IaItem
+        it.Index = index
+        it.Text = text
+        it.Visible = drawn
+        it.Selected = InList(mSelected, path)
+        If drawn Then
+            Set it.Bounds = New IaRect
+            it.Bounds.SetTo 0, y, 200, 20
+        End If
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "path", IaJson.NewString(path)
+        d.SetMember "type", IaJson.NewString(kind)
+        Set it.Data = d
+        Return it
+    End Function
+
+    Public Function ExplorerMode() As String
+        Return mMode
+    End Function
+
+    Public Function ExplorerFilter() As String
+        Return mFilter
+    End Function
+
+    Public Function ExplorerSelected() As Collection
+        Return mSelected
+    End Function
+
+    Public Sub ExpandRow(ByVal path As String, ByVal expand As Boolean)
+        If StrComp(path, SourcesPath, vbBinaryCompare) = 0 Then mExpanded = expand
+        Server.Changed "explorer.get"
+    End Sub
+
+    Public Sub SelectRows(ByVal paths As Collection)
+        Set mSelected = New Collection
+        Dim p As Variant
+        For Each p In paths
+            mSelected.Add CStr(p)
+        Next
+        Server.Changed "explorer.get"
+    End Sub
+
+    Public Sub RevealRow(ByVal path As String)
+        If StrComp(path, SourcesPath, vbBinaryCompare) <> 0 Then mExpanded = True
+        Server.Changed "explorer.get"
+    End Sub
+
+    Public Sub SetExplorerMode(ByVal mode As String)
+        mMode = mode
+        Server.Changed "explorer.get"
+    End Sub
+
+    Public Sub SetExplorerFilter(ByVal text As String)
+        mFilter = text
+        Server.Changed "explorer.get"
+    End Sub
+
+    ' ---- the editor ---------------------------------------------------------------------------
+
+    Public Function EditorState() As IaEditorState
+        Dim s As New IaEditorState
+        Dim f As StandinFile = FileOf(mActive)
+        If f Is Nothing Then Return s
+        Dim lines() As String = TextLines(f.Text)
+        s.File = mActive
+        s.Kind = "code"
+        s.Line = mLine
+        s.Column = mColumn
+        Set s.Selection = mSelection
+        If Not mSelection Is Nothing Then s.SelectedText = Between(f.Text, mSelection)
+        s.LineText = lines(mLine - 1)
+        s.LineCount = UBound(lines) + 1
+        s.Focused = True
+        s.FirstVisibleLine = 1
+        s.LastVisibleLine = s.LineCount
+        If s.LastVisibleLine > 30 Then s.LastVisibleLine = 30
+        Return s
+    End Function
+
+    Public Function Text(ByVal file As String, ByRef content As String, ByRef version As LongLong) As Boolean
+        If Len(file) = 0 Then file = mActive
+        Dim f As StandinFile = FileOf(file)
+        If f Is Nothing Then Return False
+        content = f.Text
+        version = f.Version
+        Return True
+    End Function
+
+    Public Function Tabs() As Collection
+        Dim c As New Collection
+        Dim t As Variant
+        Dim tb As IaTab
+        Dim f As StandinFile
+        Dim i As Long
+        For Each t In mTabs
+            Set f = FileOf(t(1))
+            Set tb = New IaTab
+            tb.Handle = t(0)
+            tb.Name = f.Name
+            tb.File = f.IdePath
+            tb.Selected = StrComp(f.IdePath, mActive, vbBinaryCompare) = 0
+            tb.Dirty = f.Dirty
+            Set tb.Bounds = New IaRect
+            tb.Bounds.SetTo 200 + 100 * i, 20, 100, 24
+            Set tb.CloseBounds = New IaRect
+            tb.CloseBounds.SetTo 200 + 100 * i + 84, 26, 12, 12
+            c.Add tb
+            i = i + 1
+        Next
+        Return c
+    End Function
+
+    Public Function RecentlyClosed() As Collection
+        Return mRecent
+    End Function
+
+    Public Function PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
+        Dim f As StandinFile = FileOf(mActive)
+        If f Is Nothing Then Return False
+        If Not IsPlace(f.Text, line, column) Then Return False
+        Set r = New IaRect
+        r.SetTo 40 + 8 * (column - 1), 60 + 16 * (line - 1), 8, 16
+        visible = line <= 30
+        Return True
+    End Function
+
+    Public Function Find(ByVal what As String) As Collection
+        Dim c As New Collection
+        Dim f As StandinFile = FileOf(mActive)
+        If f Is Nothing Or Len(what) = 0 Then Return c
+        Dim lines() As String = TextLines(f.Text)
+        Dim i As Long
+        Dim at As Long
+        Dim p As IaPlace
+        For i = 0 To UBound(lines)
+            at = InStr(1, lines(i), what, vbBinaryCompare)
+            Do While at > 0
+                Set p = New IaPlace
+                p.SetTo mActive, i + 1, at
+                c.Add p
+                at = InStr(at + 1, lines(i), what, vbBinaryCompare)
+            Loop
+        Next
+        Return c
+    End Function
+
+    Public Function Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
+        Dim c As New Collection
+        Dim f As StandinFile = FileOf(mActive)
+        If f Is Nothing Then Return c
+        Dim count As Long = UBound(TextLines(f.Text)) + 1
+        If lastLine > count Then lastLine = count
+        Dim i As Long
+        Dim d As IaLineDecoration
+        For i = firstLine To lastLine
+            Set d = New IaLineDecoration
+            d.Line = i
+            c.Add d
+        Next
+        Return c
+    End Function
+
+    Public Sub OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Dim f As StandinFile = FileOf(file)
+        If f Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "file", IaJson.NewString(file)
+            op.Fail IaWire.ErrNoSuchElement, "the project has no file " & file, d
+            Exit Sub
+        End If
+        If line = 0 Then line = 1
+        If column = 0 Then column = 1
+        If Not IsPlace(f.Text, line, column) Then
+            OutOfText op, "line"
+            Exit Sub
+        End If
+        If HandleOf(file) = 0 Then
+            mTabs.Add Array(mNextHandle, file)
+            mNextHandle = mNextHandle + 1
+            Server.Editors.TabsChanged
+        End If
+        mActive = file
+        mLine = line
+        mColumn = column
+        Set mSelection = Nothing
+        Server.Changed "editor.get"
+        Server.Editors.Revealed file, line
+        op.Complete
+    End Sub
+
+    Public Sub SetCursor(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Dim f As StandinFile = Active(op)
+        If f Is Nothing Then Exit Sub
+        If Not IsPlace(f.Text, line, column) Then
+            OutOfText op, "line"
+            Exit Sub
+        End If
+        mLine = line
+        mColumn = column
+        Set mSelection = Nothing
+        Server.Changed "editor.get"
+        op.Complete
+    End Sub
+
+    Public Sub SetSelection(ByVal range As IaRange, ByVal op As IaOperation)
+        Dim f As StandinFile = Active(op)
+        If f Is Nothing Then Exit Sub
+        If Not InActive(range, op) Then Exit Sub
+        If Not IsPlace(f.Text, range.StartPlace.Line, range.StartPlace.Column) Then
+            OutOfText op, "range.start"
+            Exit Sub
+        End If
+        If Not IsPlace(f.Text, range.EndPlace.Line, range.EndPlace.Column) Then
+            OutOfText op, "range.end"
+            Exit Sub
+        End If
+        range.StartPlace.File = mActive
+        range.EndPlace.File = mActive
+        Set mSelection = range
+        mLine = range.EndPlace.Line
+        mColumn = range.EndPlace.Column
+        Server.Changed "editor.get"
+        op.Complete
+    End Sub
+
+    Public Sub Replace(ByVal range As IaRange, ByVal text As String, ByVal op As IaOperation)
+        Dim f As StandinFile
+        Dim file As String = range.StartPlace.File
+        If Len(file) = 0 Then file = range.EndPlace.File
+        If Len(file) = 0 Then
+            Set f = Active(op)
+            If f Is Nothing Then Exit Sub
+        Else
+            Set f = FileOf(file)
+            If f Is Nothing Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "file", IaJson.NewString(file)
+                op.Fail IaWire.ErrNoSuchElement, "the project has no file " & file, d
+                Exit Sub
+            End If
+        End If
+        If Not IsPlace(f.Text, range.StartPlace.Line, range.StartPlace.Column) Then
+            OutOfText op, "range.start"
+            Exit Sub
+        End If
+        If Not IsPlace(f.Text, range.EndPlace.Line, range.EndPlace.Column) Then
+            OutOfText op, "range.end"
+            Exit Sub
+        End If
+        Dim a As Long = Offset(f.Text, range.StartPlace.Line, range.StartPlace.Column)
+        Dim b As Long = Offset(f.Text, range.EndPlace.Line, range.EndPlace.Column)
+        If b < a Then
+            Dim t As Long = a
+            a = b
+            b = t
+        End If
+        Edit f, Left$(f.Text, a) & text & VBA.Mid$(f.Text, b + 1), op
+    End Sub
+
+    Public Sub SetText(ByVal text As String, ByVal op As IaOperation)
+        Dim f As StandinFile = Active(op)
+        If f Is Nothing Then Exit Sub
+        Edit f, text, op
+    End Sub
+
+    Public Sub UndoTo(ByVal version As LongLong, ByVal op As IaOperation)
+        Dim f As StandinFile = Active(op)
+        If f Is Nothing Then Exit Sub
+        Dim h As Variant
+        For Each h In f.History
+            If h(0) = version Then
+                f.Text = h(1)
+                f.Version = version
+                Settle f
+                op.Version = version
+                op.Complete
+                Exit Sub
+            End If
+        Next
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString("version")
+        op.Fail IaWire.ErrInvalidParams, "the editor has no version " & version & " of " & f.IdePath, d
+    End Sub
+
+    Public Sub CloseTab(ByVal handle As Long, ByVal op As IaOperation)
+        Dim i As Long
+        Dim file As String
+        For i = 1 To mTabs.Count
+            If mTabs(i)(0) = handle Then
+                file = mTabs(i)(1)
+                mTabs.Remove i
+                Exit For
+            End If
+        Next
+        If mRecent.Count = 0 Then mRecent.Add file Else mRecent.Add file, Before:=1
+        If StrComp(file, mActive, vbBinaryCompare) = 0 Then
+            Set mSelection = Nothing
+            If mTabs.Count = 0 Then
+                mActive = ""
+            Else
+                mActive = mTabs(mTabs.Count)(1)
+                mLine = 1
+                mColumn = 1
+            End If
+        End If
+        Server.Editors.TabsChanged
+        Server.Changed "editor.get"
+        op.Complete
+    End Sub
+
+    Public Sub SelectTab(ByVal handle As Long, ByVal op As IaOperation)
+        Dim t As Variant
+        For Each t In mTabs
+            If t(0) = handle Then
+                If StrComp(t(1), mActive, vbBinaryCompare) <> 0 Then
+                    mActive = t(1)
+                    mLine = 1
+                    mColumn = 1
+                    Set mSelection = Nothing
+                    Server.Editors.TabsChanged
+                    Server.Changed "editor.get"
+                End If
+            End If
+        Next
+        op.Complete
+    End Sub
+
+    Public Sub RevealLine(ByVal line As Long, ByVal op As IaOperation)
+        Dim f As StandinFile = Active(op)
+        If f Is Nothing Then Exit Sub
+        If line > UBound(TextLines(f.Text)) + 1 Then
+            OutOfText op, "line"
+            Exit Sub
+        End If
+        op.Complete
+    End Sub
+
+    ' A language request at a place of a file the project has: nothing found.
+    Public Sub Language(ByVal place As IaPlace, ByVal op As IaOperation)
+        If FileOf(place.File) Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "file", IaJson.NewString(place.File)
+            op.Fail IaWire.ErrNoSuchElement, "the project has no file " & place.File, d
+            Exit Sub
+        End If
+        Set op.Places = New Collection
+        Set op.Items = New Collection
+        Set op.Strings = New Collection
+        op.Complete
+    End Sub
+
+    ' A new version of the file's text.
+    Private Sub Edit(ByVal f As StandinFile, ByVal newText As String, ByVal op As IaOperation)
+        f.LastVersion = f.LastVersion + 1
+        f.Version = f.LastVersion
+        f.Text = newText
+        f.History.Add Array(f.Version, newText)
+        Settle f
+        op.Version = f.Version
+        op.Complete
+    End Sub
+
+    ' After a change of the file's text: dirty, the cursor kept inside the text, and the events.
+    Private Sub Settle(ByVal f As StandinFile)
+        Dim wasDirty As Boolean = f.Dirty
+        f.Dirty = True
+        MarkDirty
+        If StrComp(f.IdePath, mActive, vbBinaryCompare) = 0 Then
+            Dim lines() As String = TextLines(f.Text)
+            If mLine > UBound(lines) + 1 Then mLine = UBound(lines) + 1
+            If mColumn > Len(lines(mLine - 1)) + 1 Then mColumn = Len(lines(mLine - 1)) + 1
+            Set mSelection = Nothing
+            Server.Changed "editor.get"
+        End If
+        Server.Editors.Changed f.IdePath, f.Version
+        Server.Editors.Acknowledged f.IdePath, f.Version
+        If Not wasDirty And HandleOf(f.IdePath) <> 0 Then Server.Editors.TabsChanged
+    End Sub
+
+    ' The active file; Nothing, with op failed, when no editor is active.
+    Private Function Active(ByVal op As IaOperation) As StandinFile
+        Dim f As StandinFile = FileOf(mActive)
+        If f Is Nothing Then op.Fail IaWire.ErrRefused, "no editor is active"
+        Return f
+    End Function
+
+    ' Whether the range's files are the active editor's, or not given.
+    Private Function InActive(ByVal range As IaRange, ByVal op As IaOperation) As Boolean
+        Dim p As Variant
+        For Each p In Array(range.StartPlace.File, range.EndPlace.File)
+            If Len(p) > 0 And StrComp(p, mActive, vbBinaryCompare) <> 0 Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "member", IaJson.NewString("range.start.file")
+                op.Fail IaWire.ErrInvalidParams, "a selection is in the active editor, " & mActive, d
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    Private Sub OutOfText(ByVal op As IaOperation, ByVal member As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        op.Fail IaWire.ErrInvalidParams, "the place is outside the file's text", d
+    End Sub
+
+    Private Function HandleOf(ByVal file As String) As Long
+        Dim t As Variant
+        For Each t In mTabs
+            If StrComp(t(1), file, vbBinaryCompare) = 0 Then Return t(0)
+        Next
+        Return 0
+    End Function
+
+    ' ---- text ---------------------------------------------------------------------------------
+
+    ' The lines of a text, split at LF, each without its CR. A text that ends with a line break
+    ' has an empty last line.
+    Private Function TextLines(ByVal text As String) As String()
+        Dim lines() As String = Split(text, vbLf)
+        Dim i As Long
+        For i = 0 To UBound(lines)
+            If Right$(lines(i), 1) = vbCr Then lines(i) = Left$(lines(i), Len(lines(i)) - 1)
+        Next
+        Return lines
+    End Function
+
+    Private Function IsPlace(ByVal text As String, ByVal line As Long, ByVal column As Long) As Boolean
+        Dim lines() As String = TextLines(text)
+        If line < 1 Or line > UBound(lines) + 1 Then Return False
+        Return column >= 1 And column <= Len(lines(line - 1)) + 1
+    End Function
+
+    ' The number of characters of the text before the place.
+    Private Function Offset(ByVal text As String, ByVal line As Long, ByVal column As Long) As Long
+        Dim raw() As String = Split(text, vbLf)
+        Dim i As Long
+        Dim n As Long
+        For i = 0 To line - 2
+            n = n + Len(raw(i)) + 1
+        Next
+        Return n + column - 1
+    End Function
+
+    Private Function Between(ByVal text As String, ByVal range As IaRange) As String
+        Dim a As Long = Offset(text, range.StartPlace.Line, range.StartPlace.Column)
+        Dim b As Long = Offset(text, range.EndPlace.Line, range.EndPlace.Column)
+        If b < a Then
+            Dim t As Long = a
+            a = b
+            b = t
+        End If
+        Return VBA.Mid$(text, a + 1, b - a)
+    End Function
+
+    ' ---- files --------------------------------------------------------------------------------
+
+    Private Function Trailless(ByVal path As String) As String
+        Do While Len(path) > 3 And (Right$(path, 1) = "\" Or Right$(path, 1) = "/")
+            path = Left$(path, Len(path) - 1)
+        Loop
+        Return path
+    End Function
+
+    Private Function Exists(ByVal path As String) As Boolean
+        Return GetFileAttributesW(StrPtr(path)) <> -1
+    End Function
+
+    Private Function ReadText(ByVal path As String) As String
+        Dim n As Integer = FreeFile
+        Open path For Binary Access Read As #n
+        Dim size As Long = LOF(n)
+        If size = 0 Then
+            Close #n
+            Return ""
+        End If
+        Dim b() As Byte
+        ReDim b(0 To size - 1)
+        Get #n, , b
+        Close #n
+        Dim s As String = IaUtf8.DecodeAll(b)
+        If Left$(s, 1) = ChrW$(&HFEFF&) Then s = VBA.Mid$(s, 2)
+        Return s
+    End Function
+
+    Private Sub WriteText(ByVal path As String, ByVal text As String)
+        If Exists(path) Then Kill path
+        Dim b() As Byte = IaUtf8.Encode(text)
+        Dim n As Integer = FreeFile
+        Open path For Binary Access Write As #n
+        If Len(text) > 0 Then Put #n, , b
+        Close #n
+    End Sub
+
+    Private Function InList(ByVal list As Collection, ByVal s As String) As Boolean
+        Dim v As Variant
+        For Each v In list
+            If StrComp(CStr(v), s, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+End Class

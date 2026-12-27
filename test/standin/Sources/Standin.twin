@@ -1,6 +1,6 @@
 ' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
-' that serves the lifecycle of section 3 and the registry tree (section 3.3, through the library's
-' IaRegistry) alone. It has no window. The conformance suite
+' that serves the lifecycle of section 3, the registry tree (section 3.3, through the library's
+' IaRegistry), and a project and an editor (sections 5.7 and 5.8, Work.twin). It has no window. The conformance suite
 ' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -9,6 +9,8 @@
 ' came; 2 for a bad command line or a pipe that could not be made. configure takes onDisconnect
 ' "exit", registry and licence, and the members the library itself takes; ready follows its
 ' answer. Without registry the stand-in reads no registry at all, and registry.* is refused.
+' <project> is a project folder as tblaunch unpacks one (Work.twin), opened once configure has
+' been answered, through project.opening.
 
 Module Standin
     Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
@@ -23,6 +25,7 @@ Module Standin
         Dim host As New IaPipeHost
         Dim server As IaServer = New IaServer(backend, host)
         Set backend.Registry.Server = server
+        Set backend.Work.Server = server
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -32,6 +35,7 @@ Module Standin
             If backend.ReadyDue Then
                 backend.ReadyDue = False
                 server.SignalReady backend.ReadyParams()
+                backend.Work.StartOpen project
             End If
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
@@ -94,6 +98,8 @@ End Module
 ' connection.
 Class StandinBackend
     Implements IaIdeBackend
+    Implements IaProjectModel
+    Implements IaEditorModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -103,6 +109,7 @@ Class StandinBackend
     Public EndedCount As Long
     Public EndedCode As Long
     Public Registry As New IaRegistry
+    Public Work As New StandinWork
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -172,7 +179,206 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle and the registry alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project and the editor alone"
+    End Sub
+
+    ' ---- IaProjectModel, by Work ----
+
+    Private Function IaProjectModel_State() As IaProjectState
+        Return Work.State()
+    End Function
+
+    Private Function IaProjectModel_Settings() As IaValue
+        Return Work.Settings()
+    End Function
+
+    Private Function IaProjectModel_Files(ByVal folder As String) As Collection
+        Return Work.Files(folder)
+    End Function
+
+    Private Function IaProjectModel_ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
+            ByRef data() As Byte, ByRef count As Long) As Boolean
+        Return Work.ReadFile(path, text)
+    End Function
+
+    Private Sub IaProjectModel_SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
+        Work.SetSettings settings, op
+    End Sub
+
+    Private Sub IaProjectModel_OpenProject(ByVal path As String, ByVal op As IaOperation)
+        Work.OpenProject path, op
+    End Sub
+
+    Private Sub IaProjectModel_CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+        Work.CloseProject discard, op
+    End Sub
+
+    Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
+        Work.NewProject template, projectName, folder, op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAll(ByVal op As IaOperation)
+        Work.SaveAll op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAs(ByVal path As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrRefused, "the stand-in does not save a project under another name"
+    End Sub
+
+    Private Sub IaProjectModel_ImportProject(ByVal path As String, ByVal op As IaOperation)
+        op.Fail IaWire.ErrRefused, "the stand-in imports nothing"
+    End Sub
+
+    Private Sub IaProjectModel_ExportProject(ByVal folder As String, ByVal op As IaOperation)
+        Work.ExportProject folder, op
+    End Sub
+
+    Private Sub IaProjectModel_SetTraceMode(ByVal turnOn As Boolean, ByVal op As IaOperation)
+        Work.SetTraceMode turnOn, op
+    End Sub
+
+    Private Sub IaProjectModel_OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+        Work.OpeningDecided path, proceed
+    End Sub
+
+    Private Function IaProjectModel_ExplorerRows() As Collection
+        Return Work.ExplorerRows()
+    End Function
+
+    Private Function IaProjectModel_ExplorerMode() As String
+        Return Work.ExplorerMode()
+    End Function
+
+    Private Function IaProjectModel_ExplorerFilter() As String
+        Return Work.ExplorerFilter()
+    End Function
+
+    Private Function IaProjectModel_ExplorerSelected() As Collection
+        Return Work.ExplorerSelected()
+    End Function
+
+    Private Sub IaProjectModel_ExpandRow(ByVal path As String)
+        Work.ExpandRow path, True
+    End Sub
+
+    Private Sub IaProjectModel_CollapseRow(ByVal path As String)
+        Work.ExpandRow path, False
+    End Sub
+
+    Private Sub IaProjectModel_SelectRows(ByVal paths As Collection)
+        Work.SelectRows paths
+    End Sub
+
+    Private Sub IaProjectModel_RevealRow(ByVal path As String)
+        Work.RevealRow path
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerMode(ByVal mode As String)
+        Work.SetExplorerMode mode
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerFilter(ByVal text As String)
+        Work.SetExplorerFilter text
+    End Sub
+
+    ' ---- IaEditorModel, by Work ----
+
+    Private Function IaEditorModel_State() As IaEditorState
+        Return Work.EditorState()
+    End Function
+
+    Private Function IaEditorModel_Text(ByVal file As String, ByRef content As String, ByRef version As LongLong) As Boolean
+        Return Work.Text(file, content, version)
+    End Function
+
+    Private Function IaEditorModel_Tabs() As Collection
+        Return Work.Tabs()
+    End Function
+
+    Private Function IaEditorModel_RecentlyClosed() As Collection
+        Return Work.RecentlyClosed()
+    End Function
+
+    Private Function IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
+        Return Work.PositionRect(line, column, r, visible)
+    End Function
+
+    Private Function IaEditorModel_Find(ByVal what As String) As Collection
+        Return Work.Find(what)
+    End Function
+
+    Private Function IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
+        Return Work.Decorations(firstLine, lastLine)
+    End Function
+
+    Private Function IaEditorModel_Widgets() As IaEditorWidgets
+        Return New IaEditorWidgets
+    End Function
+
+    Private Function IaEditorModel_PendingRequests() As Long
+        Return 0
+    End Function
+
+    Private Sub IaEditorModel_OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Work.OpenFile file, line, column, op
+    End Sub
+
+    Private Sub IaEditorModel_SetCursor(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Work.SetCursor line, column, op
+    End Sub
+
+    Private Sub IaEditorModel_SetSelection(ByVal range As IaRange, ByVal op As IaOperation)
+        Work.SetSelection range, op
+    End Sub
+
+    Private Sub IaEditorModel_Replace(ByVal range As IaRange, ByVal text As String, ByVal op As IaOperation)
+        Work.Replace range, text, op
+    End Sub
+
+    Private Sub IaEditorModel_SetText(ByVal text As String, ByVal op As IaOperation)
+        Work.SetText text, op
+    End Sub
+
+    Private Sub IaEditorModel_UndoTo(ByVal version As LongLong, ByVal op As IaOperation)
+        Work.UndoTo version, op
+    End Sub
+
+    Private Sub IaEditorModel_CloseTab(ByVal handle As Long, ByVal op As IaOperation)
+        Work.CloseTab handle, op
+    End Sub
+
+    Private Sub IaEditorModel_SelectTab(ByVal handle As Long, ByVal op As IaOperation)
+        Work.SelectTab handle, op
+    End Sub
+
+    Private Sub IaEditorModel_RevealLine(ByVal line As Long, ByVal at As String, ByVal op As IaOperation)
+        Work.RevealLine line, op
+    End Sub
+
+    Private Sub IaEditorModel_SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
+        op.Fail IaWire.ErrUnsupported, "the stand-in does not list editor.hiddenRanges"
+    End Sub
+
+    Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "id", IaJson.NewString(commandId)
+        op.Fail IaWire.ErrUnknownCommand, "the stand-in's editor has no commands", d
+    End Sub
+
+    Private Sub IaEditorModel_Hover(ByVal place As IaPlace, ByVal op As IaOperation)
+        Work.Language place, op
+    End Sub
+
+    Private Sub IaEditorModel_Definition(ByVal place As IaPlace, ByVal op As IaOperation)
+        Work.Language place, op
+    End Sub
+
+    Private Sub IaEditorModel_Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
+        Work.Language place, op
+    End Sub
+
+    Private Sub IaEditorModel_SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
+        Work.Language place, op
     End Sub
 
     Private Function IaIdeBackend_State() As IaValue

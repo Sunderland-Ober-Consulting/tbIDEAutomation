@@ -1,0 +1,172 @@
+// The editor and the language service (SPEC.md section 5.8), over the fixture project opened on the
+// command line: editor.open, get and tabs; the text and its versions through replace, undoTo and
+// editor.changed; the cursor and the selection; find, positionRect and decorations; the params'
+// errors; the language requests' shapes; and closing a tab. An IDE that does not list what a case
+// needs skips it.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { stageProject, loadedProject, mainPath, lf } from "./lib/project.mjs";
+
+let stage = null;
+let run = null;
+let main = null;
+
+before(async () => {
+  stage = stageProject();
+  run = await readyIde({}, { project: stage.folder });
+  if (!lacks(run.hello, "project.get", "project.files", "editor.open").length) {
+    await loadedProject(run.c);
+    main = await mainPath(run.c);
+    const r = await run.c.request("editor.open", { file: main }, { timeout: 30000 });
+    assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
+  }
+});
+
+after(async () => {
+  run?.c.close();
+  await stopIde(run?.ide);
+  stage?.remove();
+});
+
+function skipUnless(t, ...names) {
+  const missing = lacks(run.hello, "project.get", "project.files", "editor.open", ...names);
+  if (missing.length) {
+    t.skip(`the IDE does not serve ${missing.join(", ")}`);
+    return true;
+  }
+  return false;
+}
+
+// Line n of the fixture's Main.twin, from 1.
+const line = (n) => lf(stage.main).split("\n")[n - 1];
+
+test("editor.open opens a file at a place, and editor.get and editor.tabs agree", async (t) => {
+  if (skipUnless(t, "editor.get", "editor.tabs")) return;
+  const { c } = run;
+  const r = await c.request("editor.open", { file: main, line: 2, column: 5 }, { timeout: 30000 });
+  assert.equal(r.result?.file, main, JSON.stringify(r));
+  assert.equal(r.result.line, 2);
+  assert.equal(r.result.column, 5);
+  assert.equal(r.result.lineText, line(2));
+  const g = (await c.request("editor.get", {})).result;
+  assert.equal(g.file, main);
+  assert.equal(g.line, 2);
+  assert.equal(g.kind, "code");
+  assert.ok(Number.isInteger(g.version) && g.lineCount >= 5, JSON.stringify(g));
+  const tabs = (await c.request("editor.tabs", {})).result;
+  const tab = tabs.tabs.find((x) => x.file === main);
+  assert.ok(tab?.selected, JSON.stringify(tabs));
+  assert.ok(Number.isInteger(tab.handle), JSON.stringify(tab));
+});
+
+test("editor.text gives the text and its version, and an unknown file is noSuchElement", async (t) => {
+  if (skipUnless(t, "editor.text")) return;
+  const { c } = run;
+  const r = await c.request("editor.text", { file: main });
+  assert.equal(lf(r.result?.text ?? ""), lf(stage.main), JSON.stringify(r));
+  assert.ok(Number.isInteger(r.result.version));
+  const none = await c.request("editor.text", { file: `${main}.nope` });
+  assert.equal(none.error?.code, "noSuchElement", JSON.stringify(none));
+});
+
+test("editor.replace answers a new version, editor.changed tells of it, and editor.undoTo goes back", async (t) => {
+  if (skipUnless(t, "editor.text", "editor.replace", "editor.undoTo", "editor.changed")) return;
+  const { c } = run;
+  assert.deepEqual((await c.request("subscribe", { events: ["editor.changed"] })).result, {});
+  const before = (await c.request("editor.text", { file: main })).result;
+  const r = await c.request(
+    "editor.replace",
+    { range: { start: { file: main, line: 1, column: 1 }, end: { file: main, line: 1, column: 7 } }, text: "Private Module" },
+    { timeout: 30000 },
+  );
+  assert.ok(Number.isInteger(r.result?.version), JSON.stringify(r));
+  assert.notEqual(r.result.version, before.version);
+  const changed = await c.take((m) => m.event === "editor.changed" && m.params?.version === r.result.version, {
+    what: "editor.changed of the edit",
+  });
+  assert.equal(changed.params.file, main);
+  const edited = (await c.request("editor.text", { file: main })).result;
+  assert.equal(edited.version, r.result.version);
+  assert.equal(lf(edited.text).split("\n")[0], "Private Module Main");
+  const u = await c.request("editor.undoTo", { version: before.version }, { timeout: 30000 });
+  assert.equal(u.result?.version, before.version, JSON.stringify(u));
+  assert.equal(lf((await c.request("editor.text", { file: main })).result.text), lf(before.text));
+});
+
+test("editor.setSelection selects the text, and editor.setCursor moves the cursor and drops it", async (t) => {
+  if (skipUnless(t, "editor.setSelection", "editor.setCursor")) return;
+  const { c } = run;
+  let r = await c.request("editor.setSelection", { range: { start: { line: 1, column: 1 }, end: { line: 1, column: 7 } } });
+  assert.equal(r.result?.selectedText, "Module", JSON.stringify(r));
+  assert.equal(r.result.selection.start.line, 1);
+  r = await c.request("editor.setCursor", { line: 3, column: 9 });
+  assert.equal(r.result?.line, 3, JSON.stringify(r));
+  assert.equal(r.result.column, 9);
+  assert.equal(r.result.selection, null);
+  assert.equal(r.result.lineText, line(3));
+});
+
+test("editor.find, editor.positionRect and editor.decorations read the active editor", async (t) => {
+  if (skipUnless(t, "editor.find", "editor.positionRect", "editor.decorations")) return;
+  const { c } = run;
+  const f = (await c.request("editor.find", { text: "Hello" })).result;
+  assert.ok(f.places.length >= 2, JSON.stringify(f));
+  assert.ok(f.places.every((p) => p.file === main), JSON.stringify(f));
+  assert.deepEqual((await c.request("editor.find", { text: "Hello", nth: 1 })).result.places, [f.places[1]]);
+  const pr = (await c.request("editor.positionRect", { line: 1, column: 1 })).result;
+  assert.ok(pr.rect.w > 0 && pr.rect.h > 0 && pr.visible === true, JSON.stringify(pr));
+  const d = (await c.request("editor.decorations", { firstLine: 1, lastLine: 2 })).result;
+  assert.deepEqual(
+    d.lines.map((l) => l.line),
+    [1, 2],
+  );
+  for (const k of ["breakpoint", "excluded", "folded", "bookmark"]) assert.equal(typeof d.lines[0][k], "boolean", k);
+  assert.ok(Array.isArray(d.lines[0].classes));
+});
+
+test("bad params are invalidParams, and an unknown tab is noSuchElement", async (t) => {
+  if (skipUnless(t, "editor.setCursor", "editor.replace", "editor.closeTab", "editor.tabs")) return;
+  const { c } = run;
+  let r = await c.request("editor.setCursor", { line: 0, column: 1 });
+  assert.equal(r.error?.code, "invalidParams", JSON.stringify(r));
+  assert.equal(r.error.data?.member, "line");
+  r = await c.request("editor.replace", {
+    range: { start: { file: "/a", line: 1, column: 1 }, end: { file: "/b", line: 1, column: 1 } },
+    text: "",
+  });
+  assert.equal(r.error?.code, "invalidParams", JSON.stringify(r));
+  const handles = (await c.request("editor.tabs", {})).result.tabs.map((x) => x.handle);
+  const unknown = Math.max(0, ...handles) + 1000;
+  r = await c.request("editor.closeTab", { handle: unknown });
+  assert.equal(r.error?.code, "noSuchElement", JSON.stringify(r));
+  assert.deepEqual(r.error.data, { handle: unknown });
+});
+
+test("the language requests answer in their shapes", async (t) => {
+  if (skipUnless(t, "language.hover", "language.completion", "language.definition", "language.signatureHelp", "language.pending")) return;
+  const { c } = run;
+  const at = { file: main, line: 3, column: 9 };
+  const h = await c.request("language.hover", at, { timeout: 30000 });
+  assert.ok(h.result && (h.result.markdown === null || typeof h.result.markdown === "string"), JSON.stringify(h));
+  const co = await c.request("language.completion", at, { timeout: 30000 });
+  assert.ok(Array.isArray(co.result?.items) && typeof co.result.incomplete === "boolean", JSON.stringify(co));
+  const de = await c.request("language.definition", at, { timeout: 30000 });
+  assert.ok(Array.isArray(de.result?.places), JSON.stringify(de));
+  const s = await c.request("language.signatureHelp", at, { timeout: 30000 });
+  assert.ok(Array.isArray(s.result?.signatures) && Number.isInteger(s.result.active), JSON.stringify(s));
+  const p = await c.request("language.pending", {});
+  assert.ok(Number.isInteger(p.result?.count) && p.result.count >= 0, JSON.stringify(p));
+});
+
+test("editor.closeTab closes the tab and lists its file among the recently closed", async (t) => {
+  if (skipUnless(t, "editor.closeTab", "editor.tabs")) return;
+  const { c } = run;
+  const tab = (await c.request("editor.tabs", {})).result.tabs.find((x) => x.file === main);
+  const r = await c.request("editor.closeTab", { handle: tab.handle }, { timeout: 30000 });
+  assert.deepEqual(r.result, {}, JSON.stringify(r));
+  const after = (await c.request("editor.tabs", {})).result;
+  assert.ok(!after.tabs.some((x) => x.file === main), JSON.stringify(after));
+  assert.equal(after.recentlyClosed[0], main);
+});
