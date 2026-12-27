@@ -29,6 +29,8 @@ Module Kit
     Public DebuggerFake As FakeDebugger
     ' The backend of BeginPreferences.
     Public PreferencesFake As FakePreferences
+    ' The backend of BeginDesigner.
+    Public DesignerFake As FakeDesigner
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -203,6 +205,18 @@ Module Kit
         Set Sink = New FakeOutput
         Set Clock = New FakeClock
         Set Server = New IaServer(BuildFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has a form designer.
+    Public Sub BeginDesigner()
+        Set DesignerFake = New FakeDesigner
+        Set Backend = DesignerFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(DesignerFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady

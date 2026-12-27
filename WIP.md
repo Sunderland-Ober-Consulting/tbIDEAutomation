@@ -171,7 +171,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   path its table does not know picks everything. `--all` runs the jobs whole.
 - **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
   (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
-  (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`).
+  (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`),
+  and compiles `test\replay\Replayer` on both, so that a change of its include list needs no replay.
   Its `cases` parameter, comma-separated `Fixture.Sub` names, narrows the unit tests; empty is
   every case.
   Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
@@ -181,6 +182,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   (`tblaunch build test\standin --out`), and runs the conformance suite against each.
   Its `suite` parameter, comma-separated file names without `.test.mjs`, narrows the suite;
   empty is every file.
+- **`jobs/tblaunch.job.json`** runs the conformance suite against an installed tblaunch's
+  `ide`, 32-bit and 64-bit (`tblaunch.exe`, `tblaunch64.exe`), with tblaunch's args template;
+  its `tblaunch` parameter is the install's folder, which is not written into the job, and
+  `suite` narrows it as the conformance job's does.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
@@ -214,6 +219,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   one-line message.
 - **A tag goes on a commit of `main`, and is pushed with that commit or after it.** Nothing refers
   to a tag until it is on `origin`.
+- **Before a tag, what changed since the last tag has passed** (owner, 2026-12-27): the
+  session runs `node tools/affected.mjs --since-tag --run` on the commit it is about to tag, so
+  that the runs cover everything since the previous tag, not only the last edit.
 - **The session tags; the owner pushes** (owner, 2026-12-26). A session puts the tag on each
   commit whose version (`IaLibrary.twin` and `Settings`) is one no tag has yet, as soon as the
   commit is made, and says so. Pushing tags and branches to `origin` is the owner's, as pushing a

@@ -195,6 +195,7 @@ Class IaServer
     ' when it implements IaConsoleModel.
     Private mBuilds As IaBuilds
     Private mPreferences As IaPreferences
+    Private mDesigners As IaDesigners
     Private mConsole As IaConsole
     ' The debugger domain, when the backend implements IaDebuggerModel.
     Private mDebugger As IaDebugger
@@ -487,6 +488,14 @@ Class IaServer
             Set mDebugger = New IaDebugger
             mDebugger.Init debuggerModel, mBackend, debuggerCompiler, Me, mClock
             AddServed caps, mDebugger.Methods()
+        End If
+        ' the designer domain (IaDesigner.twin)
+        Set mDesigners = Nothing
+        If TypeOf mBackend Is IaDesignerModel Then
+            Dim designerModel As IaDesignerModel = mBackend
+            Set mDesigners = New IaDesigners
+            mDesigners.Init designerModel, mBackend, Me, mClock
+            AddServed caps, mDesigners.Methods()
         End If
         ' the options, keymap and theme domains (IaPreferences.twin), keymap.bind's commands
         ' checked against the command table
@@ -846,6 +855,10 @@ Class IaServer
         End If
         If Not mPreferences Is Nothing And Not inNative Then
             If mPreferences.Running Then mPreferences.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mDesigners Is Nothing And Not inNative Then
+            If mDesigners.Running Then mDesigners.Tick
             If mEnded Then Exit Sub
         End If
         ' console.wait answers its own result at its timeout, a native call or not
@@ -1649,6 +1662,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mDesigners Is Nothing Then
+            If mDesigners.Serves(c.Method) Then
+                mDesigners.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1814,6 +1833,7 @@ Class IaServer
         If Not mConsole Is Nothing Then mConsole.Abandon
         If Not mDebugger Is Nothing Then mDebugger.Abandon
         If Not mPreferences Is Nothing Then mPreferences.Abandon
+        If Not mDesigners Is Nothing Then mDesigners.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon

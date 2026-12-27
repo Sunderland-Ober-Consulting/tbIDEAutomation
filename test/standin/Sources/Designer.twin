@@ -1,0 +1,152 @@
+' The stand-in's form designer (SPEC.md section 5.13), behind StandinBackend's IaDesignerModel.
+'
+' A designer is always open, on Form1, which is not part of the project: Command1, a
+' CommandButton, and Text1, a TextBox, each with Name, Left, Top, Width, Height and Caption or
+' Text. The Properties panel shows the first control selected, or the form, by category; the
+' Toolbox has Pointer, CommandButton and TextBox in General. A selection or a property set shows
+' on the next Pump, and the server is told then. A Width or Height below 0 is refused, and a Name
+' another control has.
+
+[COMCreatable(False)]
+Class StandinDesigner
+    Public Server As IaServer
+
+    Private mControls As New Collection
+    ' The changes to show on the next Pump: "select" and the names, or "set", the control, the
+    ' property and the value.
+    Private mPending As New Collection
+
+    Private Sub Class_Initialize()
+        mControls.Add NewControl("Command1", "CommandButton", "Caption", "OK", 16, 16, 96, 28)
+        mControls.Add NewControl("Text1", "TextBox", "Text", "", 16, 56, 160, 24)
+    End Sub
+
+    Private Function NewControl(ByVal name As String, ByVal kind As String, ByVal textName As String, ByVal textValue As String, _
+            ByVal x As Long, ByVal y As Long, ByVal w As Long, ByVal h As Long) As IaControl
+        Dim c As New IaControl
+        c.Name = name
+        c.ControlType = kind
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "Name", IaJson.NewString(name)
+        p.SetMember textName, IaJson.NewString(textValue)
+        p.SetMember "Left", IaJson.NewInt(x)
+        p.SetMember "Top", IaJson.NewInt(y)
+        p.SetMember "Width", IaJson.NewInt(w)
+        p.SetMember "Height", IaJson.NewInt(h)
+        Set c.Properties = p
+        Place c
+        Return c
+    End Function
+
+    ' The control's bounds from its Left, Top, Width and Height, inside the form at (200, 100).
+    Private Sub Place(ByVal c As IaControl)
+        Dim p As IaValue = c.Properties
+        Set c.Bounds = New IaRect
+        c.Bounds.SetTo 200 + p.Member("Left").DblValue, 100 + p.Member("Top").DblValue, p.Member("Width").DblValue, p.Member("Height").DblValue
+    End Sub
+
+    Public Function Controls() As Collection
+        Return mControls
+    End Function
+
+    Private Function ControlOf(ByVal name As String) As IaControl
+        Dim c As IaControl
+        For Each c In mControls
+            If c.Name = name Then Return c
+        Next
+        Return Nothing
+    End Function
+
+    Public Sub SelectControls(ByVal names As Collection)
+        mPending.Add Array("select", names)
+    End Sub
+
+    Public Function SetProperty(ByVal controlName As String, ByVal propertyName As String, ByVal value As IaValue) As String
+        Select Case propertyName
+            Case "Width", "Height"
+                If value.DblValue < 0 Then Return propertyName & " must be 0 or more"
+            Case "Name"
+                If value.StrValue <> controlName And Not ControlOf(value.StrValue) Is Nothing Then Return "another control is named " & value.StrValue
+                If Len(value.StrValue) = 0 Then Return "a control must have a name"
+        End Select
+        mPending.Add Array("set", controlName, propertyName, value)
+        Return ""
+    End Function
+
+    Public Function PropertyRows() As Collection
+        Dim shown As IaControl
+        Dim c As IaControl
+        For Each c In mControls
+            If c.Selected And shown Is Nothing Then Set shown = c
+        Next
+        Dim r As New Collection
+        Dim cat As New IaTreeRow
+        cat.Name = "Misc"
+        cat.HasChildren = True
+        cat.Expanded = True
+        Dim ch As IaTreeRow
+        If shown Is Nothing Then
+            Set ch = cat.AddChild("Name", "Form1", "String")
+            ch.Editable = True
+        Else
+            Dim i As Long
+            Dim v As IaValue
+            Dim shownText As String
+            For i = 0 To shown.Properties.Count - 1
+                Set v = shown.Properties.ItemAt(i)
+                If v.Kind = iaString Then shownText = v.StrValue Else shownText = IaJson.Serialize(v)
+                Set ch = cat.AddChild(shown.Properties.KeyAt(i), shownText, IIf(v.Kind = iaString, "String", "Long"))
+                ch.Editable = True
+            Next
+        End If
+        r.Add cat
+        Return r
+    End Function
+
+    Public Function ToolboxTiles() As Collection
+        Dim r As New Collection
+        Dim n As Variant
+        Dim i As Long
+        Dim t As IaToolboxTile
+        For Each n In Array("Pointer", "CommandButton", "TextBox")
+            Set t = New IaToolboxTile
+            t.Name = n
+            t.Group = "General"
+            Set t.Bounds = New IaRect
+            t.Bounds.SetTo 8, 100 + 28 * i, 24, 24
+            r.Add t
+            i = i + 1
+        Next
+        Return r
+    End Function
+
+    ' Shows the changes asked for since the last Pump.
+    Public Sub Pump()
+        If mPending.Count = 0 Then Exit Sub
+        Dim todo As Collection = mPending
+        Set mPending = New Collection
+        Dim e As Variant
+        Dim c As IaControl
+        For Each e In todo
+            If e(0) = "select" Then
+                Dim names As Collection = e(1)
+                Dim n As Variant
+                For Each c In mControls
+                    c.Selected = False
+                    For Each n In names
+                        If n = c.Name Then c.Selected = True
+                    Next
+                Next
+            Else
+                Set c = ControlOf(e(1))
+                If Not c Is Nothing Then
+                    Dim v As IaValue = e(3)
+                    c.Properties.SetMember e(2), v
+                    If e(2) = "Name" Then c.Name = v.StrValue
+                    Place c
+                End If
+            End If
+        Next
+        Server.Changed "designer.get"
+    End Sub
+End Class

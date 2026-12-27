@@ -118,7 +118,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button; no option, keyboard shortcut group or theme has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}`; `{name}`, `{group}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button; no designer control or property has the name; no option, keyboard shortcut group or theme has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}`; `{control}`, `{name}`; `{name}`, `{group}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
@@ -855,6 +855,23 @@ to a pause, with the place and the reason the IDE gives (`breakpoint`, `step`, `
 
 Moving and sizing a control, the context menus and the toolbox are operated by `input.*` and
 `element.click`; a custom designer (an add-in's) exposes its content in the element tree.
+
+`designer.get` with no designer open has `kind: null`, `file: null`, no controls, `zoom` 1,
+`grid: false` and `id: ""`. `zoom` is a factor: 1 for 100 %. A control's `properties` are the
+Properties panel's values by name, as JSON values; its `bounds` are `null` when it is not drawn.
+`version` grows when anything `designer.get` gives changes.
+
+`designer.select` and `designer.setProperty` need a designer open, and are `refused` without one.
+`designer.select`'s `names` are the controls to select, and no other; an empty list clears the
+selection. A name no control has is `noSuchElement` with `{name}`. It answers once exactly the
+controls named are selected and the `ui` condition has held for 100 ms.
+
+`designer.setProperty`'s `control` that no control has is `noSuchElement` with `{control}`, and a
+`name` the control has no property of is `noSuchElement` with `{name}`. A `value` not of the JSON
+type of the property's value (a `null` value takes any) is `invalidParams` with `{member:
+"value"}`. A value the IDE does not take is `refused`, with the IDE's reason. It answers once the
+control's property has the value given (for `Name`, once a control has the new name) and the `ui`
+condition has held for 100 ms.
 
 ### 5.14 `options`, `keymap`, `theme`
 

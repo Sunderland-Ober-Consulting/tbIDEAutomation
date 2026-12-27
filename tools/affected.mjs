@@ -1,9 +1,10 @@
 // Says which jobs, units, unit cases and suite files a change needs, and runs them with --run:
 //
-//   node tools/affected.mjs [--since <rev> | --paths <paths>] [--all] [--run] [--docs <checkout>]
+//   node tools/affected.mjs [--since <rev> | --since-tag | --paths <paths>] [--all] [--run] [--docs <checkout>]
 //
 // The change is the working tree and the untracked files against HEAD, or against <rev> with
-// --since (origin/main: everything not pushed), or the paths given, comma-separated, from the
+// --since (origin/main: everything not pushed), or against the last tag with --since-tag (what
+// runs before a tag, WIP.md "Versions and tags"), or the paths given, comma-separated, from the
 // repository's root, to see what a change would pick. --all picks every job whole. Without --run it
 // prints the Drover commands, run from ext/PicoLanes/python; with --run it runs them one after
 // another, and exits with the first non-zero code. --docs, or TB_DOCS, names the documentation
@@ -35,7 +36,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const words = process.argv.slice(2);
-const usage = "usage: node tools/affected.mjs [--since <rev> | --paths <paths>] [--all] [--run] [--docs <checkout>]";
+const usage = "usage: node tools/affected.mjs [--since <rev> | --since-tag | --paths <paths>] [--all] [--run] [--docs <checkout>]";
 function option(name) {
   const at = words.indexOf(name);
   if (at < 0) return undefined;
@@ -52,19 +53,22 @@ function flag(name) {
   if (at >= 0) words.splice(at, 1);
   return at >= 0;
 }
-const since = option("--since");
+let since = option("--since");
 const given = option("--paths");
+const sinceTag = flag("--since-tag");
 const docs = option("--docs") ?? process.env.TB_DOCS;
 const all = flag("--all");
 const execute = flag("--run");
-if (words.length || (since && given)) {
+if (words.length || [since, given, sinceTag || undefined].filter((x) => x !== undefined).length > 1) {
   console.error(usage);
   process.exit(2);
 }
+if (sinceTag) since = execFileSync("git", ["describe", "--tags", "--abbrev=0"], { cwd: root, encoding: "utf8" }).trim();
 
 // The domains of the library's sources and the stand-in's, by the prefixes of their names.
 const LIBRARY_DOMAINS = {
   IaPreferences: ["options.", "keymap.", "theme."],
+  IaDesigner: ["designer."],
   IaCapture: ["capture."],
   IaPng: ["capture."],
   IaBuild: ["build.", "run."],
@@ -87,6 +91,7 @@ const COMPILER_LINK = ["IaCompiler", "IaCodec"];
 const PROJECT = "project";
 const STANDIN_DOMAINS = {
   Preferences: ["options.", "keymap.", "theme."],
+  Designer: ["designer."],
   Capture: ["capture."],
   Build: ["build.", "run.", "console."],
   Debugger: ["debugger.", "command.", "console."],
@@ -223,10 +228,13 @@ function place(p) {
     return void pick.why.push(`${p}: every unit case`);
   }
   if (p === "tools/affected.mjs") return void pick.why.push(`${p}: nothing (this tool)`);
+  if (p === "test/replay/Replayer/tBLaunch.json")
+    return void (pick.unit.add("replayer-*"), pick.why.push(`${p}: the Replayer's build, in the unit job`));
   if (p.startsWith("test/replay/") || p === "tools/wire-replay.mjs" || p === "tools/check-replay.mjs" || p === "jobs/replay.job.json")
     return void ((pick.replay = true), pick.why.push(`${p}: the replay job`));
   if (p === "jobs/unit.job.json") return void (pick.unit.add(ALL), (pick.allCases = true), pick.why.push(`${p}: the unit job whole`));
   if (p === "jobs/conformance.job.json") return suite(ALL, ["32", "64"], `${p}: the conformance job whole`);
+  if (p === "jobs/tblaunch.job.json") return void pick.why.push(`${p}: nothing (it runs against an installed tblaunch, by hand)`);
   if (p === "spec/SPEC.md") return suite(["framing"], ["64"], `${p}: framing, which reads section 10's tokens`);
   if (/\.md$/.test(p) || p === ".gitignore" || p === ".gitattributes") return void pick.why.push(`${p}: nothing (prose)`);
   everything(`${p}: not in the table, so everything`);

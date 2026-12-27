@@ -3,10 +3,10 @@
 ' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
 ' compiler views over a compiler of its own (section 5.9, Compiler.twin), a build and a console
 ' (sections 5.10 and 5.11, Build.twin), a debugger and its commands (section 5.12 and
-' command.*, Debugger.twin), options, keyboard shortcuts and themes (section 5.14,
-' Preferences.twin), and captures of a window it draws for itself (section 5.16, Capture.twin).
-' It has no real window. The
-' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
+' command.*, Debugger.twin), a form designer (section 5.13, Designer.twin), options, keyboard
+' shortcuts and themes (section 5.14, Preferences.twin), and captures of a window it draws for
+' itself (section 5.16, Capture.twin). It has no real window. The conformance suite
+' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
 '
@@ -44,6 +44,7 @@ Module Standin
         Set backend.Debugger.Build = backend.Build
         Set backend.Preferences.Server = server
         Set backend.Preferences.Debugger = backend.Debugger
+        Set backend.Designer.Server = server
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -59,6 +60,7 @@ Module Standin
             backend.Build.Pump
             backend.Debugger.Pump
             backend.Preferences.Pump
+            backend.Designer.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -118,8 +120,8 @@ End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
 ' connection; the project, the editor, the compiler, the build and the console, the debugger and
-' its commands, and the options, keymap and themes, by Work, Compiler, Build, Debugger and
-' Preferences.
+' its commands, the designer, and the options, keymap and themes, by Work, Compiler, Build,
+' Debugger, Designer and Preferences.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -133,6 +135,7 @@ Class StandinBackend
     Implements IaOptionsModel
     Implements IaKeymapModel
     Implements IaThemeModel
+    Implements IaDesignerModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -148,6 +151,7 @@ Class StandinBackend
     Public Build As New StandinBuild
     Public Debugger As New StandinDebugger
     Public Preferences As New StandinPreferences
+    Public Designer As New StandinDesigner
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -223,8 +227,54 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the options, keymap and themes, and capture alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, and capture alone"
     End Sub
+
+    ' ---- IaDesignerModel, by Designer ----
+
+    Private Function IaDesignerModel_Kind() As String
+        Return "form"
+    End Function
+
+    Private Function IaDesignerModel_File() As String
+        Return "Form1.tbform"
+    End Function
+
+    Private Function IaDesignerModel_Controls() As Collection
+        Return Designer.Controls()
+    End Function
+
+    Private Function IaDesignerModel_Zoom() As Double
+        Return 1
+    End Function
+
+    Private Function IaDesignerModel_Grid() As Boolean
+        Return True
+    End Function
+
+    Private Function IaDesignerModel_DesignerId() As String
+        Return "standin-form1"
+    End Function
+
+    Private Sub IaDesignerModel_SelectControls(ByVal names As Collection)
+        Designer.SelectControls names
+    End Sub
+
+    Private Function IaDesignerModel_SetProperty(ByVal controlName As String, ByVal propertyName As String, ByVal value As IaValue) As String
+        Return Designer.SetProperty(controlName, propertyName, value)
+    End Function
+
+    Private Function IaDesignerModel_PropertyRows() As Collection
+        Return Designer.PropertyRows()
+    End Function
+
+    Private Function IaDesignerModel_Alphabetic() As Boolean
+        Return False
+    End Function
+
+    Private Function IaDesignerModel_ToolboxTiles() As Collection
+        Return Designer.ToolboxTiles()
+    End Function
 
     ' ---- IaOptionsModel, IaKeymapModel and IaThemeModel, by Preferences ----
 

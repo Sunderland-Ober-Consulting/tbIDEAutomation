@@ -115,6 +115,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaPreferences.twin",
       "Sources/Library/IaPreferences.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaDesigner.twin",
+      "Sources/Library/IaDesigner.twin"
     ]
   ]
 }

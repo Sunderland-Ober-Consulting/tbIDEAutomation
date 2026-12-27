@@ -1,0 +1,369 @@
+' IaDesigner.twin: the designer domain (SPEC.md section 5.13).
+'
+'   IaControl         a control of the open designer, as the backend describes it
+'   IaToolboxTile     a tile of the Toolbox
+'   IaDesignerModel   what a backend gives of its form or report designer: it implements this
+'                     beside IaIdeBackend
+'   IaDesigners       designer.get, select, setProperty, properties and toolbox
+'
+' The library reads the params, writes the JSON, gives the errors and waits; the backend answers
+' what its designer shows and applies a change, as a click on a control or an edit in the
+' Properties panel would. It calls IaServer.Changed "designer.get" whenever anything designer.get
+' gives changes: a designer opened or closed, a control added, moved, edited or selected, the zoom
+' or the grid.
+'
+' designer.get with no designer open has kind null, file null, no controls, zoom 1, grid false
+' and id "". designer.select and designer.setProperty need a designer open, and are refused
+' without one. designer.select's names are the controls to select, and no other; an empty list
+' clears the selection; a name no control has is noSuchElement {name}. designer.setProperty's
+' control is a control's name (noSuchElement {control}), its name one of the control's properties
+' (noSuchElement {name}), and its value of the JSON type of the property's value unless that is
+' null (invalidParams {member: "value"}); the backend may refuse a value of its own, which is
+' refused with its reason.
+'
+' An action is answered once what it asked for holds in the model and the ui condition of
+' wait.idle has held for 100 ms, counted from when the backend applied the change: designer.select
+' once exactly the controls named are selected; designer.setProperty once the control's property
+' has the value given (for Name, once a control has the new name). Until then it is looked at on
+' each of the server's ticks; at its timeout the server answers timeout.
+
+' A control of the designer (SPEC.md section 5.13, designer.get's controls).
+[COMCreatable(False)]
+Class IaControl
+    Public Name As String
+    ' Its type, as the Toolbox names it ("CommandButton").
+    Public ControlType As String
+    ' Where it is drawn, in client pixels at 1x; Nothing, null, when it is not.
+    Public Bounds As IaRect
+    ' Its properties, an object of names and JSON values, as the Properties panel holds them.
+    Public Properties As IaValue
+    Public Selected As Boolean
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "type", IaJson.NewString(ControlType)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        If Properties Is Nothing Then v.SetMember "properties", IaJson.NewObject() Else v.SetMember "properties", Properties
+        v.SetMember "selected", IaJson.NewBool(Selected)
+        Return v
+    End Function
+End Class
+
+' A tile of the Toolbox (SPEC.md section 5.13, designer.toolbox's tiles).
+[COMCreatable(False)]
+Class IaToolboxTile
+    Public Name As String
+    Public Bounds As IaRect
+    ' The Toolbox's group the tile is in.
+    Public Group As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        v.SetMember "group", IaJson.NewString(Group)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its designer.
+Class IaDesignerModel
+    ' "form", "report" or "custom", or "" when no designer is open.
+    Public Function Kind() As String
+    End Function
+
+    ' The file the designer shows, as project.files names it; "" for none.
+    Public Function File() As String
+    End Function
+
+    ' Its controls, as IaControl, in the designer's order.
+    Public Function Controls() As Collection
+    End Function
+
+    ' The zoom, a factor: 1 for 100 %.
+    Public Function Zoom() As Double
+    End Function
+
+    Public Function Grid() As Boolean
+    End Function
+
+    ' The designer's id, as the IDE gives it (FormDesignerId).
+    Public Function DesignerId() As String
+    End Function
+
+    ' Selects the controls named, strings, and no other. The library has checked that each exists.
+    Public Sub SelectControls(ByVal names As Collection)
+    End Sub
+
+    ' Sets the control's property to the value, as the Properties panel would. The library has
+    ' checked the control, the property and the value's type. Returns "" when the value is taken,
+    ' or why the IDE refuses it.
+    Public Function SetProperty(ByVal controlName As String, ByVal propertyName As String, ByVal value As IaValue) As String
+    End Function
+
+    ' The Properties panel's rows, as IaTreeRow (IaDebugger.twin), in its order.
+    Public Function PropertyRows() As Collection
+    End Function
+
+    ' Whether the Properties panel lists the properties alphabetically, not by category.
+    Public Function Alphabetic() As Boolean
+    End Function
+
+    ' The Toolbox's tiles, as IaToolboxTile, in its order.
+    Public Function ToolboxTiles() As Collection
+    End Function
+End Class
+
+' The designer requests. The reads are answered at once; the actions wait for their change, one
+' at a time, as the server's one-action rule has it.
+[COMCreatable(False)]
+Class IaDesigners
+    ' How long the ui condition must hold after a change before the action is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaDesignerModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The action waiting for its change, what it asked for, and when the change was applied.
+    Private mCall As IaCall
+    Private mNames As Collection
+    Private mControl As String
+    Private mProperty As String
+    Private mValue As IaValue
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal model As IaDesignerModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("designer.get", "designer.select", "designer.setProperty", "designer.properties", "designer.toolbox")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "designer.get"
+                c.Respond View()
+                Exit Sub
+            Case "designer.properties"
+                Dim ra As IaValue = IaJson.NewArray()
+                Dim rows As Collection = mModel.PropertyRows()
+                Dim row As IaTreeRow
+                If Not rows Is Nothing Then
+                    For Each row In rows
+                        ra.AddItem row.ToJson(Nothing)
+                    Next
+                End If
+                Dim rp As IaValue = IaJson.NewObject()
+                rp.SetMember "rows", ra
+                rp.SetMember "alphabetic", IaJson.NewBool(mModel.Alphabetic())
+                c.Respond rp
+                Exit Sub
+            Case "designer.toolbox"
+                Dim ta As IaValue = IaJson.NewArray()
+                Dim tiles As Collection = mModel.ToolboxTiles()
+                Dim tile As IaToolboxTile
+                If Not tiles Is Nothing Then
+                    For Each tile In tiles
+                        ta.AddItem tile.ToJson()
+                    Next
+                End If
+                Dim rt As IaValue = IaJson.NewObject()
+                rt.SetMember "tiles", ta
+                c.Respond rt
+                Exit Sub
+        End Select
+
+        If Len(mModel.Kind()) = 0 Then
+            c.Fail IaWire.ErrRefused, "no designer is open"
+            Exit Sub
+        End If
+        Select Case c.Method
+            Case "designer.select"
+                Dim names As Collection
+                If Not IaParams.ReadStrings(c, c.Params, "names", "names", True, False, names) Then Exit Sub
+                Dim n As Variant
+                For Each n In names
+                    If ControlByName(CStr(n)) Is Nothing Then
+                        Missing c, "name", CStr(n), "no control " & n
+                        Exit Sub
+                    End If
+                Next
+                Set mNames = names
+                mModel.SelectControls names
+            Case "designer.setProperty"
+                If Not ReadProperty(c) Then Exit Sub
+                Dim why As String = mModel.SetProperty(mControl, mProperty, mValue)
+                If Len(why) > 0 Then
+                    c.Fail IaWire.ErrRefused, why
+                    Exit Sub
+                End If
+        End Select
+        Set mCall = c
+        mAppliedMs = mClock.NowMs()
+        Look
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+    End Sub
+
+    ' designer.get's result.
+    Private Function View() As IaValue
+        Dim r As IaValue = IaJson.NewObject()
+        Dim k As String = mModel.Kind()
+        Dim a As IaValue = IaJson.NewArray()
+        If Len(k) = 0 Then
+            r.SetMember "kind", IaJson.NewNull()
+            r.SetMember "file", IaJson.NewNull()
+            r.SetMember "controls", a
+            r.SetMember "zoom", IaJson.NewInt(1)
+            r.SetMember "grid", IaJson.NewBool(False)
+            r.SetMember "id", IaJson.NewString("")
+        Else
+            r.SetMember "kind", IaJson.NewString(k)
+            r.SetMember "file", IaParams.StringOrNull(mModel.File())
+            Dim ct As IaControl
+            Dim list As Collection = mModel.Controls()
+            If Not list Is Nothing Then
+                For Each ct In list
+                    a.AddItem ct.ToJson()
+                Next
+            End If
+            r.SetMember "controls", a
+            r.SetMember "zoom", IaJson.NewDouble(mModel.Zoom())
+            r.SetMember "grid", IaJson.NewBool(mModel.Grid())
+            r.SetMember "id", IaJson.NewString(mModel.DesignerId())
+        End If
+        r.SetMember "version", IaJson.NewInt(mServer.Version("designer.get"))
+        Return r
+    End Function
+
+    ' Answers the action once its change holds and the UI is still.
+    Private Sub Look()
+        If Not Holds() Then Exit Sub
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond
+    End Sub
+
+    ' Whether what the action asked for holds in the model.
+    Private Function Holds() As Boolean
+        Dim ct As IaControl
+        Select Case mCall.Method
+            Case "designer.select"
+                Dim n As Variant
+                Dim want As Boolean
+                Dim list As Collection = mModel.Controls()
+                If list Is Nothing Then Return mNames.Count = 0
+                For Each ct In list
+                    want = False
+                    For Each n In mNames
+                        If StrComp(CStr(n), ct.Name, vbBinaryCompare) = 0 Then want = True
+                    Next
+                    If ct.Selected <> want Then Return False
+                Next
+                Return True
+            Case "designer.setProperty"
+                If StrComp(mProperty, "Name", vbTextCompare) = 0 And mValue.Kind = iaString Then
+                    Return Not ControlByName(mValue.StrValue) Is Nothing
+                End If
+                Set ct = ControlByName(mControl)
+                If ct Is Nothing Then Return False
+                If ct.Properties Is Nothing Then Return False
+                If Not ct.Properties.Has(mProperty) Then Return False
+                Return IaPreferencesWire.Same(ct.Properties.Member(mProperty), mValue)
+        End Select
+        Return False
+    End Function
+
+    ' designer.setProperty's control, name and value, checked.
+    Private Function ReadProperty(ByVal c As IaCall) As Boolean
+        Dim member As Variant
+        Dim v As IaValue
+        For Each member In Array("control", "name")
+            Set v = c.Params.Member(member)
+            If v Is Nothing Then
+                Invalid c, CStr(member), member & " is required"
+                Return False
+            End If
+            If v.Kind <> iaString Then
+                Invalid c, CStr(member), member & " must be a string"
+                Return False
+            End If
+        Next
+        mControl = c.Params.Member("control").StrValue
+        mProperty = c.Params.Member("name").StrValue
+        Set mValue = c.Params.Member("value")
+        If mValue Is Nothing Then
+            Invalid c, "value", "value is required"
+            Return False
+        End If
+        Dim ct As IaControl = ControlByName(mControl)
+        If ct Is Nothing Then
+            Missing c, "control", mControl, "no control " & mControl
+            Return False
+        End If
+        Dim now As IaValue
+        If Not ct.Properties Is Nothing Then Set now = ct.Properties.Member(mProperty)
+        If now Is Nothing Then
+            Missing c, "name", mProperty, "the control " & mControl & " has no property " & mProperty
+            Return False
+        End If
+        If now.Kind <> iaNull And mValue.Kind <> now.Kind Then
+            Invalid c, "value", "value must be of the type of the property's value"
+            Return False
+        End If
+        Return True
+    End Function
+
+    Private Function ControlByName(ByVal controlName As String) As IaControl
+        Dim list As Collection = mModel.Controls()
+        If list Is Nothing Then Return Nothing
+        Dim ct As IaControl
+        For Each ct In list
+            If StrComp(ct.Name, controlName, vbBinaryCompare) = 0 Then Return ct
+        Next
+        Return Nothing
+    End Function
+
+    Private Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    Private Sub Missing(ByVal c As IaCall, ByVal member As String, ByVal value As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember member, IaJson.NewString(value)
+        c.Fail IaWire.ErrNoSuchElement, message, d
+    End Sub
+End Class

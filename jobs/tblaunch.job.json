@@ -1,0 +1,64 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "tblaunch",
+  "version": "0.2",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "suite": ""
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/tblaunch",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "conformance-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "test\\conformance\\run.mjs",
+        "{tblaunch}\\tblaunch.exe",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--files",
+        "{suite}"
+      ]
+    },
+    {
+      "name": "conformance-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "test\\conformance\\run.mjs",
+        "{tblaunch}\\tblaunch64.exe",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--files",
+        "{suite}"
+      ]
+    }
+  ]
+}

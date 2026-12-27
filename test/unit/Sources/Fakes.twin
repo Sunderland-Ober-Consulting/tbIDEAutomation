@@ -2878,3 +2878,193 @@ Class FakePreferences
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with a form designer (IaDesigner.twin): Command1 and Text1 on Form1. Each change is
+' logged; with DelayChanges it waits for ApplyPending. A Width below 0 is refused.
+Class FakeDesigner
+    Implements IaIdeBackend
+    Implements IaDesignerModel
+
+    Public Inner As New FakeBackend
+    Public Controls As New Collection
+    Public IsOpen As Boolean
+    Public Log As New Collection
+    Public DelayChanges As Boolean
+    Private mPending As New Collection
+
+    Private Sub Class_Initialize()
+        Controls.Add MakeControl("Command1", "CommandButton", "{""Name"":""Command1"",""Caption"":""Go"",""Width"":80}", 10, 10, 80, 24)
+        Controls.Add MakeControl("Text1", "TextBox", "{""Name"":""Text1"",""Text"":"""",""Width"":120,""Tag"":null}", 10, 40, 120, 20)
+        IsOpen = True
+    End Sub
+
+    Private Function MakeControl(ByVal n As String, ByVal t As String, ByVal props As String, _
+            ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaControl
+        Dim c As New IaControl
+        c.Name = n
+        c.ControlType = t
+        Set c.Properties = IaJson.Parse(props)
+        Set c.Bounds = New IaRect
+        c.Bounds.SetTo x, y, w, h
+        Return c
+    End Function
+
+    Public Function ControlOf(ByVal n As String) As IaControl
+        Dim c As IaControl
+        For Each c In Controls
+            If c.Name = n Then Return c
+        Next
+        Return Nothing
+    End Function
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Public Sub ApplyPending()
+        Dim e As Variant
+        For Each e In mPending
+            Apply e
+        Next
+        Set mPending = New Collection
+    End Sub
+
+    Private Sub Change(ByVal entry As Variant)
+        If DelayChanges Then mPending.Add entry Else Apply entry
+    End Sub
+
+    Private Sub Apply(ByVal entry As Variant)
+        Dim c As IaControl
+        Select Case entry(0)
+            Case "select"
+                Dim names As Collection = entry(1)
+                Dim n As Variant
+                For Each c In Controls
+                    c.Selected = False
+                    For Each n In names
+                        If n = c.Name Then c.Selected = True
+                    Next
+                Next
+            Case "set"
+                Set c = ControlOf(entry(1))
+                Dim v As IaValue = entry(3)
+                c.Properties.SetMember entry(2), v
+                If entry(2) = "Name" Then c.Name = v.StrValue
+        End Select
+    End Sub
+
+    Private Function IaDesignerModel_Kind() As String
+        If IsOpen Then Return "form"
+        Return ""
+    End Function
+
+    Private Function IaDesignerModel_File() As String
+        Return "/Sources/Form1.tbform"
+    End Function
+
+    Private Function IaDesignerModel_Controls() As Collection
+        If Not IsOpen Then Return New Collection
+        Return Controls
+    End Function
+
+    Private Function IaDesignerModel_Zoom() As Double
+        Return 1.5
+    End Function
+
+    Private Function IaDesignerModel_Grid() As Boolean
+        Return True
+    End Function
+
+    Private Function IaDesignerModel_DesignerId() As String
+        Return "D1"
+    End Function
+
+    Private Sub IaDesignerModel_SelectControls(ByVal names As Collection)
+        Dim r As String
+        Dim n As Variant
+        For Each n In names
+            If Len(r) > 0 Then r = r & ","
+            r = r & n
+        Next
+        Log.Add "select " & r
+        Change Array("select", names)
+    End Sub
+
+    Private Function IaDesignerModel_SetProperty(ByVal controlName As String, ByVal propertyName As String, ByVal value As IaValue) As String
+        Log.Add "set " & controlName & "." & propertyName & " " & IaJson.Serialize(value)
+        If propertyName = "Width" And value.Kind = iaNumber Then
+            If value.DblValue < 0 Then Return "Width must be 0 or more"
+        End If
+        Change Array("set", controlName, propertyName, value)
+        Return ""
+    End Function
+
+    Private Function IaDesignerModel_PropertyRows() As Collection
+        Dim r As New Collection
+        Dim cat As New IaTreeRow
+        cat.Name = "Appearance"
+        cat.HasChildren = True
+        cat.Expanded = True
+        Dim ch As IaTreeRow = cat.AddChild("Caption", "Go", "String")
+        ch.Editable = True
+        r.Add cat
+        Return r
+    End Function
+
+    Private Function IaDesignerModel_Alphabetic() As Boolean
+        Return False
+    End Function
+
+    Private Function IaDesignerModel_ToolboxTiles() As Collection
+        Dim r As New Collection
+        Dim t As New IaToolboxTile
+        t.Name = "CommandButton"
+        t.Group = "General"
+        Set t.Bounds = New IaRect
+        t.Bounds.SetTo 0, 0, 24, 24
+        r.Add t
+        Return r
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class
