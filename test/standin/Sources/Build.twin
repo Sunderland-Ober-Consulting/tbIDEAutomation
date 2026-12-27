@@ -10,10 +10,10 @@
 ' console.execute runs, on the next Pump:
 '
 '   ? <literal>     prints a string literal or a number
-'   <name>          runs the project's Sub <name>: its Debug.Print <literal> and Debug.Cls
-'                   statements, nothing else
+'   <name>          runs the project's Sub <name> under the debugger (Debugger.twin), which ends
+'                   the run, and its answer, once the Sub has ended
 '
-' anything else prints an error line. A print ending in ; leaves the line open, and the next print
+' anything else prints an error line, as does a Sub's name while a run is under way. A print ending in ; leaves the line open, and the next print
 ' is appended to it. The input comes first, as a line of kind "input", and the run ends with
 ' "(time taken: <seconds>s)", of kind "ide". The console's Clear command clears it on the next
 ' Pump; closing the project clears it too (Work.twin). The input is always empty, with no
@@ -24,6 +24,7 @@ Class StandinBuild
     Public Server As IaServer
     Public Work As StandinWork
     Public Compiler As StandinCompiler
+    Public Debugger As StandinDebugger
 
     Private mClock As IaClock
 
@@ -171,14 +172,14 @@ Class StandinBuild
     ' ---- the console -------------------------------------------------------------------------
 
     ' A line of the console; a build's log holds it too.
-    Private Sub Say(ByVal kind As String, ByVal text As String)
+    Public Sub Say(ByVal kind As String, ByVal text As String)
         mOpen = False
         Server.Console.AddLine kind, text, Stamp()
         If Not mResult Is Nothing Then mResult.AddLog text
     End Sub
 
     ' Printed text: appended to an open line, or a new line; keepOpen leaves it open.
-    Private Sub PrintOut(ByVal text As String, ByVal keepOpen As Boolean)
+    Public Sub PrintText(ByVal text As String, ByVal keepOpen As Boolean)
         If mOpen Then
             Server.Console.Append text
         Else
@@ -200,16 +201,32 @@ Class StandinBuild
         Dim t As String = Trim$(text)
         If Left$(t, 1) = "?" Then
             PrintStatement VBA.Mid$(t, 2)
-        ElseIf Not RunSub(t) Then
+        ElseIf Debugger.Active Then
+            Say "error", "a run is under way"
+        ElseIf Debugger.StartFromConsole(t, op, startMs) Then
+            ' the debugger ends the run and its answer
+            Exit Sub
+        Else
             Say "error", "'" & t & "' is not defined"
         End If
+        EndExecute op, startMs
+    End Sub
+
+    ' Debug.Cls of a run.
+    Public Sub ClearByProgram()
+        mOpen = False
+        Server.Console.Clear "program"
+    End Sub
+
+    ' A console run has ended: the time it took, and its answer.
+    Public Sub EndExecute(ByVal op As IaOperation, ByVal startMs As Double)
         Dim micro As Long = CLng((mClock.NowMs() - startMs) * 1000)
         Say "ide", "(time taken: " & (micro \ 1000000) & "." & Format$(micro Mod 1000000, "000000") & "s)"
         If Not op.Finished Then op.Complete
     End Sub
 
     ' Debug.Print's argument: a string literal or a number, with an optional ; at its end.
-    Private Sub PrintStatement(ByVal expr As String)
+    Public Sub PrintStatement(ByVal expr As String)
         Dim e As String = Trim$(expr)
         Dim keepOpen As Boolean
         If Right$(e, 1) = ";" Then
@@ -217,77 +234,11 @@ Class StandinBuild
             e = Trim$(Left$(e, Len(e) - 1))
         End If
         If Len(e) >= 2 And Left$(e, 1) = """" And Right$(e, 1) = """" Then
-            PrintOut Replace$(VBA.Mid$(e, 2, Len(e) - 2), """""", """"), keepOpen
+            PrintText Replace$(VBA.Mid$(e, 2, Len(e) - 2), """""", """"), keepOpen
         ElseIf IsNumeric(e) And Len(e) > 0 Then
-            PrintOut e, keepOpen
+            PrintText e, keepOpen
         Else
             Say "error", "the stand-in prints only literals: " & e
         End If
     End Sub
-
-    ' Runs the Sub of the project named name; false when it has none.
-    Private Function RunSub(ByVal name As String) As Boolean
-        If Len(name) = 0 Or Not Work.Loaded Then Return False
-        Dim f As StandinFile
-        Dim lines() As String
-        Dim i As Long
-        Dim j As Long
-        Dim s As String
-        For Each f In Work.SourceFiles()
-            lines = Split(f.Text, vbLf)
-            For i = 0 To UBound(lines)
-                If StrComp(SubName(Statement(lines(i))), name, vbTextCompare) = 0 Then
-                    For j = i + 1 To UBound(lines)
-                        s = Statement(lines(j))
-                        If StrComp(s, "End Sub", vbTextCompare) = 0 Then Exit For
-                        If StrComp(Left$(s, 12), "Debug.Print ", vbTextCompare) = 0 Then
-                            PrintStatement VBA.Mid$(s, 13)
-                        ElseIf StrComp(s, "Debug.Cls", vbTextCompare) = 0 Then
-                            mOpen = False
-                            Server.Console.Clear "program"
-                        End If
-                    Next
-                    Return True
-                End If
-            Next
-        Next
-        Return False
-    End Function
-
-    ' The line trimmed, without its CR and without a comment outside a string.
-    Private Function Statement(ByVal s As String) As String
-        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
-        Dim inString As Boolean
-        Dim i As Long
-        Dim ch As String
-        For i = 1 To Len(s)
-            ch = VBA.Mid$(s, i, 1)
-            If ch = """" Then
-                inString = Not inString
-            ElseIf ch = "'" And Not inString Then
-                s = Left$(s, i - 1)
-                Exit For
-            End If
-        Next
-        Return Trim$(s)
-    End Function
-
-    ' The name of the Sub a statement declares; "" for none.
-    Private Function SubName(ByVal s As String) As String
-        Dim w As String
-        Do
-            w = LCase$(Split(s & " ", " ")(0))
-            Select Case w
-                Case "public", "private", "friend", "static"
-                    s = Trim$(VBA.Mid$(s, Len(w) + 1))
-                Case "sub"
-                    s = Trim$(VBA.Mid$(s, 4))
-                    Dim stop_ As Long = InStr(s, "(")
-                    If stop_ > 0 Then s = Left$(s, stop_ - 1)
-                    Return Trim$(s)
-                Case Else
-                    Return ""
-            End Select
-        Loop
-    End Function
 End Class

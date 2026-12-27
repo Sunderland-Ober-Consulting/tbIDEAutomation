@@ -25,6 +25,8 @@ Module Kit
     Public CaptureFake As FakeCapture
     ' The backend of BeginBuild, whose Compiler is CompilerFake.
     Public BuildFake As FakeBuildConsole
+    ' The backend of BeginDebugger, whose Compiler is CompilerFake.
+    Public DebuggerFake As FakeDebugger
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -197,6 +199,19 @@ Module Kit
         Set Sink = New FakeOutput
         Set Clock = New FakeClock
         Set Server = New IaServer(BuildFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has a debugger and a compiler.
+    Public Sub BeginDebugger()
+        Set DebuggerFake = New FakeDebugger
+        Set CompilerFake = DebuggerFake.Compiler
+        Set Backend = DebuggerFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(DebuggerFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady

@@ -118,7 +118,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
@@ -804,6 +804,38 @@ TreeRow = { path: string[], name, value: string, type: string, expanded: boolean
 Run, stop, step and break are `command.execute` of the IDE's commands (`tbDebug_StartOrContinue`,
 `tbDebug_Stop`, `tbDebug_StepInto`, `tbDebug_StepOut`, `tbDebug_BreakInto`,
 `tbDebug_RunOrPreview`, `tbDebug_ToggleBreakpoint`).
+
+A row's `path` is the names of the rows from the panel's top row down to it. `children` is present
+when the row is expanded and its children are loaded, and absent otherwise.
+
+`debugger.variables` expands each path in `expand`, and each path's parents, a parent before its
+child. `debugger.expand` expands one row. Both answer once every row asked for shows its children
+and the `ui` condition has held for 100 ms after the last expansion. A row already expanded
+needs no wait. A path that names no row is `noSuchElement` with `{path}`: the panel has no row of
+that name, or its parent shows its children and none of them has the name.
+
+`debugger.setValue` and `debugger.hover` need the debugger paused, and are `refused` without a
+pause. `setValue` of a row that is not `editable` is `refused`. `setValue` answers the row as the
+panel shows it once the value is taken, or `row: null` when the row has gone. `debugger.evaluate`
+is `compilerDown` while the compiler is not running or is in Safe Mode.
+
+`debugger.addWatch` answers once the Watches panel shows a new row for the expression, and
+`debugger.clearWatches` once it shows none. Each then waits for the `ui` condition to hold for
+100 ms.
+
+Breakpoints are by line: a breakpoint's place has `column` 1. `setBreakpoint` on a line that holds
+one already, and `clearBreakpoint` on a line that holds none, answer at once. A line that cannot
+hold a breakpoint (no such file or line, or no statement on it) is `refused`.
+
+`debugger.errorPanel.press` with no error panel shown is `refused`. A button the panel does not
+have is `noSuchElement` with `{button}`. The panel moves after it is drawn, so the IDE presses only
+once the panel's bounds have not changed for 100 ms and the `ui` condition has held as long. It
+answers once the press has been taken.
+
+`debugger.get`'s `version` grows when anything it gives changes. `debugger.changed` is raised when
+`running`, `paused` or `place` changes. `debugger.stopped` is raised each time the debugger comes
+to a pause, with the place and the reason the IDE gives (`breakpoint`, `step`, `break`, `error`,
+`stop`). `debugger.errorPanel` is raised when the panel is shown and when it goes.
 
 | event | params |
 |---|---|

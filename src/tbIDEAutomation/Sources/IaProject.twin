@@ -60,6 +60,8 @@ Class IaOperation
     ' compiler.restart, compiler.setTarget: the new compiler's process id; 0 (null) for one the
     ' client provides.
     Public Pid As Long
+    ' debugger.evaluate: what it answers, which the library makes and the backend fills.
+    Public Evaluation As IaEvaluation
 
     Private mOwner As IaOperationOwner
     Private mCall As IaCall

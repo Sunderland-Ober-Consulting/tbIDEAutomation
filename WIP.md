@@ -62,8 +62,9 @@ to the page; none of that survives the move. This repository holds:
   lifecycle, the registry tree, a project and an editor held in memory (`Work.twin`), a
   compiler of its own over them (`Compiler.twin`: compile events, problems, restart, target), a
   build and a console (`Build.twin`: build events, `console.execute` of a Sub's `Debug.Print`),
-  and captures of a window it draws for itself (`Capture.twin`), with no real window: what the
-  suite runs against to test itself.
+  a debugger and its commands (`Debugger.twin`: a run of a Sub's statements that pauses at
+  breakpoints and errors, its locals, watches and memory), and captures of a window it draws for
+  itself (`Capture.twin`), with no real window: what the suite runs against to test itself.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.

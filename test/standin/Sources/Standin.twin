@@ -2,8 +2,9 @@
 ' that serves the lifecycle of section 3, the registry tree (section 3.3, through the library's
 ' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
 ' compiler views over a compiler of its own (section 5.9, Compiler.twin), a build and a console
-' (sections 5.10 and 5.11, Build.twin), and captures of a window it draws for itself (section
-' 5.16, Capture.twin). It has no real window. The
+' (sections 5.10 and 5.11, Build.twin), a debugger and its commands (section 5.12 and
+' command.*, Debugger.twin), and captures of a window it draws for itself (section 5.16,
+' Capture.twin). It has no real window. The
 ' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -36,6 +37,10 @@ Module Standin
         Set backend.Build.Server = server
         Set backend.Build.Work = backend.Work
         Set backend.Build.Compiler = backend.Compiler
+        Set backend.Build.Debugger = backend.Debugger
+        Set backend.Debugger.Server = server
+        Set backend.Debugger.Work = backend.Work
+        Set backend.Debugger.Build = backend.Build
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -49,6 +54,7 @@ Module Standin
             End If
             backend.Compiler.Pump
             backend.Build.Pump
+            backend.Debugger.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -107,8 +113,8 @@ Module Standin
 End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
-' connection; the project, the editor, the compiler, the build and the console, by Work, Compiler
-' and Build.
+' connection; the project, the editor, the compiler, the build and the console, the debugger and
+' its commands, by Work, Compiler, Build and Debugger.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -117,6 +123,8 @@ Class StandinBackend
     Implements IaCaptureModel
     Implements IaBuildModel
     Implements IaConsoleModel
+    Implements IaDebuggerModel
+    Implements IaCommandTable
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -130,6 +138,7 @@ Class StandinBackend
     Public Compiler As New StandinCompiler
     Public Capture As New StandinCapture
     Public Build As New StandinBuild
+    Public Debugger As New StandinDebugger
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -205,7 +214,109 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console and capture alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands and capture alone"
+    End Sub
+
+    ' ---- IaDebuggerModel and IaCommandTable, by Debugger ----
+
+    Private Function IaDebuggerModel_Running() As Boolean
+        Return Debugger.Running()
+    End Function
+
+    Private Function IaDebuggerModel_Paused() As Boolean
+        Return Debugger.Paused()
+    End Function
+
+    Private Function IaDebuggerModel_StopPlace() As IaPlace
+        Return Debugger.StopPlace()
+    End Function
+
+    Private Function IaDebuggerModel_StopReason() As String
+        Return Debugger.StopReason()
+    End Function
+
+    Private Function IaDebuggerModel_ErrorPanel() As IaErrorPanel
+        Return Debugger.ErrorPanel()
+    End Function
+
+    Private Function IaDebuggerModel_CallStack() As Collection
+        Return Debugger.CallStack()
+    End Function
+
+    Private Function IaDebuggerModel_StackReady() As Boolean
+        Return True
+    End Function
+
+    Private Function IaDebuggerModel_Rows(ByVal panel As String) As Collection
+        Return Debugger.Rows(panel)
+    End Function
+
+    Private Sub IaDebuggerModel_ExpandRow(ByVal panel As String, ByVal path As Collection)
+        Debugger.ExpandRow panel, path
+    End Sub
+
+    Private Sub IaDebuggerModel_SetValue(ByVal panel As String, ByVal path As Collection, ByVal value As String, ByVal op As IaOperation)
+        Debugger.SetValue panel, path, value, op
+    End Sub
+
+    Private Sub IaDebuggerModel_AddWatch(ByVal expression As String)
+        Debugger.AddWatch expression
+    End Sub
+
+    Private Sub IaDebuggerModel_ClearWatches()
+        Debugger.ClearWatches
+    End Sub
+
+    Private Function IaDebuggerModel_Breakpoints() As Collection
+        Return Debugger.Breakpoints()
+    End Function
+
+    Private Function IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
+        Return Debugger.SetBreakpoint(file, line)
+    End Function
+
+    Private Sub IaDebuggerModel_ClearBreakpoint(ByVal file As String, ByVal line As Long)
+        Debugger.ClearBreakpoint file, line
+    End Sub
+
+    Private Sub IaDebuggerModel_ClearBreakpoints()
+        Debugger.ClearBreakpoints
+    End Sub
+
+    Private Sub IaDebuggerModel_Evaluate(ByVal expression As String, ByVal context As String, ByVal op As IaOperation)
+        Debugger.Evaluate expression, context, op
+    End Sub
+
+    Private Sub IaDebuggerModel_Hover(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Debugger.Hover file, line, column, op
+    End Sub
+
+    Private Sub IaDebuggerModel_PressErrorButton(ByVal button As String, ByVal op As IaOperation)
+        Debugger.PressErrorButton button, op
+    End Sub
+
+    Private Sub IaDebuggerModel_ShowMemory(ByVal expression As String, ByVal op As IaOperation)
+        Debugger.ShowMemory expression, op
+    End Sub
+
+    Private Function IaDebuggerModel_MemoryRows() As Collection
+        Return Debugger.MemoryRows()
+    End Function
+
+    Private Function IaDebuggerModel_MemoryAddress() As String
+        Return Debugger.MemoryAddress()
+    End Function
+
+    Private Function IaCommandTable_Commands() As Collection
+        Return Debugger.Commands()
+    End Function
+
+    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
+        Return Debugger.CommandById(id)
+    End Function
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
+        Debugger.Execute id
     End Sub
 
     ' ---- IaBuildModel and IaConsoleModel, by Build ----
@@ -536,6 +647,7 @@ Class StandinBackend
 
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
         If condition = "compiler" Then Return Compiler.IdleSince()
+        If condition = "debugger" Then Return Debugger.IdleSince()
         Return 0
     End Function
 

@@ -1,0 +1,995 @@
+' IaDebugger.twin: the debugger domain (SPEC.md section 5.12).
+'
+'   IaTreeRow          a row of the Variables, Watches or Call Stack panel (TreeRow)
+'   IaStackFrame       a frame of debugger.get's callStack
+'   IaErrorPanel       the error panel, while it is shown
+'   IaMemoryRow        a row of the memory pane
+'   IaEvaluation       what debugger.evaluate answers, which the backend fills
+'   IaDebuggerModel    what a backend gives of its debugger: it implements this beside
+'                      IaIdeBackend
+'   IaDebugger         every request and event of section 5.12
+'
+' A backend that implements IaDebuggerModel has the server serve section 5.12. The library reads
+' the params, writes the JSON and gives the errors; the backend answers what its debugger shows,
+' and does what is asked.
+'
+' The backend calls IaServer.Debugger.Changed whenever something debugger.get gives may have
+' changed. The library compares the view with the one it last saw: when it differs, the view's
+' version grows by one, and the library raises debugger.changed when running, paused or place
+' differ, debugger.stopped when the debugger has come to a pause, and debugger.errorPanel when the
+' panel has been shown or has gone.
+'
+' The panels' rows are trees. The backend gives each row's name; the library makes its path, the
+' names from the panel's top row down to the row. A row's Children are Nothing while the row is
+' collapsed, or expanded with its children not loaded yet.
+'
+' Most actions change what the panels or the margin show, as the explorer's do (IaProject.twin):
+' the library applies the change through the model, and answers once it shows (the row expanded
+' with its children loaded, the watch added, the watches gone, the breakpoint in the margin or
+' out of it) and the ui condition of wait.idle has held for 100 ms, counted from when the change
+' was applied. A change that holds already is answered at once. debugger.variables with expand
+' expands each path given and each of its parents, a parent before its child, and answers the
+' same way.
+'
+' debugger.setValue, evaluate, hover, errorPanel.press and memory.show go to the backend with an
+' IaOperation, which it completes once the action has ended, or fails with a code of SPEC.md
+' section 2.1. The library refuses first what it can tell: setValue and hover while the debugger
+' is not paused, setValue of a row that is not editable, evaluate while the compiler is down (when
+' the backend implements IaCompilerModel), errorPanel.press with no panel shown. errorPanel.press
+' waits until the panel's bounds have not changed for 100 ms and the ui condition has held as
+' long, then presses, since the panel moves after it is drawn.
+'
+' Breakpoints are by line: a breakpoint's place has column 1.
+
+' A row of a debugger panel (SPEC.md section 5.12, TreeRow). The library makes its path.
+[COMCreatable(False)]
+Class IaTreeRow
+    Public Name As String
+    Public Value As String
+    ' The type the panel shows.
+    Public TypeName As String
+    Public Expanded As Boolean
+    Public HasChildren As Boolean
+    Public Editable As Boolean
+    ' IaTreeRow, in the panel's order; Nothing while the row is collapsed or its children are not
+    ' loaded yet.
+    Public Children As Collection
+
+    Public Function AddChild(ByVal childName As String, ByVal childValue As String, ByVal childType As String) As IaTreeRow
+        If Children Is Nothing Then Set Children = New Collection
+        Dim r As New IaTreeRow
+        r.Name = childName
+        r.Value = childValue
+        r.TypeName = childType
+        Children.Add r
+        Return r
+    End Function
+
+    ' Whether the row shows its children: expanded with them loaded, or one with none.
+    Public Function IsOpen() As Boolean
+        If Not HasChildren Then Return True
+        Return Expanded And Not Children Is Nothing
+    End Function
+
+    ' The row as JSON, under the path of its parent (strings).
+    Public Function ToJson(ByVal parentPath As Collection) As IaValue
+        Dim path As New Collection
+        Dim p As Variant
+        If Not parentPath Is Nothing Then
+            For Each p In parentPath
+                path.Add p
+            Next
+        End If
+        path.Add Name
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "path", IaParams.StringsJson(path)
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "value", IaJson.NewString(Value)
+        v.SetMember "type", IaJson.NewString(TypeName)
+        v.SetMember "expanded", IaJson.NewBool(Expanded)
+        v.SetMember "hasChildren", IaJson.NewBool(HasChildren)
+        v.SetMember "editable", IaJson.NewBool(Editable)
+        If Expanded And Not Children Is Nothing Then
+            Dim a As IaValue = IaJson.NewArray()
+            Dim c As IaTreeRow
+            For Each c In Children
+                a.AddItem c.ToJson(path)
+            Next
+            v.SetMember "children", a
+        End If
+        Return v
+    End Function
+End Class
+
+' A frame of the call stack, the innermost first.
+[COMCreatable(False)]
+Class IaStackFrame
+    Public Frame As Long
+    ' The frame as the Call Stack panel shows it.
+    Public Text As String
+    ' Nothing (null) for a frame with no place in the project's code.
+    Public Place As IaPlace
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "frame", IaJson.NewInt(Frame)
+        v.SetMember "text", IaJson.NewString(Text)
+        If Place Is Nothing Then v.SetMember "place", IaJson.NewNull() Else v.SetMember "place", Place.ToJson()
+        Return v
+    End Function
+End Class
+
+' The error panel the IDE shows where a run stopped on an error.
+[COMCreatable(False)]
+Class IaErrorPanel
+    Public Header As String
+    Public Text As String
+    ' The frame of the call stack the panel stands at.
+    Public Frame As Long
+    ' The buttons' captions, as strings, in order (Try Again, Ignore, Stop).
+    Public Buttons As New Collection
+    Public Bounds As IaRect
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "header", IaJson.NewString(Header)
+        v.SetMember "text", IaJson.NewString(Text)
+        v.SetMember "frame", IaJson.NewInt(Frame)
+        v.SetMember "buttons", IaParams.StringsJson(Buttons)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        Return v
+    End Function
+End Class
+
+' A row of the memory pane.
+[COMCreatable(False)]
+Class IaMemoryRow
+    Public Address As String
+    ' The bytes as the pane shows them.
+    Public Bytes As String
+    ' The bytes as text, as the pane shows them.
+    Public Text As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "address", IaJson.NewString(Address)
+        v.SetMember "bytes", IaJson.NewString(Bytes)
+        v.SetMember "text", IaJson.NewString(Text)
+        Return v
+    End Function
+End Class
+
+' What debugger.evaluate answers. The backend fills it before it completes the operation.
+[COMCreatable(False)]
+Class IaEvaluation
+    Public Ok As Boolean
+    Public Value As String
+    Public HasValue As Boolean
+    Public Message As String
+    Public HasMessage As Boolean
+    ' The error the evaluation raised, when HasError; its line, from 1, or 0 for none.
+    Public HasError As Boolean
+    Public ErrorDescription As String
+    Public ErrorLine As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "ok", IaJson.NewBool(Ok)
+        If HasValue Then v.SetMember "value", IaJson.NewString(Value)
+        If HasMessage Then v.SetMember "message", IaJson.NewString(Message)
+        If HasError Then
+            Dim e As IaValue = IaJson.NewObject()
+            e.SetMember "description", IaJson.NewString(ErrorDescription)
+            If ErrorLine > 0 Then e.SetMember "lineNumber", IaJson.NewInt(ErrorLine)
+            v.SetMember "error", e
+        End If
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its debugger. panel is "variables", "watches" or "callStack"; a path
+' is a Collection of the rows' names from the panel's top row down.
+Class IaDebuggerModel
+    ' Whether the program runs, paused or not.
+    Public Function Running() As Boolean
+    End Function
+
+    ' Whether the program is paused: at a breakpoint, a step, a break or an error.
+    Public Function Paused() As Boolean
+    End Function
+
+    ' Where the program is paused; Nothing (null) when it is not.
+    Public Function StopPlace() As IaPlace
+    End Function
+
+    ' Why the program is paused, as the IDE tells it ("breakpoint", "step", "break", "error",
+    ' "stop"); "" (null) when it is not.
+    Public Function StopReason() As String
+    End Function
+
+    ' The error panel; Nothing (null) when none is shown.
+    Public Function ErrorPanel() As IaErrorPanel
+    End Function
+
+    ' The call stack: IaStackFrame, the innermost first; empty when not paused.
+    Public Function CallStack() As Collection
+    End Function
+
+    ' Whether the call stack and the variables are populated (always true when not paused).
+    Public Function StackReady() As Boolean
+    End Function
+
+    ' The panel's top rows: IaTreeRow.
+    Public Function Rows(ByVal panel As String) As Collection
+    End Function
+
+    ' Expands the row, as a click on its arrow does; the library waits for its children.
+    Public Sub ExpandRow(ByVal panel As String, ByVal path As Collection)
+    End Sub
+
+    ' Edits the row's value, as typing into the panel and pressing Enter does. The backend
+    ' completes op once the panel shows the value taken, or fails it.
+    Public Sub SetValue(ByVal panel As String, ByVal path As Collection, ByVal value As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Adds a watch, as the Watches panel's Add does; the library waits for its row.
+    Public Sub AddWatch(ByVal expression As String)
+    End Sub
+
+    ' Removes every watch; the library waits for the panel to be empty.
+    Public Sub ClearWatches()
+    End Sub
+
+    ' The breakpoints as the editors' margins show them: IaPlace, column 1.
+    Public Function Breakpoints() As Collection
+    End Function
+
+    ' Puts a breakpoint on the line; false when the file has no such line, or the line cannot
+    ' hold one. The library waits for the margin to show it.
+    Public Function SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
+    End Function
+
+    ' Takes the breakpoint off the line; the library waits for the margin.
+    Public Sub ClearBreakpoint(ByVal file As String, ByVal line As Long)
+    End Sub
+
+    ' Takes off every breakpoint; the library waits for the margins.
+    Public Sub ClearBreakpoints()
+    End Sub
+
+    ' Evaluates the expression in context "repl" (the console's) or "test" (a [TestCase], as the
+    ' test runner runs it). The backend fills op.Evaluation, then completes op.
+    Public Sub Evaluate(ByVal expression As String, ByVal context As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Rests the mouse on the place and reads the debug hover: op.Text and op.HasText (false for
+    ' none), then op.Complete.
+    Public Sub Hover(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+    End Sub
+
+    ' Presses the error panel's button; the backend completes op once the press has been taken.
+    Public Sub PressErrorButton(ByVal button As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Shows the memory pane at the expression; the backend completes op once its rows show it.
+    Public Sub ShowMemory(ByVal expression As String, ByVal op As IaOperation)
+    End Sub
+
+    ' The memory pane's rows: IaMemoryRow; empty while it shows none.
+    Public Function MemoryRows() As Collection
+    End Function
+
+    ' The address the memory pane shows; "" for none.
+    Public Function MemoryAddress() As String
+    End Function
+End Class
+
+' A debugger request that waits for its change to show.
+[COMCreatable(False)]
+Class IaDebugWait
+    Public Call_ As IaCall
+    Public Panel As String
+    ' Collections of strings: the paths to expand, the shortest first.
+    Public Paths As Collection
+    ' The paths whose expansion was asked for, by their key.
+    Public Asked As New Collection
+    Public File As String
+    Public Line As Long
+    Public Text As String
+    Public Count As Long
+    ' -1 while nothing has been applied.
+    Public AppliedMs As Double
+    ' errorPanel.press: the panel's bounds as last seen, and since when they have held.
+    Public LastBounds As String
+    Public StillMs As Double
+    ' debugger.setValue: its operation.
+    Public Op As IaOperation
+End Class
+
+' The requests and events of section 5.12.
+[COMCreatable(False)]
+Class IaDebugger
+    Implements IaOperationOwner
+
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaDebuggerModel
+    Private mBackend As IaIdeBackend
+    Private mCompiler As IaCompilerModel
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' debugger.get as last seen, without version; and what the events compare.
+    Private mViewText As String
+    Private mStateText As String
+    Private mPaused As Boolean
+    Private mPanelShown As Boolean
+
+    ' The requests waiting for their change: IaDebugWait.
+    Private mWaits As New Collection
+    ' debugger.setValue's operations not finished yet, with their panel and path: IaDebugWait.
+    Private mEdits As New Collection
+
+    Friend Sub Init(ByVal model As IaDebuggerModel, ByVal backend As IaIdeBackend, ByVal compiler As IaCompilerModel, _
+            ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mCompiler = compiler
+        Set mServer = server
+        Set mClock = clock
+        mViewText = IaJson.Serialize(View())
+        mStateText = IaJson.Serialize(StateParams())
+        mPaused = mModel.Paused()
+        mPanelShown = Not mModel.ErrorPanel() Is Nothing
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("debugger.get", "debugger.variables", "debugger.watches", "debugger.addWatch", _
+            "debugger.clearWatches", "debugger.expand", "debugger.setValue", "debugger.breakpoints", _
+            "debugger.setBreakpoint", "debugger.clearBreakpoint", "debugger.clearBreakpoints", _
+            "debugger.evaluate", "debugger.hover", "debugger.errorPanel.press", "debugger.memory.show", _
+            "debugger.memory.get", "debugger.changed", "debugger.stopped", "debugger.errorPanel")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    ' Whether a request waits for its change: Tick is called while one does.
+    Friend Property Get Running() As Boolean
+        Return mWaits.Count > 0
+    End Property
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' Something debugger.get gives may have changed: the version, and the events.
+    Public Sub Changed()
+        Dim text As String = IaJson.Serialize(View())
+        If text = mViewText Then
+            Look
+            Exit Sub
+        End If
+        mViewText = text
+        mServer.Changed "debugger.get"
+        Dim st As IaValue = StateParams()
+        Dim stText As String = IaJson.Serialize(st)
+        If stText <> mStateText Then
+            mStateText = stText
+            mServer.Emit "debugger.changed", st
+        End If
+        Dim paused As Boolean = mModel.Paused()
+        If paused And Not mPaused Then
+            Dim p As IaValue = IaJson.NewObject()
+            p.SetMember "place", PlaceJson(mModel.StopPlace())
+            p.SetMember "reason", IaParams.StringOrNull(mModel.StopReason())
+            mServer.Emit "debugger.stopped", p
+        End If
+        mPaused = paused
+        Dim shown As Boolean = Not mModel.ErrorPanel() Is Nothing
+        If shown <> mPanelShown Then
+            mPanelShown = shown
+            Dim e As IaValue = IaJson.NewObject()
+            e.SetMember "shown", IaJson.NewBool(shown)
+            mServer.Emit "debugger.errorPanel", e
+        End If
+        Look
+    End Sub
+
+    Private Function StateParams() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "running", IaJson.NewBool(mModel.Running())
+        v.SetMember "paused", IaJson.NewBool(mModel.Paused())
+        v.SetMember "place", PlaceJson(mModel.StopPlace())
+        Return v
+    End Function
+
+    ' debugger.get without version.
+    Private Function View() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "running", IaJson.NewBool(mModel.Running())
+        v.SetMember "paused", IaJson.NewBool(mModel.Paused())
+        v.SetMember "place", PlaceJson(mModel.StopPlace())
+        v.SetMember "reason", IaParams.StringOrNull(mModel.StopReason())
+        Dim ep As IaErrorPanel = mModel.ErrorPanel()
+        If ep Is Nothing Then v.SetMember "errorPanel", IaJson.NewNull() Else v.SetMember "errorPanel", ep.ToJson()
+        Dim a As IaValue = IaJson.NewArray()
+        Dim stack As Collection = mModel.CallStack()
+        Dim f As IaStackFrame
+        If Not stack Is Nothing Then
+            For Each f In stack
+                a.AddItem f.ToJson()
+            Next
+        End If
+        v.SetMember "callStack", a
+        v.SetMember "stackReady", IaJson.NewBool(mModel.StackReady())
+        Return v
+    End Function
+
+    Private Function PlaceJson(ByVal p As IaPlace) As IaValue
+        If p Is Nothing Then Return IaJson.NewNull()
+        Return p.ToJson()
+    End Function
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Dim r As IaValue
+        Dim s As String
+        Dim w As IaDebugWait
+        Dim path As Collection
+        Dim row As IaTreeRow
+        Dim op As IaOperation
+        Select Case c.Method
+            Case "debugger.get"
+                Set r = View()
+                r.SetMember "version", IaJson.NewInt(mServer.Version("debugger.get"))
+                c.Respond r
+            Case "debugger.watches"
+                c.Respond RowsResult("watches")
+            Case "debugger.variables"
+                Set w = NewWait(c)
+                w.Panel = "variables"
+                If Not ReadPaths(c, pr, w.Paths) Then Exit Sub
+                AddWait w
+            Case "debugger.expand"
+                If Not IaParams.ReadChoice(c, pr, "panel", "panel", True, Array("variables", "watches", "callStack"), s) Then Exit Sub
+                If Not IaParams.ReadStrings(c, pr, "path", "path", True, True, path) Then Exit Sub
+                If FindRow(mModel.Rows(s), path) Is Nothing Then
+                    NoRow c, path
+                    Exit Sub
+                End If
+                Set w = NewWait(c)
+                w.Panel = s
+                w.Paths.Add path
+                AddWait w
+            Case "debugger.setValue"
+                Dim value As String
+                If Not IaParams.ReadChoice(c, pr, "panel", "panel", True, Array("variables", "watches", "callStack"), s) Then Exit Sub
+                If Not IaParams.ReadStrings(c, pr, "path", "path", True, True, path) Then Exit Sub
+                If Not IaParams.ReadString(c, pr, "value", "value", True, False, value) Then Exit Sub
+                If Not NeedsPause(c) Then Exit Sub
+                Set row = FindRow(mModel.Rows(s), path)
+                If row Is Nothing Then
+                    NoRow c, path
+                    Exit Sub
+                End If
+                If Not row.Editable Then
+                    c.Fail IaWire.ErrRefused, "the row " & Join(PathArray(path), ".") & " cannot be edited"
+                    Exit Sub
+                End If
+                Set op = New IaOperation
+                op.Init Me, c
+                Set w = NewWait(c)
+                w.Panel = s
+                w.Paths.Add path
+                Set w.Op = op
+                mEdits.Add w
+                mModel.SetValue s, path, value, op
+            Case "debugger.addWatch"
+                If Not IaParams.ReadString(c, pr, "expression", "expression", True, True, s) Then Exit Sub
+                Set w = NewWait(c)
+                w.Text = s
+                w.Count = NamedRows(mModel.Rows("watches"), s)
+                w.AppliedMs = mClock.NowMs()
+                mWaits.Add w
+                mModel.AddWatch s
+                Look
+            Case "debugger.clearWatches"
+                Set w = NewWait(c)
+                AddWait w
+            Case "debugger.breakpoints"
+                c.Respond BreakpointsResult()
+            Case "debugger.setBreakpoint", "debugger.clearBreakpoint"
+                Dim line As Long
+                If Not IaParams.ReadString(c, pr, "file", "file", True, True, s) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "line", "line", True, 1, line) Then Exit Sub
+                Set w = NewWait(c)
+                w.File = s
+                w.Line = line
+                If c.Method = "debugger.setBreakpoint" And Not HasBreakpoint(s, line) Then
+                    If Not mModel.SetBreakpoint(s, line) Then
+                        c.Fail IaWire.ErrRefused, s & " has no line " & line & " that can hold a breakpoint"
+                        Exit Sub
+                    End If
+                    w.AppliedMs = mClock.NowMs()
+                ElseIf c.Method = "debugger.clearBreakpoint" And HasBreakpoint(s, line) Then
+                    mModel.ClearBreakpoint s, line
+                    w.AppliedMs = mClock.NowMs()
+                End If
+                mWaits.Add w
+                Look
+            Case "debugger.clearBreakpoints"
+                Set w = NewWait(c)
+                AddWait w
+            Case "debugger.evaluate"
+                Dim context As String
+                If Not IaParams.ReadString(c, pr, "expression", "expression", True, True, s) Then Exit Sub
+                If Not IaParams.ReadChoice(c, pr, "context", "context", True, Array("repl", "test"), context) Then Exit Sub
+                If Not mCompiler Is Nothing Then
+                    Dim state As String = mCompiler.CompilerState()
+                    If state = "down" Or state = "safeMode" Then
+                        Dim d As IaValue = IaJson.NewObject()
+                        d.SetMember "state", IaJson.NewString(state)
+                        c.Fail IaWire.ErrCompilerDown, "the compiler is " & state, d
+                        Exit Sub
+                    End If
+                End If
+                Set op = New IaOperation
+                op.Init Me, c
+                Set op.Evaluation = New IaEvaluation
+                mModel.Evaluate s, context, op
+            Case "debugger.hover"
+                Dim hl As Long
+                Dim hc As Long
+                If Not IaParams.ReadString(c, pr, "file", "file", True, True, s) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "line", "line", True, 1, hl) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "column", "column", True, 1, hc) Then Exit Sub
+                If Not NeedsPause(c) Then Exit Sub
+                Set op = New IaOperation
+                op.Init Me, c
+                mModel.Hover s, hl, hc, op
+            Case "debugger.errorPanel.press"
+                If Not IaParams.ReadString(c, pr, "button", "button", True, True, s) Then Exit Sub
+                Dim ep As IaErrorPanel = mModel.ErrorPanel()
+                If ep Is Nothing Then
+                    c.Fail IaWire.ErrRefused, "no error panel is shown"
+                    Exit Sub
+                End If
+                If Not HasButton(ep, s) Then
+                    IaParams.NotFound c, "button", IaJson.NewString(s), "the error panel has no button " & s
+                    Exit Sub
+                End If
+                Set w = NewWait(c)
+                w.Text = s
+                w.LastBounds = BoundsText(ep)
+                w.StillMs = mClock.NowMs()
+                mWaits.Add w
+                Look
+            Case "debugger.memory.show"
+                If Not IaParams.ReadString(c, pr, "expression", "expression", True, True, s) Then Exit Sub
+                Set op = New IaOperation
+                op.Init Me, c
+                mModel.ShowMemory s, op
+            Case "debugger.memory.get"
+                Set r = IaJson.NewObject()
+                r.SetMember "rows", MemoryJson()
+                r.SetMember "address", IaJson.NewString(mModel.MemoryAddress())
+                c.Respond r
+            Case Else
+                Err.Raise 5, "IaDebugger", "not a request of section 5.12: " & c.Method
+        End Select
+    End Sub
+
+    Private Function NewWait(ByVal c As IaCall) As IaDebugWait
+        Dim w As New IaDebugWait
+        Set w.Call_ = c
+        Set w.Paths = New Collection
+        w.AppliedMs = -1
+        Return w
+    End Function
+
+    ' Holds a wait whose change the library applies as it looks, and looks.
+    Private Sub AddWait(ByVal w As IaDebugWait)
+        mWaits.Add w
+        Look
+    End Sub
+
+    ' expand: an array of paths, each an array of strings; sorted, the shortest first.
+    Private Function ReadPaths(ByVal c As IaCall, ByVal pr As IaValue, ByVal into As Collection) As Boolean
+        Dim v As IaValue = pr.Member("expand")
+        If v Is Nothing Then Return True
+        If v.Kind <> iaArray Then
+            IaParams.Invalid c, "expand", "expand must be an array of paths"
+            Return False
+        End If
+        Dim i As Long
+        Dim j As Long
+        Dim item As IaValue
+        Dim path As Collection
+        Dim byLength As New Collection
+        Dim seen As New Collection
+        Dim key As String
+        For i = 0 To v.Count - 1
+            Set item = v.ItemAt(i)
+            If item.Kind <> iaArray Then
+                IaParams.Invalid c, "expand." & i, "expand." & i & " must be an array of strings"
+                Return False
+            End If
+            If item.Count = 0 Then
+                IaParams.Invalid c, "expand." & i, "expand." & i & " must not be empty"
+                Return False
+            End If
+            Set path = New Collection
+            For j = 0 To item.Count - 1
+                If item.ItemAt(j).Kind <> iaString Then
+                    IaParams.Invalid c, "expand." & i & "." & j, "expand." & i & "." & j & " must be a string"
+                    Return False
+                End If
+                path.Add item.ItemAt(j).StrValue
+            Next
+            ' the path's parents first: a row shows only under an expanded parent
+            Dim upTo As Long
+            Dim prefix As Collection
+            For upTo = 1 To path.Count
+                Set prefix = New Collection
+                For j = 1 To upTo
+                    prefix.Add path(j)
+                Next
+                key = Join(PathArray(prefix), vbNullChar)
+                If Not Listed(seen, key) Then
+                    seen.Add key, "k" & key
+                    byLength.Add prefix
+                End If
+            Next
+        Next
+        ' the shortest first, the given order kept among equals
+        Dim n As Long = 1
+        Dim added As Long
+        Do While added < byLength.Count
+            For Each path In byLength
+                If path.Count = n Then
+                    into.Add path
+                    added = added + 1
+                End If
+            Next
+            n = n + 1
+        Loop
+        Return True
+    End Function
+
+    Private Function NeedsPause(ByVal c As IaCall) As Boolean
+        If mModel.Paused() Then Return True
+        c.Fail IaWire.ErrRefused, c.Method & " needs the debugger paused, and it is not"
+        Return False
+    End Function
+
+    Private Sub NoRow(ByVal c As IaCall, ByVal path As Collection)
+        IaParams.NotFound c, "path", IaParams.StringsJson(path), "the panel has no row " & Join(PathArray(path), ".")
+    End Sub
+
+    Friend Sub Tick()
+        Look
+    End Sub
+
+    Friend Sub Abandon()
+        Set mWaits = New Collection
+        Set mEdits = New Collection
+    End Sub
+
+    ' Answers each wait whose change shows, once the UI is still; applies the expansions due.
+    Private Sub Look()
+        If mWaits.Count = 0 Then Exit Sub
+        Dim w As IaDebugWait
+        Dim list As New Collection
+        For Each w In mWaits
+            list.Add w
+        Next
+        For Each w In list
+            If w.Call_.Finished Then
+                Drop w
+            ElseIf w.Call_.TimedOut Then
+                Drop w
+                w.Call_.Fail IaWire.ErrTimeout, w.Call_.Method & " did not finish within its timeout"
+            Else
+                LookAt w
+            End If
+        Next
+    End Sub
+
+    Private Sub LookAt(ByVal w As IaDebugWait)
+        Dim c As IaCall = w.Call_
+        Dim r As IaValue
+        Select Case c.Method
+            Case "debugger.variables", "debugger.expand"
+                If Not Expanded(w) Then Exit Sub
+                If Not Still(w.AppliedMs) Then Exit Sub
+                If c.Method = "debugger.variables" Then
+                    Set r = RowsResult("variables")
+                Else
+                    Dim path As Collection = w.Paths(1)
+                    Set r = IaJson.NewObject()
+                    r.SetMember "row", FindRow(mModel.Rows(w.Panel), path).ToJson(ParentOf(path))
+                End If
+                Answer w, r
+            Case "debugger.addWatch"
+                If NamedRows(mModel.Rows("watches"), w.Text) <= w.Count Then Exit Sub
+                If Not Still(w.AppliedMs) Then Exit Sub
+                Answer w, Nothing
+            Case "debugger.clearWatches"
+                Dim rows As Collection = mModel.Rows("watches")
+                If rows.Count > 0 Then
+                    If w.AppliedMs < 0 Then
+                        w.AppliedMs = mClock.NowMs()
+                        mModel.ClearWatches
+                    End If
+                    Exit Sub
+                End If
+                If Not Still(w.AppliedMs) Then Exit Sub
+                Answer w, Nothing
+            Case "debugger.setBreakpoint", "debugger.clearBreakpoint"
+                If HasBreakpoint(w.File, w.Line) <> (c.Method = "debugger.setBreakpoint") Then Exit Sub
+                If Not Still(w.AppliedMs) Then Exit Sub
+                Answer w, BreakpointsResult()
+            Case "debugger.clearBreakpoints"
+                If mModel.Breakpoints().Count > 0 Then
+                    If w.AppliedMs < 0 Then
+                        w.AppliedMs = mClock.NowMs()
+                        mModel.ClearBreakpoints
+                    End If
+                    Exit Sub
+                End If
+                If Not Still(w.AppliedMs) Then Exit Sub
+                Answer w, BreakpointsResult()
+            Case "debugger.errorPanel.press"
+                Dim ep As IaErrorPanel = mModel.ErrorPanel()
+                If ep Is Nothing Then
+                    Drop w
+                    c.Fail IaWire.ErrRefused, "the error panel went before it was pressed"
+                    Exit Sub
+                End If
+                If Not HasButton(ep, w.Text) Then
+                    Drop w
+                    IaParams.NotFound c, "button", IaJson.NewString(w.Text), "the error panel has no button " & w.Text
+                    Exit Sub
+                End If
+                Dim b As String = BoundsText(ep)
+                If b <> w.LastBounds Then
+                    w.LastBounds = b
+                    w.StillMs = mClock.NowMs()
+                    Exit Sub
+                End If
+                If mClock.NowMs() - w.StillMs < STILL_MS Then Exit Sub
+                If Not Still(w.StillMs) Then Exit Sub
+                Drop w
+                Dim op As New IaOperation
+                op.Init Me, c
+                mModel.PressErrorButton w.Text, op
+        End Select
+    End Sub
+
+    ' Whether every path of the wait is open; expands the next ones due, and fails the call for a
+    ' path that cannot be found.
+    Private Function Expanded(ByVal w As IaDebugWait) As Boolean
+        Dim path As Collection
+        Dim allOpen As Boolean = True
+        For Each path In w.Paths
+            Select Case PathState(w, path)
+                Case 1
+                    allOpen = False
+                Case 2
+                    Drop w
+                    NoRow w.Call_, path
+                    Return False
+            End Select
+        Next
+        Return allOpen
+    End Function
+
+    ' 0 when the row at the path is open, 1 while it is not (its expansion asked for once its row
+    ' shows), 2 when it is missing for good: its parent shows its children, and none has its name.
+    Private Function PathState(ByVal w As IaDebugWait, ByVal path As Collection) As Long
+        Dim row As IaTreeRow = FindRow(mModel.Rows(w.Panel), path)
+        If row Is Nothing Then
+            If path.Count = 1 Then Return 2
+            Dim parent As IaTreeRow = FindRow(mModel.Rows(w.Panel), ParentOf(path))
+            If parent Is Nothing Then Return 1
+            If parent.IsOpen() Then Return 2
+            Return 1
+        End If
+        If row.IsOpen() Then Return 0
+        Dim key As String = Join(PathArray(path), vbNullChar)
+        If Listed(w.Asked, key) Then Return 1
+        w.Asked.Add key, "k" & key
+        w.AppliedMs = mClock.NowMs()
+        mModel.ExpandRow w.Panel, path
+        ' the model may show the children at once
+        Set row = FindRow(mModel.Rows(w.Panel), path)
+        If row Is Nothing Then Return 1
+        If row.IsOpen() Then Return 0
+        Return 1
+    End Function
+
+    ' Whether the ui condition has held for STILL_MS, counted from appliedMs at the earliest (-1
+    ' for nothing applied: then no wait at all).
+    Private Function Still(ByVal appliedMs As Double) As Boolean
+        If appliedMs < 0 Then Return True
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Return False
+        If since < appliedMs Then since = appliedMs
+        Return mClock.NowMs() - since >= STILL_MS
+    End Function
+
+    Private Sub Answer(ByVal w As IaDebugWait, ByVal r As IaValue)
+        Drop w
+        w.Call_.Respond r
+    End Sub
+
+    Private Sub Drop(ByVal w As IaDebugWait)
+        Dim i As Long
+        For i = mWaits.Count To 1 Step -1
+            If mWaits(i) Is w Then mWaits.Remove i
+        Next
+    End Sub
+
+    Private Function Listed(ByVal col As Collection, ByVal key As String) As Boolean
+        On Error Resume Next
+        Dim v As Variant = col("k" & key)
+        Listed = Err.Number = 0
+    End Function
+
+    ' ---- the panels' rows ------------------------------------------------------------------------
+
+    Private Function RowsResult(ByVal panel As String) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim rows As Collection = mModel.Rows(panel)
+        Dim row As IaTreeRow
+        If Not rows Is Nothing Then
+            For Each row In rows
+                a.AddItem row.ToJson(Nothing)
+            Next
+        End If
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "rows", a
+        Return r
+    End Function
+
+    ' The row at the path, or Nothing.
+    Private Function FindRow(ByVal rows As Collection, ByVal path As Collection) As IaTreeRow
+        Dim level As Collection = rows
+        Dim found As IaTreeRow
+        Dim row As IaTreeRow
+        Dim p As Variant
+        For Each p In path
+            If level Is Nothing Then Return Nothing
+            Set found = Nothing
+            For Each row In level
+                If StrComp(row.Name, CStr(p), vbBinaryCompare) = 0 Then
+                    Set found = row
+                    Exit For
+                End If
+            Next
+            If found Is Nothing Then Return Nothing
+            If found.Expanded Then Set level = found.Children Else Set level = Nothing
+        Next
+        Return found
+    End Function
+
+    Private Function ParentOf(ByVal path As Collection) As Collection
+        Dim r As New Collection
+        Dim i As Long
+        For i = 1 To path.Count - 1
+            r.Add path(i)
+        Next
+        Return r
+    End Function
+
+    Private Function PathArray(ByVal path As Collection) As Variant
+        If path.Count = 0 Then Return Array()
+        Dim a() As String
+        ReDim a(path.Count - 1)
+        Dim i As Long
+        For i = 1 To path.Count
+            a(i - 1) = path(i)
+        Next
+        Return a
+    End Function
+
+    ' The number of top rows with the name.
+    Private Function NamedRows(ByVal rows As Collection, ByVal rowName As String) As Long
+        If rows Is Nothing Then Return 0
+        Dim row As IaTreeRow
+        Dim n As Long
+        For Each row In rows
+            If StrComp(row.Name, rowName, vbBinaryCompare) = 0 Then n = n + 1
+        Next
+        Return n
+    End Function
+
+    ' ---- breakpoints, the error panel, memory ----------------------------------------------------
+
+    Private Function BreakpointsResult() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim p As IaPlace
+        For Each p In mModel.Breakpoints()
+            a.AddItem p.ToJson()
+        Next
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "breakpoints", a
+        Return r
+    End Function
+
+    Private Function HasBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
+        Dim p As IaPlace
+        For Each p In mModel.Breakpoints()
+            If p.Line = line And StrComp(p.File, file, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    Private Function HasButton(ByVal ep As IaErrorPanel, ByVal button As String) As Boolean
+        Dim b As Variant
+        For Each b In ep.Buttons
+            If StrComp(CStr(b), button, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    Private Function BoundsText(ByVal ep As IaErrorPanel) As String
+        Return IaJson.Serialize(IaParams.RectOrNull(ep.Bounds))
+    End Function
+
+    Private Function MemoryJson() As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim rows As Collection = mModel.MemoryRows()
+        Dim m As IaMemoryRow
+        If Not rows Is Nothing Then
+            For Each m In rows
+                a.AddItem m.ToJson()
+            Next
+        End If
+        Return a
+    End Function
+
+    ' ---- the operations --------------------------------------------------------------------------
+
+    ' debugger.setValue's bookkeeping for the operation, taken out of the list; Nothing for none.
+    Private Function TakeEdit(ByVal op As IaOperation) As IaDebugWait
+        Dim i As Long
+        Dim w As IaDebugWait
+        For i = mEdits.Count To 1 Step -1
+            Set w = mEdits(i)
+            If w.Op Is op Then
+                mEdits.Remove i
+                Return w
+            End If
+        Next
+        Return Nothing
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        Select Case c.Method
+            Case "debugger.setValue"
+                Dim edit As IaDebugWait = TakeEdit(op)
+                Dim row As IaTreeRow
+                If Not edit Is Nothing Then Set row = FindRow(mModel.Rows(edit.Panel), edit.Paths(1))
+                If row Is Nothing Then
+                    r.SetMember "row", IaJson.NewNull()
+                Else
+                    r.SetMember "row", row.ToJson(ParentOf(edit.Paths(1)))
+                End If
+            Case "debugger.evaluate"
+                Set r = op.Evaluation.ToJson()
+            Case "debugger.hover"
+                If op.HasText Then r.SetMember "text", IaJson.NewString(op.Text) Else r.SetMember "text", IaJson.NewNull()
+            Case "debugger.memory.show"
+                r.SetMember "rows", MemoryJson()
+            Case Else
+                ' debugger.errorPanel.press: {}
+        End Select
+        c.Respond r
+    End Sub
+End Class

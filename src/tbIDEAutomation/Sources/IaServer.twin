@@ -155,6 +155,9 @@ Class IaServer
     Private mPrivateClipboard As Boolean
     Private mReady As Boolean
     Private mEnded As Boolean
+    ' The backend's ide view as last read, serialized without responsive and version, so that
+    ' the ide view's version grows when it changes; "" before the first read.
+    Private mIdeText As String
 
     Private mSerial As Long
     ' The lines read on the connection.
@@ -192,6 +195,8 @@ Class IaServer
     ' when it implements IaConsoleModel.
     Private mBuilds As IaBuilds
     Private mConsole As IaConsole
+    ' The debugger domain, when the backend implements IaDebuggerModel.
+    Private mDebugger As IaDebugger
     ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
     Private mDialogs As IaDialogs
     ' What a native call takes the client's lines through: the output, when it is an
@@ -279,6 +284,12 @@ Class IaServer
     ' until Start, and when the backend has no IaConsoleModel.
     Public Property Get Console() As IaConsole
         Return mConsole
+    End Property
+
+    ' The debugger domain, which the backend tells when debugger.get may have changed
+    ' (IaDebugger.twin); Nothing until Start, and when the backend has no IaDebuggerModel.
+    Public Property Get Debugger() As IaDebugger
+        Return mDebugger
     End Property
 
     ' The private clipboard, which the IDE's copy and paste use under clipboard "private".
@@ -458,6 +469,16 @@ Class IaServer
             Set mConsole = New IaConsole
             mConsole.Init consoleModel, mBackend, Me, mClock
             AddServed caps, mConsole.Methods()
+        End If
+        ' the debugger domain (IaDebugger.twin), refusing evaluate over the compiler model
+        Set mDebugger = Nothing
+        If TypeOf mBackend Is IaDebuggerModel Then
+            Dim debuggerModel As IaDebuggerModel = mBackend
+            Dim debuggerCompiler As IaCompilerModel
+            If TypeOf mBackend Is IaCompilerModel Then Set debuggerCompiler = mBackend
+            Set mDebugger = New IaDebugger
+            mDebugger.Init debuggerModel, mBackend, debuggerCompiler, Me, mClock
+            AddServed caps, mDebugger.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -770,6 +791,11 @@ Class IaServer
         Dim inNative As Boolean = mDialogs.NativeCount > 0
         If Not inNative And mHeld.Count > 0 Then RunHeld
         If mEnded Or mCalls.Count = 0 Then Exit Sub
+        ' the ide view changes without the backend saying so: read it for a wait on it
+        If WaitsOnIde() Then
+            StateView
+            If mEnded Then Exit Sub
+        End If
         ' while a native call waits, the UI's domains wait with it
         If Not mInput Is Nothing And Not inNative Then
             If mInput.Running Then mInput.Tick
@@ -789,6 +815,10 @@ Class IaServer
         End If
         If Not mCompilerViews Is Nothing And Not inNative Then
             If mCompilerViews.Running Then mCompilerViews.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mDebugger Is Nothing And Not inNative Then
+            If mDebugger.Running Then mDebugger.Tick
             If mEnded Then Exit Sub
         End If
         ' console.wait answers its own result at its timeout, a native call or not
@@ -1578,6 +1608,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mDebugger Is Nothing Then
+            If mDebugger.Serves(c.Method) Then
+                mDebugger.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1741,6 +1777,7 @@ Class IaServer
         If Not mCompilerViews Is Nothing Then mCompilerViews.Abandon
         If Not mBuilds Is Nothing Then mBuilds.Abandon
         If Not mConsole Is Nothing Then mConsole.Abandon
+        If Not mDebugger Is Nothing Then mDebugger.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
@@ -1763,17 +1800,40 @@ Class IaServer
     End Sub
 
     ' The backend's ide view without responsive, which the transport adds: what a transport
-    ' that answers ide.get from its own thread publishes.
+    ' that answers ide.get from its own thread publishes. The library gives version (SPEC.md
+    ' section 5.1): the ide view's, which grows by one each time a read finds the backend's view
+    ' changed since the read before, and when the backend calls Changed "ide.get".
     Public Function StateView() As IaValue
         Dim v As IaValue = IaJson.NewObject()
         Dim given As IaValue = mBackend.State()
         Dim i As Long
         If Not given Is Nothing Then
             For i = 0 To given.Count - 1
-                If given.KeyAt(i) <> "responsive" Then v.SetMember given.KeyAt(i), given.ItemAt(i)
+                Select Case given.KeyAt(i)
+                    Case "responsive", "version"
+                    Case Else
+                        v.SetMember given.KeyAt(i), given.ItemAt(i)
+                End Select
             Next
         End If
+        Dim text As String = IaJson.Serialize(v)
+        If Len(mIdeText) > 0 And text <> mIdeText Then
+            mIdeText = text
+            Changed "ide.get"
+        Else
+            mIdeText = text
+        End If
+        v.SetMember "version", IaJson.NewInt(Version("ide.get"))
         Return v
+    End Function
+
+    ' Whether a wait.change on the ide view waits: Tick reads the view while one does.
+    Private Function WaitsOnIde() As Boolean
+        Dim w As IaWait
+        For Each w In mWaits
+            If w.Kind = "change" And w.View = "ide.get" Then Return True
+        Next
+        Return False
     End Function
 
     ' ide.get's result on this thread, which is responsive, since it answers.

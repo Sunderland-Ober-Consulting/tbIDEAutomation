@@ -103,6 +103,10 @@
     [
       "../../../src/tbIDEAutomation/Sources/IaConsole.twin",
       "Sources/Library/IaConsole.twin"
+    ],
+    [
+      "../../../src/tbIDEAutomation/Sources/IaDebugger.twin",
+      "Sources/Library/IaDebugger.twin"
     ]
   ]
 }

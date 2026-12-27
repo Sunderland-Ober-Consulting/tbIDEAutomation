@@ -400,11 +400,11 @@ Module PipeTests
         Dim line As String
         client.Send "{""id"":7,""method"":""ide.get""}"
         Check.IsTrue client.ReadLine(Nothing, 3000, line)
-        Check.AreEqual "{""id"":7,""result"":{""responsive"":true,""ready"":false}}", line
+        Check.AreEqual "{""id"":7,""result"":{""responsive"":true,""ready"":false,""version"":0}}", line
         PipeKit.Hold 1200
         client.Send "{""id"":8,""method"":""ide.get""}"
         Check.IsTrue client.ReadLine(Nothing, 3000, line)
-        Check.AreEqual "{""id"":8,""result"":{""responsive"":false,""ready"":false}}", line
+        Check.AreEqual "{""id"":8,""result"":{""responsive"":false,""ready"":false,""version"":0}}", line
         ' The server never sees either: the worker answered them.
         host.Pump
         Check.IsFalse client.ReadLine(host, 300, line)
@@ -424,7 +424,7 @@ Module PipeTests
         Check.AreEqual """ready""", Kit.Field(line, "event")
         client.Send "{""id"":9,""method"":""ide.get""}"
         Check.IsTrue client.ReadLine(Nothing, 3000, line)
-        Check.AreEqual "{""id"":9,""result"":{""responsive"":true,""ready"":true}}", line
+        Check.AreEqual "{""id"":9,""result"":{""responsive"":true,""ready"":true,""version"":1}}", line
         host.Shutdown
     End Sub
 
@@ -439,7 +439,7 @@ Module PipeTests
         Check.AreEqual "{""n"":[1,""a,b""]}", Kit.Field(line, "id")
         Check.AreEqual "timeout", Kit.ErrorCode(line)
         Check.AreEqual """registry.read did not finish within its timeout""", Kit.Field(line, "error.message")
-        Check.AreEqual "{""responsive"":true,""ready"":false}", Kit.Field(line, "error.data.state")
+        Check.AreEqual "{""responsive"":true,""ready"":false,""version"":0}", Kit.Field(line, "error.data.state")
         ' Taken already: the server does not hand it to the backend.
         host.Pump
         Check.IsTrue backend.LastCall("registry.read") Is Nothing
@@ -554,7 +554,7 @@ Module PipeTests
         Check.IsTrue client.ReadLine(Nothing, 5000, line)
         Check.AreEqual "5", Kit.Field(line, "id")
         Check.AreEqual "timeout", Kit.ErrorCode(line)
-        Check.AreEqual "{""responsive"":false,""ready"":false}", Kit.Field(line, "error.data.state")
+        Check.AreEqual "{""responsive"":false,""ready"":false,""version"":0}", Kit.Field(line, "error.data.state")
         host.Shutdown
     End Sub
 

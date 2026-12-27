@@ -1,0 +1,398 @@
+' The debugger domain (SPEC.md section 5.12) over FakeDebugger: the names listed, debugger.get
+' and its version and events, the panels' rows and their expansion, edits, watches, breakpoints
+' answered once the margin shows them, evaluate, hover, the error panel and the memory pane.
+
+[TestFixture]
+Module DebuggerTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub SubscribeAll()
+        Kit.Send "{""id"":90,""method"":""subscribe"",""params"":{""events"":[""debugger.*""]}}"
+    End Sub
+
+    ' Moves the clock on and ticks.
+    Private Sub After(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    Private Function At(ByVal file As String, ByVal line As Long, Optional ByVal column As Long = 1) As IaPlace
+        Dim p As New IaPlace
+        p.SetTo file, line, column
+        Return p
+    End Function
+
+    ' Pauses the fake at /P/Sources/Main.twin line 3, with a local x and a structure s.
+    Private Sub Pause()
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        d.IsRunning = True
+        d.IsPaused = True
+        Set d.Place = At("/P/Sources/Main.twin", 3, 5)
+        d.Reason = "breakpoint"
+        Dim f As New IaStackFrame
+        f.Frame = 0
+        f.Text = "Main.Hello"
+        Set f.Place = At("/P/Sources/Main.twin", 3, 5)
+        d.Stack.Add f
+        d.AddRow d.Variables, "x", "5", "Long"
+        d.AddRow(d.Variables, "x", "5", "Long").Name = "y"
+        d.Variables(2).Editable = False
+        d.Variables(1).Editable = True
+        Dim s As IaTreeRow = d.AddRow(d.Variables, "s", "", "Point", True)
+        Dim kids As New Collection
+        Dim k As New IaTreeRow
+        k.Name = "X"
+        k.Value = "1"
+        k.TypeName = "Long"
+        kids.Add k
+        Dim inner As New IaTreeRow
+        inner.Name = "Inner"
+        inner.TypeName = "Pair"
+        inner.HasChildren = True
+        kids.Add inner
+        d.Lazy.Add kids, "s"
+        Dim deep As New Collection
+        Dim a As New IaTreeRow
+        a.Name = "A"
+        a.Value = "7"
+        a.TypeName = "Long"
+        deep.Add a
+        d.Lazy.Add deep, "s/Inner"
+        Kit.Server.Debugger.Changed
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheDebuggerNames()
+        Kit.BeginDebugger
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """debugger.get"",""debugger.variables""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """debugger.memory.get"",""debugger.changed"",""debugger.stopped"",""debugger.errorPanel""") > 0, caps
+        Kit.BeginBuild
+        caps = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsFalse InStr(caps, "debugger.") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Get_IsTheModelsViewAndItsVersion()
+        Kit.BeginDebugger
+        Request "debugger.get"
+        Assert.Strict.AreEqual "{""running"":false,""paused"":false,""place"":null,""reason"":null,""errorPanel"":null," & _
+            """callStack"":[],""stackReady"":true,""version"":0}", Kit.Field(Kit.Sink.LastLine, "result")
+        Pause
+        Request "debugger.get", "{}", 2
+        Assert.Strict.AreEqual "{""running"":true,""paused"":true,""place"":{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":5}," & _
+            """reason"":""breakpoint"",""errorPanel"":null,""callStack"":[{""frame"":0,""text"":""Main.Hello""," & _
+            """place"":{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":5}}],""stackReady"":true,""version"":1}", _
+            Kit.Field(Kit.Sink.LastLine, "result")
+        ' a Changed that changes nothing leaves the version
+        Kit.Server.Debugger.Changed
+        Request "debugger.get", "{}", 3
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Changed_RaisesChangedStoppedAndErrorPanel()
+        Kit.BeginDebugger
+        SubscribeAll
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        d.IsRunning = True
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.Debugger.Changed
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Assert.Strict.AreEqual "{""event"":""debugger.changed"",""seq"":3,""params"":{""running"":true,""paused"":false,""place"":null}}", Kit.Sink.LastLine
+        d.IsPaused = True
+        Set d.Place = At("/P/Sources/Main.twin", 4)
+        d.Reason = "error"
+        Set d.Panel = New IaErrorPanel
+        d.Panel.Header = "Run-time error 11"
+        d.Panel.Buttons.Add "Stop"
+        Kit.Server.Debugger.Changed
+        Assert.Strict.AreEqual n + 4, Kit.Sink.Count
+        Assert.Strict.AreEqual """debugger.changed""", Kit.Field(Kit.Sink.Line(n + 2), "event")
+        Assert.Strict.AreEqual "{""place"":{""file"":""/P/Sources/Main.twin"",""line"":4,""column"":1},""reason"":""error""}", _
+            Kit.Field(Kit.Sink.Line(n + 3), "params")
+        Assert.Strict.AreEqual "{""event"":""debugger.errorPanel"",""seq"":6,""params"":{""shown"":true}}", Kit.Sink.LastLine
+        ' the stack filling in changes the view but not running, paused or place
+        d.Ready = False
+        Kit.Server.Debugger.Changed
+        Assert.Strict.AreEqual n + 4, Kit.Sink.Count
+        Set d.Panel = Nothing
+        Kit.Server.Debugger.Changed
+        Assert.Strict.AreEqual "{""shown"":false}", Kit.Field(Kit.Sink.LastLine, "params")
+    End Sub
+
+    [TestCase]
+    Public Sub Variables_WithoutExpandAnswersAtOnce()
+        Kit.BeginDebugger
+        Pause
+        Request "debugger.variables"
+        Assert.Strict.AreEqual "{""path"":[""x""],""name"":""x"",""value"":""5"",""type"":""Long"",""expanded"":false,""hasChildren"":false,""editable"":true}", _
+            Kit.Field(Kit.Sink.LastLine, "result.rows.0")
+        Assert.Strict.AreEqual "{""path"":[""s""],""name"":""s"",""value"":"""",""type"":""Point"",""expanded"":false,""hasChildren"":true,""editable"":false}", _
+            Kit.Field(Kit.Sink.LastLine, "result.rows.2")
+        Assert.Strict.AreEqual "", Kit.DebuggerFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Variables_ExpandsAParentBeforeItsChildAndWaitsForTheUi()
+        Kit.BeginDebugger
+        Pause
+        Kit.DebuggerFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "debugger.variables", "{""expand"":[[""s"",""Inner""],[""s""]]}"
+        Assert.Strict.AreEqual "expand variables s", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.ApplyPending
+        After 0
+        Assert.Strict.AreEqual "expand variables s/Inner", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.ApplyPending
+        After 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        After 1
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Assert.Strict.AreEqual "{""path"":[""s"",""Inner"",""A""],""name"":""A"",""value"":""7"",""type"":""Long"",""expanded"":false,""hasChildren"":false,""editable"":false}", _
+            Kit.Field(Kit.Sink.LastLine, "result.rows.2.children.1.children.0")
+        ' all open already: at once, nothing asked
+        Request "debugger.variables", "{""expand"":[[""s"",""Inner""]]}", 2
+        Assert.Strict.AreEqual n + 2, Kit.Sink.Count
+        Assert.Strict.AreEqual "", Kit.DebuggerFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Variables_AMissingPathIsNoSuchElement()
+        Kit.BeginDebugger
+        Pause
+        Request "debugger.variables", "{""expand"":[[""s"",""Nope""]]}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":[""s"",""Nope""]}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "debugger.variables", "{""expand"":[[""q""]]}", 2
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "debugger.variables", "{""expand"":[[]]}", 3
+        Assert.Strict.AreEqual """expand.0""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "debugger.variables", "{""expand"":[[""s"",1]]}", 4
+        Assert.Strict.AreEqual """expand.0.1""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Expand_AnswersTheRowOnceItIsOpen()
+        Kit.BeginDebugger
+        Pause
+        Kit.DebuggerFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "debugger.expand", "{""panel"":""variables"",""path"":[""s""]}"
+        Assert.Strict.AreEqual "expand variables s", Kit.DebuggerFake.TakeLog()
+        After 50
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DebuggerFake.ApplyPending
+        After 0
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        After 50
+        Assert.Strict.AreEqual "[""s""]", Kit.Field(Kit.Sink.LastLine, "result.row.path")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.row.expanded")
+        Assert.Strict.AreEqual "[""s"",""X""]", Kit.Field(Kit.Sink.LastLine, "result.row.children.0.path")
+        Request "debugger.expand", "{""panel"":""watches"",""path"":[""s""]}", 2
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "debugger.expand", "{""panel"":""locals"",""path"":[""s""]}", 3
+        Assert.Strict.AreEqual """panel""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub SetValue_NeedsAPauseAndAnEditableRow()
+        Kit.BeginDebugger
+        Request "debugger.setValue", "{""panel"":""variables"",""path"":[""x""],""value"":""6""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Pause
+        Request "debugger.setValue", "{""panel"":""variables"",""path"":[""y""],""value"":""6""}", 2
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Request "debugger.setValue", "{""panel"":""variables"",""path"":[""q""],""value"":""6""}", 3
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Request "debugger.setValue", "{""panel"":""variables"",""path"":[""x""],""value"":""6""}", 4
+        Assert.Strict.AreEqual "setValue variables x 6", Kit.DebuggerFake.TakeLog()
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""path"":[""x""],""name"":""x"",""value"":""6"",""type"":""Long"",""expanded"":false,""hasChildren"":false,""editable"":true}", _
+            Kit.Field(Kit.Sink.LastLine, "result.row")
+    End Sub
+
+    [TestCase]
+    Public Sub Watches_AddWaitsForTheRowAndClearForNone()
+        Kit.BeginDebugger
+        Kit.DebuggerFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "debugger.addWatch", "{""expression"":""x + 1""}"
+        Assert.Strict.AreEqual "addWatch x + 1", Kit.DebuggerFake.TakeLog()
+        After 50
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DebuggerFake.ApplyPending
+        After 0
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        After 50
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "debugger.watches", "{}", 2
+        Assert.Strict.AreEqual """x + 1""", Kit.Field(Kit.Sink.LastLine, "result.rows.0.name")
+        Request "debugger.addWatch", "{""expression"":""""}", 3
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        n = Kit.Sink.Count
+        Request "debugger.clearWatches", "{}", 4
+        Assert.Strict.AreEqual "clearWatches", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.ApplyPending
+        After 100
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.Sink.LastLine
+        ' none to clear: at once, the model not asked
+        Request "debugger.clearWatches", "{}", 5
+        Assert.Strict.AreEqual "{""id"":5,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "", Kit.DebuggerFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Breakpoints_AnsweredOnceTheMarginShowsThem()
+        Kit.BeginDebugger
+        Kit.DebuggerFake.DelayChanges = True
+        Kit.DebuggerFake.BadLine = 9
+        Dim n As Long = Kit.Sink.Count
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":3}"
+        Assert.Strict.AreEqual "set /P/Sources/Main.twin:3", Kit.DebuggerFake.TakeLog()
+        After 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DebuggerFake.ApplyPending
+        After 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""breakpoints"":[{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":1}]}}", Kit.Sink.LastLine
+        ' set again: at once, the model not asked
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":3}", 2
+        Assert.Strict.AreEqual """/P/Sources/Main.twin""", Kit.Field(Kit.Sink.LastLine, "result.breakpoints.0.file")
+        Assert.Strict.AreEqual "", Kit.DebuggerFake.TakeLog()
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":9}", 3
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":0}", 4
+        Assert.Strict.AreEqual """line""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.DebuggerFake.TakeLog
+        Request "debugger.clearBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":5}", 5
+        Assert.Strict.AreEqual "{""id"":5,""result"":{""breakpoints"":[{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":1}]}}", Kit.Sink.LastLine
+        Request "debugger.clearBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":3}", 6
+        Assert.Strict.AreEqual "clear /P/Sources/Main.twin:3", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.ApplyPending
+        After 100
+        Assert.Strict.AreEqual "{""id"":6,""result"":{""breakpoints"":[]}}", Kit.Sink.LastLine
+        Kit.DebuggerFake.Bps.Add At("/P/Sources/Main.twin", 4)
+        Request "debugger.clearBreakpoints", "{}", 7
+        Assert.Strict.AreEqual "clearAll", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.ApplyPending
+        After 100
+        Assert.Strict.AreEqual "{""id"":7,""result"":{""breakpoints"":[]}}", Kit.Sink.LastLine
+        Request "debugger.breakpoints", "{}", 8
+        Assert.Strict.AreEqual "{""id"":8,""result"":{""breakpoints"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Breakpoints_AWaitThatNeverShowsIsAnsweredTimeout()
+        Kit.BeginDebugger
+        Kit.DebuggerFake.DelayChanges = True
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":3,""timeout"":500}"
+        After 500
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Kit.DebuggerFake.ApplyPending
+        After 100
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        ' the action is over: another may run
+        Request "debugger.clearBreakpoints", "{}", 2
+        Assert.Strict.AreEqual "clearAll", Split(Kit.DebuggerFake.TakeLog(), vbLf)(1)
+    End Sub
+
+    [TestCase]
+    Public Sub Evaluate_RefusedWhileTheCompilerIsDownAndAnswersTheEvaluation()
+        Kit.BeginDebugger
+        Kit.CompilerFake.State = "down"
+        Request "debugger.evaluate", "{""expression"":""1 + 1"",""context"":""repl""}"
+        Assert.Strict.AreEqual "compilerDown", Kit.LastCode()
+        Kit.CompilerFake.State = "idle"
+        Request "debugger.evaluate", "{""expression"":""1 + 1"",""context"":""debug""}", 2
+        Assert.Strict.AreEqual """context""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 3
+        Assert.Strict.AreEqual "evaluate test Tests.Adds", Kit.DebuggerFake.TakeLog()
+        With Kit.DebuggerFake.LastOp.Evaluation
+            .Ok = False
+            .Message = "the test failed"
+            .HasMessage = True
+            .HasError = True
+            .ErrorDescription = "expected 2, got 3"
+            .ErrorLine = 12
+        End With
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""ok"":false,""message"":""the test failed"",""error"":{""description"":""expected 2, got 3"",""lineNumber"":12}}}", Kit.Sink.LastLine
+        Request "debugger.evaluate", "{""expression"":""1 + 1"",""context"":""repl""}", 4
+        With Kit.DebuggerFake.LastOp.Evaluation
+            .Ok = True
+            .Value = "2"
+            .HasValue = True
+        End With
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""ok"":true,""value"":""2""}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Hover_NeedsAPause()
+        Kit.BeginDebugger
+        Request "debugger.hover", "{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":9}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Pause
+        Request "debugger.hover", "{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":9}", 2
+        Assert.Strict.AreEqual "hover /P/Sources/Main.twin:3:9", Kit.DebuggerFake.TakeLog()
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""text"":null}}", Kit.Sink.LastLine
+        Request "debugger.hover", "{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":9}", 3
+        Kit.DebuggerFake.LastOp.Text = "x = 5"
+        Kit.DebuggerFake.LastOp.HasText = True
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""text"":""x = 5""}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub ErrorPanel_PressWaitsForThePanelToStopMoving()
+        Kit.BeginDebugger
+        Request "debugger.errorPanel.press", "{""button"":""Stop""}"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        Set d.Panel = New IaErrorPanel
+        d.Panel.Header = "Run-time error 11"
+        d.Panel.Text = "Division by zero"
+        d.Panel.Buttons.Add "Try Again"
+        d.Panel.Buttons.Add "Stop"
+        Set d.Panel.Bounds = New IaRect
+        d.Panel.Bounds.SetTo 10, 200, 400, 80
+        Request "debugger.errorPanel.press", "{""button"":""Ignore""}", 2
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""button"":""Ignore""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "debugger.errorPanel.press", "{""button"":""Stop""}", 3
+        After 60
+        d.Panel.Bounds.SetTo 10, 180, 400, 80
+        After 60
+        Assert.Strict.AreEqual "", d.TakeLog()
+        After 99
+        Assert.Strict.AreEqual "", d.TakeLog()
+        After 1
+        Assert.Strict.AreEqual "press Stop", d.TakeLog()
+        d.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Memory_ShowAnswersTheRows()
+        Kit.BeginDebugger
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        Request "debugger.memory.show", "{""expression"":""VarPtr(x)""}"
+        Assert.Strict.AreEqual "memory VarPtr(x)", d.TakeLog()
+        Dim m As New IaMemoryRow
+        m.Address = "0019F5A0"
+        m.Bytes = "05 00 00 00"
+        m.Text = "...."
+        d.Memory.Add m
+        d.Address = "0019F5A0"
+        d.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""rows"":[{""address"":""0019F5A0"",""bytes"":""05 00 00 00"",""text"":""....""}]}}", Kit.Sink.LastLine
+        Request "debugger.memory.get", "{}", 2
+        Assert.Strict.AreEqual """0019F5A0""", Kit.Field(Kit.Sink.LastLine, "result.address")
+    End Sub
+End Module

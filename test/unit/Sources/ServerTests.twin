@@ -36,9 +36,36 @@ Module ServerTests
     Public Sub IdeGet_IsTheBackendsStateAndResponsive()
         Kit.Begin "ide.get"
         Kit.Send "{""id"":1,""method"":""ide.get""}"
-        Assert.Strict.AreEqual "{""id"":1,""result"":{""responsive"":true,""ready"":false}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""responsive"":true,""ready"":false,""version"":0}}", Kit.Sink.LastLine
         Assert.Strict.IsTrue Kit.Backend.LastCall("ide.get") Is Nothing
         Assert.Strict.AreEqual 1&, CLng(UBound(Split(Kit.Sink.Line(1), """ide.get""")))
+    End Sub
+
+    [TestCase]
+    Public Sub IdeGet_TheVersionGrowsWhenTheStateChanges()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "0", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Kit.Send "{""id"":2,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "0", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Kit.Backend.ReadyState = True
+        Kit.Send "{""id"":3,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Kit.Send "{""id"":4,""method"":""ide.get""}"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub IdeGet_AWaitChangeOnItEndsWhenTheStateChanges()
+        Kit.Begin "ide.get"
+        Kit.Send "{""id"":1,""method"":""ide.get""}"
+        Kit.Send "{""id"":2,""method"":""wait.change"",""params"":{""view"":""ide.get"",""from"":0}}"
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.Backend.ReadyState = True
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""version"":1,""changed"":true}}", Kit.Sink.LastLine
     End Sub
 
     [TestCase]
@@ -204,7 +231,7 @@ Module ServerTests
         Kit.Clock.Now = Kit.Clock.Now + 1
         Kit.Server.Tick
         Assert.Strict.AreEqual "timeout", Kit.LastCode()
-        Assert.Strict.AreEqual "{""responsive"":true,""ready"":false}", Kit.Field(Kit.Sink.LastLine, "error.data.state")
+        Assert.Strict.AreEqual "{""responsive"":true,""ready"":false,""version"":0}", Kit.Field(Kit.Sink.LastLine, "error.data.state")
         Kit.Backend.LastCall("registry.read").Respond Nothing
         Assert.Strict.AreEqual lines + 1, Kit.Sink.Count
         Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
