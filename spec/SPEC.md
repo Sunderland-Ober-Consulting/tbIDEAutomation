@@ -158,7 +158,7 @@ window. All members optional; defaults are the safe ones.
   licence?: "registry" | "none",                        // default "registry"
   registry?: { tree?: RegistryKey, passThrough?: string[] },
   network?: "on" | "off" | "record",                    // default "record"
-  clipboard?: "system" | "private",                     // default "private"
+  clipboard?: "system" | "private",                     // default "private" (capability clipboard.private), else "system"
   shell?: "run" | "intercept",                          // default "intercept"
   exitRequests?: "honour" | "record",                   // default "honour"
   projectOpens?: "honour" | "hold",                     // default "honour"
@@ -183,8 +183,10 @@ window. All members optional; defaults are the safe ones.
 - `network: "off"` fails every request at once; `"record"` fails it and raises
   `network.requested {url, method}`; `"on"` lets it through. Error reports never leave the IDE in
   automation mode whatever this says.
-- `clipboard: "private"`: the IDE's copy and paste use a store of its own, read and written by
-  `clipboard.*`.
+- `clipboard: "private"` (capability `clipboard.private`): the IDE's copy and paste use a store
+  of its own, read and written by `clipboard.*`. An IDE that does not list the capability
+  refuses `"private"` with `unsupported`, here and in `ide.setClipboard`, and `configure` then
+  takes nothing; its default is `"system"`.
 - `shell: "intercept"`: a command or URL the IDE would run on the user's behalf (a link, "open
   containing folder", a help page) is not run and `shell.requested {command?, url?}` is raised.
   The IDE's own process management (its compilers and helpers) is not a shell command and is

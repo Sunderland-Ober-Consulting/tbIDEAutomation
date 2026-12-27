@@ -142,6 +142,8 @@ Class StandinBackend
     Private Function IaIdeBackend_Capabilities() As IaValue
         Dim a As IaValue = IaJson.NewArray()
         Registry.AddCapabilities a
+        ' the stand-in has no copy or paste of its own: the library's store is its clipboard
+        a.AddItem IaJson.NewString("clipboard.private")
         Return a
     End Function
 

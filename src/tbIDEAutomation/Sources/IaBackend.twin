@@ -23,9 +23,11 @@
 '
 ' The library checks configure's members and the requests of SPEC.md section 5.1 that change
 ' them before the backend sees any, and keeps them in IaServer.Config (IaConfig.twin), where the
-' backend reads what to apply. It serves clipboard.get and clipboard.set itself under clipboard
-' "private", from IaServer.Clipboard, which the IDE's copy and paste use; a backend that lists
-' them serves them under "system".
+' backend reads what to apply. A backend whose IDE copies and pastes through IaServer.Clipboard
+' lists the token clipboard.private in Capabilities; the server then lists clipboard.get,
+' clipboard.set and the token, serves the two from that store under clipboard "private", and
+' makes "private" the default. A backend that lists clipboard.get and clipboard.set serves them
+' under "system", the default when it does not list the token.
 
 Class IaIdeBackend
     ' The hello event's ide, pid and arch members (SPEC.md section 3.1), as an object. The

@@ -39,7 +39,7 @@ Module ConfigTests
 
     [TestCase]
     Public Sub Defaults_AreTheSafeOnes()
-        Begin ""
+        Begin "clipboard.private"
         Assert.Strict.AreEqual "exit", Kit.Server.Config.Text("onDisconnect")
         Assert.Strict.IsFalse Kit.Server.Config.Flag("firstRun")
         Assert.Strict.AreEqual "registry", Kit.Server.Config.Text("licence")
@@ -252,7 +252,7 @@ Module ConfigTests
 
     [TestCase]
     Public Sub Clipboard_ThePrivateOneIsTheLibrarys()
-        Begin ""
+        Begin "clipboard.private"
         Kit.Send "{""id"":1,""method"":""clipboard.get""}"
         Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":null,""formats"":[]}}", Kit.Sink.LastLine
         Kit.Send "{""id"":2,""method"":""clipboard.set"",""params"":{""text"":""Dim x""}}"
@@ -279,8 +279,8 @@ Module ConfigTests
         Kit.Send "{""id"":2,""method"":""clipboard.set"",""params"":{""text"":""x""}}"
         Assert.Strict.AreEqual "clipboard.set", Kit.Backend.LastCall("clipboard.set").Method
         Assert.Strict.IsFalse Kit.Server.Clipboard.HasText
-        ' a backend that does not serve them serves only the private one
-        Begin "", "{""clipboard"":""system""}"
+        ' a backend that serves neither them nor the private one
+        Begin "clipboard.private", "{""clipboard"":""system""}"
         Kit.Send "{""id"":1,""method"":""clipboard.get""}"
         Assert.Strict.AreEqual "unsupported", Kit.LastCode()
         Assert.Strict.AreEqual """clipboard.get""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
@@ -288,10 +288,38 @@ Module ConfigTests
 
     [TestCase]
     Public Sub Clipboard_SetClipboardSwitchesWhoServesIt()
-        Begin "ide.setClipboard clipboard.get"
+        Begin "ide.setClipboard clipboard.get clipboard.private"
         Kit.Send "{""id"":1,""method"":""ide.setClipboard"",""params"":{""clipboard"":""system""}}"
         Kit.Backend.LastCall("ide.setClipboard").Respond
         Kit.Send "{""id"":2,""method"":""clipboard.get""}"
         Assert.Strict.AreEqual "clipboard.get", Kit.Backend.LastCall("clipboard.get").Method
+    End Sub
+
+    ' A backend that does not list clipboard.private: its copy and paste use the system's, so
+    ' the default is system, and private is refused unsupported.
+    [TestCase]
+    Public Sub Clipboard_WithoutTheTokenTheSystemOneIsTheDefault()
+        Begin "clipboard.get clipboard.set ide.setClipboard"
+        Assert.Strict.AreEqual "system", Kit.Server.Config.Text("clipboard")
+        Kit.Send "{""id"":1,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "clipboard.get", Kit.Backend.LastCall("clipboard.get").Method
+        Kit.Send "{""id"":2,""method"":""ide.setClipboard"",""params"":{""clipboard"":""private""}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """clipboard.private""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Assert.Strict.IsTrue Kit.Backend.LastCall("ide.setClipboard") Is Nothing
+        Begin "clipboard.get", "{""clipboard"":""private""}"
+        ' configure's answer, before Begin's ready
+        Assert.Strict.AreEqual "unsupported", Kit.ErrorCode(Kit.LineWith("{""id"":0,"))
+        Assert.Strict.IsFalse Kit.Server.Configured
+    End Sub
+
+    ' With neither the token nor the backend's own, the clipboard is not served at all.
+    [TestCase]
+    Public Sub Clipboard_WithNeitherItIsNotServed()
+        Begin ""
+        Assert.Strict.AreEqual 0&, InStr(Kit.LineWith("""hello"""), "clipboard")
+        Kit.Send "{""id"":1,""method"":""clipboard.get""}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """clipboard.get""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
     End Sub
 End Module

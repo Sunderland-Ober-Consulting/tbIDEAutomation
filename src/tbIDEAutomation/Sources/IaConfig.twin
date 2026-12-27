@@ -75,6 +75,9 @@ End Class
 Class IaConfig
     ' The members given, canonical, by name.
     Private mValues As IaValue
+    ' Whether the IDE lists clipboard.private (the server sets it at Start): clipboard's default
+    ' is "private" then, and "system" otherwise (SPEC.md section 3.2).
+    Public PrivateClipboard As Boolean
 
     Public Sub New()
         Set mValues = IaJson.NewObject()
@@ -120,7 +123,9 @@ Class IaConfig
             Case "firstRun": Return IaJson.NewBool(False)
             Case "licence": Return IaJson.NewString("registry")
             Case "network": Return IaJson.NewString("record")
-            Case "clipboard": Return IaJson.NewString("private")
+            Case "clipboard"
+                If PrivateClipboard Then Return IaJson.NewString("private")
+                Return IaJson.NewString("system")
             Case "shell": Return IaJson.NewString("intercept")
             Case "exitRequests", "projectOpens": Return IaJson.NewString("honour")
             Case "clock", "window", "recents": Return IaJson.NewObject()

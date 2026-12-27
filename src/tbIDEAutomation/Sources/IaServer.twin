@@ -151,6 +151,8 @@ Class IaServer
     Private mClipboard As IaClipboard
     ' Whether the backend serves clipboard.get and clipboard.set itself, under "system".
     Private mSystemClipboard As Boolean
+    ' Whether the backend lists clipboard.private: the IDE's copy and paste use mClipboard.
+    Private mPrivateClipboard As Boolean
     Private mReady As Boolean
     Private mEnded As Boolean
 
@@ -257,12 +259,31 @@ Class IaServer
         Set mServed = New Collection
         Dim caps As IaValue = IaJson.NewArray()
         Dim own As Variant
-        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "wait.idle", "wait.event", "wait.frames", "wait.change", "clipboard.get", "clipboard.set", "hello", "ready", "exiting")
+        For Each own In Array("configure", "subscribe", "unsubscribe", "quit", "ide.get", "wait.idle", "wait.event", "wait.frames", "wait.change", "hello", "ready", "exiting")
             caps.AddItem IaJson.NewString(own)
             mServed.Add CStr(own), CStr(own)
         Next
-        ' the private clipboard is the library's, so every IDE over it serves the feature
-        caps.AddItem IaJson.NewString("clipboard.private")
+        Dim theirs As IaValue = mBackend.Capabilities()
+        Dim i As Long
+        Dim name As String
+        ' the private clipboard's store is the library's, but only a backend whose copy and paste
+        ' use it can claim it (SPEC.md section 3.2, clipboard)
+        mPrivateClipboard = False
+        mSystemClipboard = False
+        If Not theirs Is Nothing Then
+            For i = 0 To theirs.Count - 1
+                name = theirs.ItemAt(i).StrValue
+                If name = "clipboard.private" Then mPrivateClipboard = True
+                If name = "clipboard.get" Then mSystemClipboard = True
+            Next
+        End If
+        mConfig.PrivateClipboard = mPrivateClipboard
+        If mPrivateClipboard Then
+            For Each own In Array("clipboard.get", "clipboard.set", "clipboard.private")
+                caps.AddItem IaJson.NewString(own)
+                mServed.Add CStr(own), CStr(own)
+            Next
+        End If
         ' the compiler link's: the tap (SPEC.md section 5.9)
         If Not mLink Is Nothing Then
             For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response")
@@ -345,14 +366,9 @@ Class IaServer
             caps.AddItem IaJson.NewString(own)
             mServed.Add CStr(own), CStr(own)
         Next
-        Dim theirs As IaValue = mBackend.Capabilities()
-        Dim i As Long
-        Dim name As String
-        mSystemClipboard = False
         If Not theirs Is Nothing Then
             For i = 0 To theirs.Count - 1
                 name = theirs.ItemAt(i).StrValue
-                If name = "clipboard.get" Then mSystemClipboard = True
                 If Not Contains(mServed, name) Then
                     mServed.Add name, name
                     caps.AddItem IaJson.NewString(name)
@@ -774,8 +790,12 @@ Class IaServer
                     Invalid req, badMember, problem
                     Exit Sub
                 End If
+                If m = "ide.setClipboard" Then
+                    If PrivateRefused(req, req.Params.Member("clipboard")) Then Exit Sub
+                End If
             Case "clipboard.get", "clipboard.set"
                 ' the library's under "private", the backend's under "system": decided when it runs
+                If NotServed(req) Then Exit Sub
                 If m = "clipboard.set" Then
                     Dim tx As IaValue = req.Params.Member("text")
                     If tx Is Nothing Then
@@ -1439,6 +1459,7 @@ Class IaServer
             Invalid req, member, why
             Return False
         End If
+        If PrivateRefused(req, req.Params.Member("clipboard")) Then Return False
         ' an IDE that does not serve compiler.client refuses it, and takes nothing
         Dim cv As IaValue = req.Params.Member("compiler")
         If Not cv Is Nothing Then
@@ -1449,6 +1470,17 @@ Class IaServer
                 Return False
             End If
         End If
+        Return True
+    End Function
+
+    ' clipboard "private" asked of an IDE that does not list clipboard.private: answered
+    ' unsupported, and true.
+    Private Function PrivateRefused(ByVal req As IaRequest, ByVal v As IaValue) As Boolean
+        If mPrivateClipboard Or v Is Nothing Then Return False
+        If v.StrValue <> "private" Then Return False
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "capability", IaJson.NewString("clipboard.private")
+        Reply req, IaWire.ErrUnsupported, "this IDE's copy and paste use the system clipboard: it does not serve clipboard.private", d
         Return True
     End Function
 
