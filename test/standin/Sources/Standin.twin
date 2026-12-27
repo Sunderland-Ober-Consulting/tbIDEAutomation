@@ -199,6 +199,8 @@ Class StandinBackend
         ' it writes an SVG of its drawing, and draws on a transparent background
         a.AddItem IaJson.NewString("capture.vector")
         a.AddItem IaJson.NewString("capture.alpha")
+        ' its drawn text goes through the capture's substitutions (Capture.twin)
+        a.AddItem IaJson.NewString("substitutions")
         Return a
     End Function
 

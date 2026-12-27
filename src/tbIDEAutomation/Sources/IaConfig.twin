@@ -19,7 +19,8 @@
 ' What the library adds of its own to the protocol's checks (SPEC.md gives no range): a clock
 ' instant is an RFC 3339 date and time with its offset; a time zone is an IANA name's
 ' characters; clientSize's w and h are 1 to 100000; scale and zoom are above 0; tooltipDelayMs
-' is 0 to 600000; a substitution's find and a forbidden pattern are not empty.
+' is 0 to 600000; a substitution's find and a forbidden pattern are not empty, and one meant as
+' a regular expression (regex true, or /.../) compiles (IaRegex.twin).
 
 ' One member's change: its value before (Nothing when it had not been given) and after.
 [COMCreatable(False)]
@@ -309,7 +310,19 @@ Class IaConfig
             Case "substitutions"
                 Return CheckSubstitutions(v, name, canon, member, why)
             Case "forbidden"
-                Return CheckStrings(v, name, True, canon, member, why)
+                If Not CheckStrings(v, name, True, canon, member, why) Then Return False
+                Dim fi As Long
+                Dim fp As String
+                Dim fx As IaRegex
+                For fi = 0 To v.Count - 1
+                    fp = v.ItemAt(fi).StrValue
+                    If IaSubstitute.IsRegexPattern(fp) Then
+                        Set fx = New IaRegex
+                        If Not fx.Compile(Mid$(fp, 2, Len(fp) - 2)) Then _
+                            Return Fails(member, why, name & "[" & fi & "]", "not a regular expression this IDE takes: " & fx.Problem)
+                    End If
+                Next
+                Return True
             Case "window"
                 Return CheckWindow(v, prefix, canon, member, why)
             Case "recents"
@@ -372,6 +385,11 @@ Class IaConfig
             If Not m Is Nothing Then
                 If m.Kind <> iaBool Then Return Fails(member, why, at & ".regex", "regex must be a boolean")
                 one.SetMember "regex", m
+                If m.BoolValue Then
+                    Dim rx As New IaRegex
+                    If Not rx.Compile(one.Member("find").StrValue) Then _
+                        Return Fails(member, why, at & ".find", "not a regular expression this IDE takes: " & rx.Problem)
+                End If
             End If
             Set m = s.Member("replace")
             If m Is Nothing Then Return Fails(member, why, at & ".replace", "replace is required")
@@ -383,6 +401,7 @@ Class IaConfig
                 If m.Count = 0 Then Return Fails(member, why, at & ".where", "where must not be empty")
                 Dim k As Long
                 Dim seen As String
+                seen = ""
                 For k = 0 To m.Count - 1
                     If m.ItemAt(k).Kind <> iaString Then Return Fails(member, why, at & ".where", "where must be an array of ""draw"" and ""views""")
                     Select Case m.ItemAt(k).StrValue

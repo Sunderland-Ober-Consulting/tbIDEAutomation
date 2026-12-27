@@ -119,6 +119,14 @@
     [
       "../../src/tbIDEAutomation/Sources/IaDesigner.twin",
       "Sources/Library/IaDesigner.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaRegex.twin",
+      "Sources/Library/IaRegex.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaSubstitute.twin",
+      "Sources/Library/IaSubstitute.twin"
     ]
   ]
 }

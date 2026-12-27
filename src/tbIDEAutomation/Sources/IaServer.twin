@@ -73,6 +73,8 @@ Class IaCall
 
     ' The answer {id, result}. result Nothing is an empty object.
     Public Sub Respond(Optional ByVal result As IaValue = Nothing)
+        ' a view's answer says its strings as the views substitutions have them (section 9)
+        If Not mServer Is Nothing And Not result Is Nothing Then Set result = mServer.ForView(mMethod, result)
         Finish IaWire.ResultLine(mId, result), True
     End Sub
 
@@ -196,6 +198,13 @@ Class IaServer
     Private mBuilds As IaBuilds
     Private mPreferences As IaPreferences
     Private mDesigners As IaDesigners
+    ' The substitutions (IaSubstitute.twin), rebuilt when the configuration's change: the
+    ' configuration's substitutions as JSON text when they were built.
+    Private mSubstitutions As IaSubstitutions
+    Private mSubstitutionsKey As String
+    ' Whether the backend lists substitutions: it applies the draw rules, and the server checks
+    ' regular expressions.
+    Private mRegexServed As Boolean
     Private mConsole As IaConsole
     ' The debugger domain, when the backend implements IaDebuggerModel.
     Private mDebugger As IaDebugger
@@ -298,6 +307,37 @@ Class IaServer
         Return mDebugger
     End Property
 
+    ' The substitutions as configured now (SPEC.md section 9, IaSubstitute.twin).
+    Public Property Get Substitutions() As IaSubstitutions
+        Dim v As IaValue = mConfig.Value("substitutions")
+        Dim key As String
+        If Not v Is Nothing Then key = IaJson.Serialize(v)
+        If mSubstitutions Is Nothing Or StrComp(key, mSubstitutionsKey, vbBinaryCompare) <> 0 Then
+            Set mSubstitutions = New IaSubstitutions
+            mSubstitutions.Build v
+            mSubstitutionsKey = key
+        End If
+        Return mSubstitutions
+    End Property
+
+    ' A text run the IDE lays out for drawing, with the draw substitutions applied. While it
+    ' draws a capture, the backend calls IaCaptureJob.Substitute instead, which counts them.
+    Public Function Substitute(ByVal text As String) As String
+        Return Substitutions.Apply(text, False)
+    End Function
+
+    ' Whether the backend lists substitutions, so that the server checks regular expressions
+    ' (a /regex/ forbidden pattern, console.wait's regex).
+    Public Property Get RegexServed() As Boolean
+        Return mRegexServed
+    End Property
+
+    ' A view's answer with the views substitutions applied; any other answer as it is.
+    Friend Function ForView(ByVal method As String, ByVal result As IaValue) As IaValue
+        If Not IaCatalogue.IsView(method) Then Return result
+        Return Substitutions.ViewValue(result)
+    End Function
+
     ' The options, keymap and theme domains (IaPreferences.twin), when the backend implements
     ' any of their models; the backend calls Preferences.Changed on it.
     Public Property Get Preferences() As IaPreferences
@@ -357,6 +397,7 @@ Class IaServer
             Next
         End If
         mConfig.PrivateClipboard = mPrivateClipboard
+        mRegexServed = Listed(theirs, "substitutions")
         If mPrivateClipboard Then
             For Each own In Array("clipboard.get", "clipboard.set", "clipboard.private")
                 caps.AddItem IaJson.NewString(own)
@@ -947,7 +988,7 @@ Class IaServer
                 Quit req
                 Exit Sub
             Case "ide.get"
-                mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, IdeView())
+                mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, ForView("ide.get", IdeView()))
                 Exit Sub
             Case "compiler.tapDetail"
                 If mLink Is Nothing Then

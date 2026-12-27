@@ -1,0 +1,1034 @@
+' IaRegex.twin: regular expressions in ECMAScript's syntax (SPEC.md section 9), for the
+' substitutions, the forbidden patterns of a capture, and console.wait's regex.
+'
+'   IaRegex       a compiled pattern: Compile, Test, Find, the groups, ReplaceAll
+'   IaCharClass   a character class, as ranges of UTF-16 code units
+'   IaRegexNode   a node of a parsed pattern
+'
+' The syntax is ECMAScript's without flags: no i, m, s, u, g or y. A pattern works on UTF-16 code
+' units, as ECMAScript's does without u. It takes:
+'
+'   literals, and \ before any character that is not a letter or digit
+'   . (any unit but \n, \r, U+2028 and U+2029)
+'   [...] and [^...] with ranges and \d \D \w \W \s \S \b (backspace) inside
+'   \d \D \w \W \s \S, \t \n \v \f \r \0 \cX \xHH \uHHHH
+'   ^ and $ (the input's start and end), \b and \B
+'   (...), (?:...), (?=...), (?!...), \1 to \99 for a group of the pattern
+'   * + ? {n} {n,} {n,m}, each greedy, or lazy with ? after it
+'   |
+'
+' and, as Annex B has it, { that does not start a quantifier, and } and ], as literals. It does
+' not take lookbehind, named groups or \k, \p, or flags: Compile refuses them with a problem.
+' A repetition count above 1000 is refused, as an expansion that size is never meant.
+'
+' Matching backtracks, and gives up after 2,000,000 steps: Aborted then says so, and the match
+' counts as failed. A loop whose body matches the empty string ends, as ECMAScript's does.
+'
+' ReplaceAll replaces every match, as String.prototype.replace with the g flag does, and expands
+' $$, $&, $`, $' and $1 to $99 in the replacement (a group that did not take part gives "").
+
+' A character class: ranges of code units, or their complement.
+[COMCreatable(False)]
+Class IaCharClass
+    Public Negate As Boolean
+    Private mLo() As Long
+    Private mHi() As Long
+    Private mCount As Long
+
+    Public Sub AddRange(ByVal lo As Long, ByVal hi As Long)
+        If mCount = 0 Then
+            ReDim mLo(0 To 7)
+            ReDim mHi(0 To 7)
+        ElseIf mCount > UBound(mLo) Then
+            ReDim Preserve mLo(0 To mCount * 2)
+            ReDim Preserve mHi(0 To mCount * 2)
+        End If
+        mLo(mCount) = lo
+        mHi(mCount) = hi
+        mCount = mCount + 1
+    End Sub
+
+    ' The ranges of another class, its complement taken when it is negated.
+    Public Sub AddClass(ByVal other As IaCharClass)
+        Dim i As Long
+        If Not other.Negate Then
+            For i = 0 To other.RangeCount - 1
+                AddRange other.RangeLo(i), other.RangeHi(i)
+            Next
+            Exit Sub
+        End If
+        ' the complement of sorted, disjoint ranges
+        Dim lo() As Long
+        Dim hi() As Long
+        Dim n As Long = other.Sorted(lo, hi)
+        Dim from As Long = 0
+        For i = 0 To n - 1
+            If lo(i) > from Then AddRange from, lo(i) - 1
+            If hi(i) + 1 > from Then from = hi(i) + 1
+        Next
+        If from <= &HFFFF& Then AddRange from, &HFFFF&
+    End Sub
+
+    Public Property Get RangeCount() As Long
+        Return mCount
+    End Property
+
+    Public Function RangeLo(ByVal i As Long) As Long
+        Return mLo(i)
+    End Function
+
+    Public Function RangeHi(ByVal i As Long) As Long
+        Return mHi(i)
+    End Function
+
+    ' The ranges sorted and merged, into lo and hi; their number.
+    Public Function Sorted(ByRef lo() As Long, ByRef hi() As Long) As Long
+        If mCount = 0 Then Return 0
+        ReDim lo(0 To mCount - 1)
+        ReDim hi(0 To mCount - 1)
+        Dim i As Long
+        Dim j As Long
+        Dim t As Long
+        For i = 0 To mCount - 1
+            lo(i) = mLo(i)
+            hi(i) = mHi(i)
+        Next
+        For i = 1 To mCount - 1
+            j = i
+            Do While j > 0
+                If lo(j - 1) <= lo(j) Then Exit Do
+                t = lo(j - 1): lo(j - 1) = lo(j): lo(j) = t
+                t = hi(j - 1): hi(j - 1) = hi(j): hi(j) = t
+                j = j - 1
+            Loop
+        Next
+        Dim n As Long = 1
+        For i = 1 To mCount - 1
+            If lo(i) <= hi(n - 1) + 1 Then
+                If hi(i) > hi(n - 1) Then hi(n - 1) = hi(i)
+            Else
+                lo(n) = lo(i)
+                hi(n) = hi(i)
+                n = n + 1
+            End If
+        Next
+        Return n
+    End Function
+
+    Public Function Contains(ByVal ch As Long) As Boolean
+        Dim i As Long
+        Dim found As Boolean
+        For i = 0 To mCount - 1
+            If ch >= mLo(i) And ch <= mHi(i) Then
+                found = True
+                Exit For
+            End If
+        Next
+        Return found <> Negate
+    End Function
+End Class
+
+' A node of a parsed pattern.
+[COMCreatable(False)]
+Class IaRegexNode
+    ' "char", "any", "class", "seq", "alt", "group", "nocap", "look", "bol", "eol", "wordb",
+    ' "nwordb", "backref", "repeat"
+    Public Kind As String
+    Public Code As Long
+    Public CharClass As IaCharClass
+    Public Children As New Collection
+    ' group: its number; backref: the group's
+    Public Group As Long
+    ' look: whether it is (?!...)
+    Public Negate As Boolean
+    ' repeat: its counts, Max -1 for none, and whether it is greedy
+    Public Min As Long
+    Public Max As Long
+    Public Greedy As Boolean
+End Class
+
+' A compiled pattern.
+[COMCreatable(False)]
+Class IaRegex
+    Private Const OP_CHAR As Long = 1
+    Private Const OP_ANY As Long = 2
+    Private Const OP_CLASS As Long = 3
+    Private Const OP_SPLIT As Long = 4
+    Private Const OP_JMP As Long = 5
+    Private Const OP_SAVE As Long = 6
+    Private Const OP_MATCH As Long = 7
+    Private Const OP_BOL As Long = 8
+    Private Const OP_EOL As Long = 9
+    Private Const OP_WORDB As Long = 10
+    Private Const OP_NWORDB As Long = 11
+    Private Const OP_BACKREF As Long = 12
+    Private Const OP_LOOK As Long = 13
+    Private Const OP_LOOKEND As Long = 14
+    Private Const OP_MARK As Long = 15
+    Private Const OP_PROGRESS As Long = 16
+
+    Private Const MAX_COUNT As Long = 1000
+    Private Const MAX_STEPS As Long = 2000000
+
+    ' the pattern and where the parser stands in it
+    Private mPattern As String
+    Private mAt As Long
+    Private mProblem As String
+    Private mGroups As Long
+    Private mGroupTotal As Long
+
+    ' the program
+    Private mOp() As Long
+    Private mA() As Long
+    Private mB() As Long
+    Private mLen As Long
+    Private mClasses As New Collection
+    Private mLoops As Long
+    Private mCompiled As Boolean
+
+    ' a match in progress
+    Private mText() As Long
+    Private mTextLen As Long
+    Private mSlots() As Long
+    Private mLoopPos() As Long
+    Private mEnd As Long
+    Private mSteps As Long
+    Private mAborted As Boolean
+
+    ' the last match: its groups' starts and ends (slots 2n and 2n + 1), -1 for none
+    Private mFound() As Long
+
+    ' Parses and compiles the pattern; false, with Problem set, when it is not one this takes.
+    Public Function Compile(ByVal pattern As String) As Boolean
+        mPattern = pattern
+        mAt = 1
+        mProblem = ""
+        mGroups = 0
+        mGroupTotal = CountGroups(pattern)
+        mLen = 0
+        mLoops = 0
+        Set mClasses = New Collection
+        mCompiled = False
+        ReDim mOp(0 To 63)
+        ReDim mA(0 To 63)
+        ReDim mB(0 To 63)
+        Dim root As IaRegexNode = ParseDisjunction()
+        If Len(mProblem) = 0 And mAt <= Len(mPattern) Then Fail "an unmatched )"
+        If Len(mProblem) > 0 Then Return False
+        Emit OP_SAVE, 0, 0
+        If Not Gen(root) Then Return False
+        Emit OP_SAVE, 1, 0
+        Emit OP_MATCH, 0, 0
+        ReDim mFound(0 To 2 * mGroupTotal + 1)
+        Dim i As Long
+        For i = 0 To 2 * mGroupTotal + 1
+            mFound(i) = -1
+        Next
+        mCompiled = True
+        Return True
+    End Function
+
+    ' Why Compile refused the pattern.
+    Public Property Get Problem() As String
+        Return mProblem
+    End Property
+
+    ' The number of capturing groups.
+    Public Property Get GroupCount() As Long
+        Return mGroupTotal
+    End Property
+
+    ' Whether the last match gave up after too many steps.
+    Public Property Get Aborted() As Boolean
+        Return mAborted
+    End Property
+
+    ' Whether the pattern matches anywhere in the text.
+    Public Function Test(ByVal text As String) As Boolean
+        Dim s As Long
+        Dim n As Long
+        Return Find(text, 1, s, n)
+    End Function
+
+    ' The first match at or after from (1-based): its start (1-based) and its length.
+    Public Function Find(ByVal text As String, ByVal from As Long, ByRef matchStart As Long, ByRef matchLength As Long) As Boolean
+        If Not mCompiled Then Err.Raise 5, "IaRegex.Find", "the pattern is not compiled"
+        Load text
+        mAborted = False
+        mSteps = 0
+        Dim p As Long
+        For p = from - 1 To mTextLen
+            If TryAt(p) Then
+                matchStart = mFound(0) + 1
+                matchLength = mFound(1) - mFound(0)
+                Return True
+            End If
+            If mAborted Then Return False
+        Next
+        Return False
+    End Function
+
+    ' Group n of the last match (0 the whole match): its start (1-based), or 0 when it did not
+    ' take part.
+    Public Function GroupStart(ByVal n As Long) As Long
+        If n < 0 Or n > mGroupTotal Then Return 0
+        If mFound(2 * n) < 0 Or mFound(2 * n + 1) < 0 Then Return 0
+        Return mFound(2 * n) + 1
+    End Function
+
+    Public Function GroupLength(ByVal n As Long) As Long
+        If GroupStart(n) = 0 Then Return 0
+        Return mFound(2 * n + 1) - mFound(2 * n)
+    End Function
+
+    ' Every match replaced, the replacement's $ patterns expanded; count the matches.
+    Public Function ReplaceAll(ByVal text As String, ByVal replacement As String, ByRef count As Long) As String
+        count = 0
+        Dim out As String
+        Dim from As Long = 1
+        Dim ms As Long
+        Dim ml As Long
+        Do While from <= Len(text) + 1
+            If Not Find(text, from, ms, ml) Then Exit Do
+            count = count + 1
+            out = out & Mid$(text, from, ms - from) & Expand(text, replacement, ms, ml)
+            If ml = 0 Then
+                If ms <= Len(text) Then out = out & Mid$(text, ms, 1)
+                from = ms + 1
+            Else
+                from = ms + ml
+            End If
+        Loop
+        If from <= Len(text) Then out = out & Mid$(text, from)
+        Return out
+    End Function
+
+    ' The replacement with $$, $&, $`, $' and $n expanded, for the match at ms of length ml.
+    Private Function Expand(ByVal text As String, ByVal replacement As String, ByVal ms As Long, ByVal ml As Long) As String
+        If InStr(replacement, "$") = 0 Then Return replacement
+        Dim r As String
+        Dim i As Long = 1
+        Dim c As String
+        Dim d1 As Long
+        Dim d2 As Long
+        Dim n As Long
+        Do While i <= Len(replacement)
+            c = Mid$(replacement, i, 1)
+            If c <> "$" Or i = Len(replacement) Then
+                r = r & c
+                i = i + 1
+            Else
+                c = Mid$(replacement, i + 1, 1)
+                Select Case c
+                    Case "$"
+                        r = r & "$"
+                        i = i + 2
+                    Case "&"
+                        r = r & Mid$(text, ms, ml)
+                        i = i + 2
+                    Case "`"
+                        r = r & Left$(text, ms - 1)
+                        i = i + 2
+                    Case "'"
+                        r = r & Mid$(text, ms + ml)
+                        i = i + 2
+                    Case "0" To "9"
+                        d1 = Asc(c) - 48
+                        n = -1
+                        If i + 2 <= Len(replacement) Then
+                            Select Case Mid$(replacement, i + 2, 1)
+                                Case "0" To "9"
+                                    d2 = Asc(Mid$(replacement, i + 2, 1)) - 48
+                                    If d1 * 10 + d2 >= 1 And d1 * 10 + d2 <= mGroupTotal Then
+                                        n = d1 * 10 + d2
+                                        i = i + 3
+                                    End If
+                            End Select
+                        End If
+                        If n < 0 Then
+                            If d1 >= 1 And d1 <= mGroupTotal Then
+                                n = d1
+                                i = i + 2
+                            End If
+                        End If
+                        If n < 0 Then
+                            r = r & "$"
+                            i = i + 1
+                        ElseIf GroupStart(n) > 0 Then
+                            r = r & Mid$(text, GroupStart(n), GroupLength(n))
+                        End If
+                    Case Else
+                        r = r & "$"
+                        i = i + 1
+                End Select
+            End If
+        Loop
+        Return r
+    End Function
+
+    ' ---- matching ---------------------------------------------------------------------------
+
+    Private Sub Load(ByVal text As String)
+        mTextLen = Len(text)
+        If mTextLen > 0 Then
+            ReDim mText(0 To mTextLen - 1)
+            Dim i As Long
+            For i = 1 To mTextLen
+                mText(i - 1) = AscW(Mid$(text, i, 1)) And &HFFFF&
+            Next
+        End If
+    End Sub
+
+    Private Function TryAt(ByVal p As Long) As Boolean
+        ReDim mSlots(0 To 2 * mGroupTotal + 1)
+        Dim i As Long
+        For i = 0 To 2 * mGroupTotal + 1
+            mSlots(i) = -1
+        Next
+        If mLoops > 0 Then
+            ReDim mLoopPos(0 To mLoops - 1)
+            For i = 0 To mLoops - 1
+                mLoopPos(i) = -1
+            Next
+        End If
+        If Not Run(0, p) Then Return False
+        mFound = mSlots
+        Return True
+    End Function
+
+    Private Function IsWord(ByVal p As Long) As Boolean
+        If p < 0 Or p >= mTextLen Then Return False
+        Dim c As Long = mText(p)
+        Return (c >= 48 And c <= 57) Or (c >= 65 And c <= 90) Or (c >= 97 And c <= 122) Or c = 95
+    End Function
+
+    Private Function Run(ByVal pc As Long, ByVal pos As Long) As Boolean
+        Dim old As Long
+        Dim cc As IaCharClass
+        Dim gs As Long
+        Dim ge As Long
+        Dim k As Long
+        Dim keep() As Long
+        Dim inside As Boolean
+        Do
+            mSteps = mSteps + 1
+            If mSteps > MAX_STEPS Then mAborted = True
+            If mAborted Then Return False
+            Select Case mOp(pc)
+                Case OP_CHAR
+                    If pos >= mTextLen Then Return False
+                    If mText(pos) <> mA(pc) Then Return False
+                    pos = pos + 1
+                    pc = pc + 1
+                Case OP_ANY
+                    If pos >= mTextLen Then Return False
+                    Select Case mText(pos)
+                        Case 10, 13, &H2028&, &H2029&
+                            Return False
+                    End Select
+                    pos = pos + 1
+                    pc = pc + 1
+                Case OP_CLASS
+                    If pos >= mTextLen Then Return False
+                    Set cc = mClasses(mA(pc))
+                    If Not cc.Contains(mText(pos)) Then Return False
+                    pos = pos + 1
+                    pc = pc + 1
+                Case OP_SPLIT
+                    If Run(mA(pc), pos) Then Return True
+                    If mAborted Then Return False
+                    pc = mB(pc)
+                Case OP_JMP
+                    pc = mA(pc)
+                Case OP_SAVE
+                    old = mSlots(mA(pc))
+                    mSlots(mA(pc)) = pos
+                    If Run(pc + 1, pos) Then Return True
+                    mSlots(mA(pc)) = old
+                    Return False
+                Case OP_MATCH
+                    mEnd = pos
+                    Return True
+                Case OP_BOL
+                    If pos <> 0 Then Return False
+                    pc = pc + 1
+                Case OP_EOL
+                    If pos <> mTextLen Then Return False
+                    pc = pc + 1
+                Case OP_WORDB, OP_NWORDB
+                    If (IsWord(pos - 1) <> IsWord(pos)) <> (mOp(pc) = OP_WORDB) Then Return False
+                    pc = pc + 1
+                Case OP_BACKREF
+                    gs = mSlots(2 * mA(pc))
+                    ge = mSlots(2 * mA(pc) + 1)
+                    If gs >= 0 And ge >= gs Then
+                        If pos + (ge - gs) > mTextLen Then Return False
+                        For k = 0 To ge - gs - 1
+                            If mText(gs + k) <> mText(pos + k) Then Return False
+                        Next
+                        pos = pos + (ge - gs)
+                    End If
+                    pc = pc + 1
+                Case OP_LOOK
+                    keep = mSlots
+                    inside = Run(pc + 1, pos)
+                    If mAborted Then Return False
+                    If mA(pc) = 1 Then
+                        mSlots = keep
+                        If inside Then Return False
+                        pc = mB(pc)
+                    Else
+                        If Not inside Then
+                            mSlots = keep
+                            Return False
+                        End If
+                        If Run(mB(pc), pos) Then Return True
+                        mSlots = keep
+                        Return False
+                    End If
+                Case OP_LOOKEND
+                    Return True
+                Case OP_MARK
+                    old = mLoopPos(mA(pc))
+                    mLoopPos(mA(pc)) = pos
+                    If Run(pc + 1, pos) Then Return True
+                    mLoopPos(mA(pc)) = old
+                    Return False
+                Case OP_PROGRESS
+                    If mLoopPos(mA(pc)) = pos Then Return False
+                    pc = pc + 1
+                Case Else
+                    Return False
+            End Select
+        Loop
+    End Function
+
+    ' ---- compiling --------------------------------------------------------------------------
+
+    Private Function Emit(ByVal op As Long, ByVal a As Long, ByVal b As Long) As Long
+        If mLen > UBound(mOp) Then
+            ReDim Preserve mOp(0 To mLen * 2)
+            ReDim Preserve mA(0 To mLen * 2)
+            ReDim Preserve mB(0 To mLen * 2)
+        End If
+        mOp(mLen) = op
+        mA(mLen) = a
+        mB(mLen) = b
+        mLen = mLen + 1
+        Return mLen - 1
+    End Function
+
+    Private Function Gen(ByVal n As IaRegexNode) As Boolean
+        Dim c As IaRegexNode
+        Dim at As Long
+        Select Case n.Kind
+            Case "char"
+                Emit OP_CHAR, n.Code, 0
+            Case "any"
+                Emit OP_ANY, 0, 0
+            Case "class"
+                mClasses.Add n.CharClass
+                Emit OP_CLASS, mClasses.Count, 0
+            Case "seq", "nocap"
+                For Each c In n.Children
+                    If Not Gen(c) Then Return False
+                Next
+            Case "alt"
+                ' SPLIT a, next; a: ...; JMP end; next: SPLIT ... ; last
+                Dim jumps As New Collection
+                Dim i As Long
+                For i = 1 To n.Children.Count
+                    If i < n.Children.Count Then
+                        at = Emit(OP_SPLIT, mLen + 1, 0)
+                        If Not Gen(n.Children(i)) Then Return False
+                        jumps.Add Emit(OP_JMP, 0, 0)
+                        mB(at) = mLen
+                    Else
+                        If Not Gen(n.Children(i)) Then Return False
+                    End If
+                Next
+                Dim j As Variant
+                For Each j In jumps
+                    mA(j) = mLen
+                Next
+            Case "group"
+                Emit OP_SAVE, 2 * n.Group, 0
+                For Each c In n.Children
+                    If Not Gen(c) Then Return False
+                Next
+                Emit OP_SAVE, 2 * n.Group + 1, 0
+            Case "look"
+                at = Emit(OP_LOOK, IIf(n.Negate, 1, 0), 0)
+                For Each c In n.Children
+                    If Not Gen(c) Then Return False
+                Next
+                Emit OP_LOOKEND, 0, 0
+                mB(at) = mLen
+            Case "bol"
+                Emit OP_BOL, 0, 0
+            Case "eol"
+                Emit OP_EOL, 0, 0
+            Case "wordb"
+                Emit OP_WORDB, 0, 0
+            Case "nwordb"
+                Emit OP_NWORDB, 0, 0
+            Case "backref"
+                Emit OP_BACKREF, n.Group, 0
+            Case "repeat"
+                Dim body As IaRegexNode = n.Children(1)
+                Dim k As Long
+                For k = 1 To n.Min
+                    If Not Gen(body) Then Return False
+                Next
+                If n.Max < 0 Then
+                    ' L1: SPLIT L2, L3; L2: MARK; body; PROGRESS; JMP L1; L3
+                    Dim loopReg As Long = mLoops
+                    mLoops = mLoops + 1
+                    Dim l1 As Long = Emit(OP_SPLIT, 0, 0)
+                    Dim l2 As Long = Emit(OP_MARK, loopReg, 0)
+                    If Not Gen(body) Then Return False
+                    Emit OP_PROGRESS, loopReg, 0
+                    Emit OP_JMP, l1, 0
+                    If n.Greedy Then
+                        mA(l1) = l2
+                        mB(l1) = mLen
+                    Else
+                        mA(l1) = mLen
+                        mB(l1) = l2
+                    End If
+                Else
+                    Dim ends As New Collection
+                    For k = n.Min + 1 To n.Max
+                        at = Emit(OP_SPLIT, 0, 0)
+                        ends.Add at
+                        Dim first As Long = mLen
+                        If Not Gen(body) Then Return False
+                        If n.Greedy Then mA(at) = first Else mB(at) = first
+                    Next
+                    Dim e As Variant
+                    For Each e In ends
+                        If n.Greedy Then mB(e) = mLen Else mA(e) = mLen
+                    Next
+                End If
+        End Select
+        Return True
+    End Function
+
+    ' ---- parsing ----------------------------------------------------------------------------
+
+    Private Sub Fail(ByVal why As String)
+        If Len(mProblem) = 0 Then mProblem = why & " at position " & mAt
+    End Sub
+
+    Private Function Peek(Optional ByVal ahead As Long = 0) As String
+        If mAt + ahead > Len(mPattern) Then Return ""
+        Return Mid$(mPattern, mAt + ahead, 1)
+    End Function
+
+    Private Function NewNode(ByVal kind As String) As IaRegexNode
+        Dim n As New IaRegexNode
+        n.Kind = kind
+        Return n
+    End Function
+
+    ' The number of capturing groups: each ( outside a class, not escaped, not followed by ?.
+    Private Function CountGroups(ByVal pattern As String) As Long
+        Dim i As Long = 1
+        Dim inClass As Boolean
+        Dim c As String
+        Dim n As Long
+        Do While i <= Len(pattern)
+            c = Mid$(pattern, i, 1)
+            If c = "\" Then
+                i = i + 2
+            Else
+                If inClass Then
+                    If c = "]" Then inClass = False
+                ElseIf c = "[" Then
+                    inClass = True
+                ElseIf c = "(" And Mid$(pattern, i + 1, 1) <> "?" Then
+                    n = n + 1
+                End If
+                i = i + 1
+            End If
+        Loop
+        Return n
+    End Function
+
+    Private Function ParseDisjunction() As IaRegexNode
+        Dim first As IaRegexNode = ParseAlternative()
+        If Peek() <> "|" Then Return first
+        Dim alt As IaRegexNode = NewNode("alt")
+        alt.Children.Add first
+        Do While Peek() = "|" And Len(mProblem) = 0
+            mAt = mAt + 1
+            alt.Children.Add ParseAlternative()
+        Loop
+        Return alt
+    End Function
+
+    Private Function ParseAlternative() As IaRegexNode
+        Dim seq As IaRegexNode = NewNode("seq")
+        Dim t As IaRegexNode
+        Do While Len(mProblem) = 0
+            Select Case Peek()
+                Case "", "|", ")"
+                    Exit Do
+            End Select
+            Set t = ParseTerm()
+            If t Is Nothing Then Exit Do
+            seq.Children.Add t
+        Loop
+        Return seq
+    End Function
+
+    Private Function ParseTerm() As IaRegexNode
+        Dim c As String = Peek()
+        Select Case c
+            Case "^"
+                mAt = mAt + 1
+                Return NewNode("bol")
+            Case "$"
+                mAt = mAt + 1
+                Return NewNode("eol")
+        End Select
+        If c = "\" And (Peek(1) = "b" Or Peek(1) = "B") Then
+            mAt = mAt + 2
+            If Peek(-1) = "b" Then Return NewNode("wordb")
+            Return NewNode("nwordb")
+        End If
+        If c = "(" And Peek(1) = "?" And (Peek(2) = "=" Or Peek(2) = "!") Then
+            Dim look As IaRegexNode = NewNode("look")
+            look.Negate = Peek(2) = "!"
+            mAt = mAt + 3
+            look.Children.Add ParseDisjunction()
+            If Peek() <> ")" Then
+                Fail "an unclosed ("
+                Return Nothing
+            End If
+            mAt = mAt + 1
+            If IsQuantifier() Then
+                Fail "a quantifier after a lookahead"
+                Return Nothing
+            End If
+            Return look
+        End If
+        Dim atom As IaRegexNode = ParseAtom()
+        If atom Is Nothing Then Return Nothing
+        Return ParseQuantifier(atom)
+    End Function
+
+    ' Whether a quantifier starts here: * + ? or a well-formed {n}, {n,} or {n,m}.
+    Private Function IsQuantifier() As Boolean
+        Select Case Peek()
+            Case "*", "+", "?"
+                Return True
+            Case "{"
+                Dim mn As Long
+                Dim mx As Long
+                Dim used As Long
+                Return ReadBraces(mn, mx, used)
+        End Select
+        Return False
+    End Function
+
+    ' A well-formed {n}, {n,} or {n,m} at mAt, without moving: its counts and length.
+    Private Function ReadBraces(ByRef mn As Long, ByRef mx As Long, ByRef used As Long) As Boolean
+        Dim i As Long = mAt + 1
+        Dim a As String
+        Dim b As String
+        Do While i <= Len(mPattern) And Mid$(mPattern, i, 1) Like "[0-9]"
+            a = a & Mid$(mPattern, i, 1)
+            i = i + 1
+        Loop
+        If Len(a) = 0 Then Return False
+        If Mid$(mPattern, i, 1) = "}" Then
+            If Len(a) > 6 Then mn = 999999 Else mn = CLng(a)
+            mx = mn
+            used = i - mAt + 1
+            Return True
+        End If
+        If Mid$(mPattern, i, 1) <> "," Then Return False
+        i = i + 1
+        Do While i <= Len(mPattern) And Mid$(mPattern, i, 1) Like "[0-9]"
+            b = b & Mid$(mPattern, i, 1)
+            i = i + 1
+        Loop
+        If Mid$(mPattern, i, 1) <> "}" Then Return False
+        If Len(a) > 6 Then mn = 999999 Else mn = CLng(a)
+        If Len(b) = 0 Then
+            mx = -1
+        ElseIf Len(b) > 6 Then
+            mx = 999999
+        Else
+            mx = CLng(b)
+        End If
+        used = i - mAt + 1
+        Return True
+    End Function
+
+    Private Function ParseQuantifier(ByVal atom As IaRegexNode) As IaRegexNode
+        Dim mn As Long
+        Dim mx As Long
+        Dim used As Long
+        Select Case Peek()
+            Case "*"
+                mn = 0: mx = -1: used = 1
+            Case "+"
+                mn = 1: mx = -1: used = 1
+            Case "?"
+                mn = 0: mx = 1: used = 1
+            Case "{"
+                If Not ReadBraces(mn, mx, used) Then Return atom
+            Case Else
+                Return atom
+        End Select
+        mAt = mAt + used
+        If mx >= 0 And mx < mn Then
+            Fail "a repetition {n,m} with m below n"
+            Return Nothing
+        End If
+        If mn > MAX_COUNT Or mx > MAX_COUNT Then
+            Fail "a repetition count above " & MAX_COUNT
+            Return Nothing
+        End If
+        Dim r As IaRegexNode = NewNode("repeat")
+        r.Min = mn
+        r.Max = mx
+        r.Greedy = True
+        If Peek() = "?" Then
+            r.Greedy = False
+            mAt = mAt + 1
+        End If
+        If IsQuantifier() Then
+            Fail "a quantifier after a quantifier"
+            Return Nothing
+        End If
+        r.Children.Add atom
+        Return r
+    End Function
+
+    Private Function ParseAtom() As IaRegexNode
+        Dim c As String = Peek()
+        Dim n As IaRegexNode
+        Select Case c
+            Case "."
+                mAt = mAt + 1
+                Return NewNode("any")
+            Case "("
+                If Peek(1) = "?" Then
+                    If Peek(2) <> ":" Then
+                        Fail "a group kind this does not take (lookbehind or a named group)"
+                        Return Nothing
+                    End If
+                    Set n = NewNode("nocap")
+                    mAt = mAt + 3
+                Else
+                    Set n = NewNode("group")
+                    mGroups = mGroups + 1
+                    n.Group = mGroups
+                    mAt = mAt + 1
+                End If
+                n.Children.Add ParseDisjunction()
+                If Peek() <> ")" Then
+                    Fail "an unclosed ("
+                    Return Nothing
+                End If
+                mAt = mAt + 1
+                Return n
+            Case "["
+                Return ParseClass()
+            Case "\"
+                Return ParseEscape()
+            Case "*", "+", "?"
+                Fail "nothing to repeat"
+                Return Nothing
+            Case "{"
+                If IsQuantifier() Then
+                    Fail "nothing to repeat"
+                    Return Nothing
+                End If
+        End Select
+        mAt = mAt + 1
+        Set n = NewNode("char")
+        n.Code = AscW(c) And &HFFFF&
+        Return n
+    End Function
+
+    ' \d, \w, \s and their capitals as a class; Nothing for another letter.
+    Private Function ShorthandClass(ByVal letter As String) As IaCharClass
+        Dim k As New IaCharClass
+        Select Case letter
+            Case "d", "D"
+                k.AddRange 48, 57
+            Case "w", "W"
+                k.AddRange 48, 57
+                k.AddRange 65, 90
+                k.AddRange 95, 95
+                k.AddRange 97, 122
+            Case "s", "S"
+                k.AddRange 9, 13
+                k.AddRange 32, 32
+                k.AddRange &HA0&, &HA0&
+                k.AddRange &H1680&, &H1680&
+                k.AddRange &H2000&, &H200A&
+                k.AddRange &H2028&, &H2029&
+                k.AddRange &H202F&, &H202F&
+                k.AddRange &H205F&, &H205F&
+                k.AddRange &H3000&, &H3000&
+                k.AddRange &HFEFF&, &HFEFF&
+            Case Else
+                Return Nothing
+        End Select
+        k.Negate = letter = UCase$(letter)
+        Return k
+    End Function
+
+    ' A character escape after \ (mAt on the letter), as a code unit; -1, with Problem set, for
+    ' one this does not take.
+    Private Function CharEscape(ByVal inClass As Boolean) As Long
+        Dim c As String = Peek()
+        mAt = mAt + 1
+        Select Case c
+            Case "t": Return 9
+            Case "n": Return 10
+            Case "v": Return 11
+            Case "f": Return 12
+            Case "r": Return 13
+            Case "b"
+                If inClass Then Return 8
+            Case "0"
+                If Not (Peek() Like "[0-9]") Then Return 0
+                Fail "an octal escape"
+                Return -1
+            Case "c"
+                If UCase$(Peek()) Like "[A-Z]" Then
+                    mAt = mAt + 1
+                    Return (AscW(Peek(-1)) And &HFFFF&) Mod 32
+                End If
+                Return 92 ' \c not followed by a letter is a backslash, then c
+            Case "x", "u"
+                Dim digits As Long = IIf(c = "x", 2, 4)
+                Dim h As String = Mid$(mPattern, mAt, digits)
+                If Len(h) = digits And Not (h Like "*[!0-9A-Fa-f]*") Then
+                    mAt = mAt + digits
+                    Return CLng(Val("&H" & h & "&"))
+                End If
+                Return AscW(c) And &HFFFF&
+            Case "k", "p", "P"
+                Fail "the escape \" & c
+                Return -1
+            Case ""
+                Fail "a \ at the end"
+                Return -1
+        End Select
+        Return AscW(c) And &HFFFF&
+    End Function
+
+    Private Function ParseEscape() As IaRegexNode
+        mAt = mAt + 1
+        Dim c As String = Peek()
+        Dim n As IaRegexNode
+        Dim k As IaCharClass = ShorthandClass(c)
+        If Not k Is Nothing Then
+            mAt = mAt + 1
+            Set n = NewNode("class")
+            Set n.CharClass = k
+            Return n
+        End If
+        If c Like "[1-9]" Then
+            Dim digits As String = c
+            If Mid$(mPattern, mAt + 1, 1) Like "[0-9]" Then digits = digits & Mid$(mPattern, mAt + 1, 1)
+            Dim g As Long = CLng(digits)
+            If g > mGroupTotal And Len(digits) = 2 Then
+                digits = c
+                g = CLng(c)
+            End If
+            If g > mGroupTotal Then
+                Fail "a back reference to no group"
+                Return Nothing
+            End If
+            mAt = mAt + Len(digits)
+            Set n = NewNode("backref")
+            n.Group = g
+            Return n
+        End If
+        Dim code As Long = CharEscape(False)
+        If code < 0 Then Return Nothing
+        Set n = NewNode("char")
+        n.Code = code
+        If c = "c" And code = 92 Then mAt = mAt - 1 ' the c after it is a literal of its own
+        Return n
+    End Function
+
+    Private Function ParseClass() As IaRegexNode
+        mAt = mAt + 1
+        Dim k As New IaCharClass
+        If Peek() = "^" Then
+            k.Negate = True
+            mAt = mAt + 1
+        End If
+        Dim lo As Long
+        Dim hi As Long
+        Dim loClass As IaCharClass
+        Dim hiClass As IaCharClass
+        Do
+            If Peek() = "" Then
+                Fail "an unclosed ["
+                Return Nothing
+            End If
+            If Peek() = "]" Then
+                mAt = mAt + 1
+                Exit Do
+            End If
+            If Not ClassAtom(lo, loClass) Then Return Nothing
+            If Peek() = "-" And Peek(1) <> "]" And Peek(1) <> "" Then
+                mAt = mAt + 1
+                If Not ClassAtom(hi, hiClass) Then Return Nothing
+                If loClass Is Nothing And hiClass Is Nothing Then
+                    If hi < lo Then
+                        Fail "a range out of order"
+                        Return Nothing
+                    End If
+                    k.AddRange lo, hi
+                Else
+                    ' Annex B: a class escape at either end makes the - a literal
+                    If loClass Is Nothing Then k.AddRange lo, lo Else k.AddClass loClass
+                    k.AddRange 45, 45
+                    If hiClass Is Nothing Then k.AddRange hi, hi Else k.AddClass hiClass
+                End If
+            ElseIf loClass Is Nothing Then
+                k.AddRange lo, lo
+            Else
+                k.AddClass loClass
+            End If
+        Loop
+        Dim n As IaRegexNode = NewNode("class")
+        Set n.CharClass = k
+        Return n
+    End Function
+
+    ' One member of a class: a code unit, or a shorthand class.
+    Private Function ClassAtom(ByRef code As Long, ByRef k As IaCharClass) As Boolean
+        Set k = Nothing
+        Dim c As String = Peek()
+        If c <> "\" Then
+            code = AscW(c) And &HFFFF&
+            mAt = mAt + 1
+            Return True
+        End If
+        mAt = mAt + 1
+        Set k = ShorthandClass(Peek())
+        If Not k Is Nothing Then
+            mAt = mAt + 1
+            Return True
+        End If
+        If Peek() Like "[1-9]" Then
+            Fail "a back reference or octal escape inside a class"
+            Return False
+        End If
+        code = CharEscape(True)
+        If Peek(-1) = "c" And code = 92 Then mAt = mAt - 1
+        Return code >= 0
+    End Function
+End Class

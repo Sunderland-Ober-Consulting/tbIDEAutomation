@@ -1,0 +1,174 @@
+' IaSubstitute.twin: the substitutions of SPEC.md section 9.
+'
+'   IaSubstitutions   the configured rules, compiled, applied to drawn text and to the views
+'   IaSubstitute      the forbidden patterns' form, and their check
+'
+' configure.substitutions (and ide.setSubstitutions) is a list of rules applied in order. A rule
+' whose where holds "draw" (the default, with "views" left out) applies to every text run the
+' IDE lays out for drawing: the backend gives each run through IaServer.Substitute, or through
+' IaCaptureJob.Substitute while it draws a capture, which counts each rule's replacements for
+' the capture's substituted. A rule whose where holds "views" applies to every string in the
+' answers of the views (IaCatalogue.IsView), which the server does itself.
+'
+' A literal find replaces each occurrence, left to right, with replace as it is written. A
+' regex find (IaRegex) replaces each match, with replace's $ patterns expanded. A substitution
+' never changes what the IDE holds: only what it draws and what the views say.
+'
+' A backend that applies the draw rules lists the token substitutions; the server then checks a
+' /regex/ forbidden pattern and console.wait's regex: true with IaRegex. Without the token both
+' are refused unsupported, as section 9 has it.
+
+' The configured rules, compiled. The server keeps one, rebuilt when the configuration's
+' substitutions change.
+[COMCreatable(False)]
+Class IaSubstitutions
+    Private mFinds() As String
+    Private mReplaces() As String
+    Private mRegex() As IaRegex
+    Private mDraw() As Boolean
+    Private mViews() As Boolean
+    Private mCount As Long
+    Private mAnyDraw As Boolean
+    Private mAnyViews As Boolean
+
+    ' The rules from the configuration's substitutions (IaConfig has checked them); Nothing or
+    ' an empty array for none.
+    Friend Sub Build(ByVal list As IaValue)
+        mCount = 0
+        mAnyDraw = False
+        mAnyViews = False
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> iaArray Then Exit Sub
+        If list.Count = 0 Then Exit Sub
+        ReDim mFinds(0 To list.Count - 1)
+        ReDim mReplaces(0 To list.Count - 1)
+        ReDim mRegex(0 To list.Count - 1)
+        ReDim mDraw(0 To list.Count - 1)
+        ReDim mViews(0 To list.Count - 1)
+        Dim i As Long
+        Dim r As IaValue
+        Dim w As IaValue
+        Dim k As Long
+        For i = 0 To list.Count - 1
+            Set r = list.ItemAt(i)
+            mFinds(i) = r.Member("find").StrValue
+            mReplaces(i) = r.Member("replace").StrValue
+            Set mRegex(i) = Nothing
+            If r.Has("regex") Then
+                If r.Member("regex").BoolValue Then
+                    Set mRegex(i) = New IaRegex
+                    If Not mRegex(i).Compile(mFinds(i)) Then Err.Raise 5, "IaSubstitutions", mRegex(i).Problem
+                End If
+            End If
+            Set w = r.Member("where")
+            If w Is Nothing Then
+                mDraw(i) = True
+                mViews(i) = False
+            Else
+                mDraw(i) = False
+                mViews(i) = False
+                For k = 0 To w.Count - 1
+                    If w.ItemAt(k).StrValue = "draw" Then mDraw(i) = True
+                    If w.ItemAt(k).StrValue = "views" Then mViews(i) = True
+                Next
+            End If
+            If mDraw(i) Then mAnyDraw = True
+            If mViews(i) Then mAnyViews = True
+        Next
+        mCount = list.Count
+    End Sub
+
+    ' The number of rules.
+    Public Property Get Count() As Long
+        Return mCount
+    End Property
+
+    ' Rule i's find, as the configuration gives it.
+    Public Function Pattern(ByVal i As Long) As String
+        Return mFinds(i)
+    End Function
+
+    Public Property Get AnyDraw() As Boolean
+        Return mAnyDraw
+    End Property
+
+    Public Property Get AnyViews() As Boolean
+        Return mAnyViews
+    End Property
+
+    ' The text with the draw rules applied, or the views rules with forViews; counts, when given
+    ' with an element for each rule, grows by each rule's replacements.
+    Public Function Apply(ByVal text As String, ByVal forViews As Boolean, Optional ByRef counts As Variant) As String
+        Dim i As Long
+        Dim n As Long
+        Dim r As String = text
+        Dim counting As Boolean = Not IsMissing(counts)
+        For i = 0 To mCount - 1
+            If (forViews And mViews(i)) Or (Not forViews And mDraw(i)) Then
+                n = 0
+                If mRegex(i) Is Nothing Then
+                    If InStr(1, r, mFinds(i), vbBinaryCompare) > 0 Then
+                        n = (Len(r) - Len(Replace(r, mFinds(i), "", , , vbBinaryCompare))) \ Len(mFinds(i))
+                        r = Replace(r, mFinds(i), mReplaces(i), , , vbBinaryCompare)
+                    End If
+                Else
+                    r = mRegex(i).ReplaceAll(r, mReplaces(i), n)
+                End If
+                If counting And n > 0 Then counts(i) = counts(i) + n
+            End If
+        Next
+        Return r
+    End Function
+
+    ' A copy of a view's answer with the views rules applied to every string in it; the value
+    ' itself when no rule applies to views.
+    Public Function ViewValue(ByVal v As IaValue) As IaValue
+        If Not mAnyViews Or v Is Nothing Then Return v
+        Return Walk(v)
+    End Function
+
+    Private Function Walk(ByVal v As IaValue) As IaValue
+        Dim i As Long
+        Dim r As IaValue
+        Select Case v.Kind
+            Case iaString
+                Dim s As String = Apply(v.StrValue, True)
+                If StrComp(s, v.StrValue, vbBinaryCompare) = 0 Then Return v
+                Return IaJson.NewString(s)
+            Case iaArray
+                Set r = IaJson.NewArray()
+                For i = 0 To v.Count - 1
+                    r.AddItem Walk(v.ItemAt(i))
+                Next
+                Return r
+            Case iaObject
+                Set r = IaJson.NewObject()
+                For i = 0 To v.Count - 1
+                    r.SetMember v.KeyAt(i), Walk(v.ItemAt(i))
+                Next
+                Return r
+        End Select
+        Return v
+    End Function
+End Class
+
+Module IaSubstitute
+    ' Whether a forbidden pattern is written /regex/.
+    [MustBeQualified]
+    Public Function IsRegexPattern(ByVal pattern As String) As Boolean
+        Return Len(pattern) >= 3 And Left$(pattern, 1) = "/" And Right$(pattern, 1) = "/"
+    End Function
+
+    ' Whether the text holds the forbidden pattern: a literal, case included, or /regex/.
+    ' aborted is set when the regular expression gave up (IaRegex.Aborted).
+    [MustBeQualified]
+    Public Function Holds(ByVal text As String, ByVal pattern As String, ByRef aborted As Boolean) As Boolean
+        aborted = False
+        If Not IsRegexPattern(pattern) Then Return InStr(1, text, pattern, vbBinaryCompare) > 0
+        Dim rx As New IaRegex
+        If Not rx.Compile(Mid$(pattern, 2, Len(pattern) - 2)) Then Return False
+        If rx.Test(text) Then Return True
+        aborted = rx.Aborted
+        Return False
+    End Function
+End Module

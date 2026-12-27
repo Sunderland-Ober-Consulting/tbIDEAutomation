@@ -36,6 +36,10 @@
 ' clipboard.set and the token, serves the two from that store under clipboard "private", and
 ' makes "private" the default. A backend that lists clipboard.get and clipboard.set serves them
 ' under "system", the default when it does not list the token.
+'
+' A backend that gives every text run it lays out through IaServer.Substitute (and, while it
+' draws a capture, IaCaptureJob.Substitute) lists the token substitutions (SPEC.md section 9,
+' IaSubstitute.twin); the server then checks regular expressions in forbidden and console.wait.
 
 Class IaIdeBackend
     ' The hello event's ide, pid and arch members (SPEC.md section 3.1), as an object. The

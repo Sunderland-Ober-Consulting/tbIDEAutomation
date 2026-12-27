@@ -127,15 +127,15 @@ Module Kit
         Server.SignalReady
     End Sub
 
-    ' A started, configured and ready server whose backend has a layout.
-    Public Sub BeginLayout()
+    ' A started, configured (with the params given) and ready server whose backend has a layout.
+    Public Sub BeginLayout(Optional ByVal configureParams As String = "{}")
         Set LayoutFake = New FakeLayout
         Set Backend = LayoutFake.Inner
         Set Sink = New FakeOutput
         Set Clock = New FakeClock
         Set Server = New IaServer(LayoutFake, Sink, Clock)
         Server.Start
-        Send "{""id"":0,""method"":""configure""}"
+        Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
         Server.SignalReady
     End Sub
 
@@ -197,9 +197,15 @@ Module Kit
 
     ' A started, configured and ready server whose backend has a build, a console and a compiler,
     ' and withholds the names in withheld, separated by commas.
-    Public Sub BeginBuild(Optional ByVal withheld As String = "")
+    Public Sub BeginBuild(Optional ByVal withheld As String = "", Optional ByVal served As String = "")
         Set BuildFake = New FakeBuildConsole
         BuildFake.WithheldNames = withheld
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                BuildFake.Inner.Serve n
+            Next
+        End If
         Set CompilerFake = BuildFake.Compiler
         Set Backend = BuildFake.Inner
         Set Sink = New FakeOutput

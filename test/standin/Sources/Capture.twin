@@ -1,8 +1,9 @@
 ' The stand-in's drawing (SPEC.md section 5.16, through the library's IaCapture.twin). It has no
 ' window, so it draws one of its own: an 800x600 client area in the theme's colour, with two runs
-' of text, each drawn as a box of the text's colour: a title, and the open project's path. The
-' raster is written with IaPng; the vector is an SVG of the same boxes with each run as <text>.
-' It has no font file, so a vector capture lists no fonts. The same state gives the same bytes.
+' of text, each drawn as a box of the text's colour: a title, and the open project's path, each
+' through the capture's substitutions. The raster is written with IaPng; the vector is an SVG of
+' the same boxes with each run as <text>. It has no font file, so a vector capture lists no
+' fonts. The same state gives the same bytes.
 
 Class StandinCapture
     ' Where the open project's path comes from.
@@ -27,13 +28,15 @@ Class StandinCapture
         Return run
     End Function
 
-    ' The runs that meet the area, each marked clipped when the area does not hold it whole.
-    Private Function RunsIn(ByVal area As IaRect) As Collection
+    ' The runs that meet the area, each marked clipped when the area does not hold it whole, and
+    ' its text as the capture's substitutions have it (SPEC.md section 9).
+    Private Function RunsIn(ByVal area As IaRect, ByVal job As IaCaptureJob) As Collection
         Dim r As New Collection
         Dim run As IaTextRun
         For Each run In WindowRuns()
             If Meets(run.Bounds, area) Then
                 run.Clipped = Not area.Holds(run.Bounds)
+                run.Text = job.Substitute(run.Text)
                 r.Add run
             End If
         Next
@@ -70,7 +73,7 @@ Class StandinCapture
                 If Len(job.Background) = 9 Then alpha = CLng("&H" & Mid$(job.Background, 8, 2))
         End Select
         If job.Background = "transparent" Then alpha = 0
-        Dim runs As Collection = RunsIn(job.Bounds)
+        Dim runs As Collection = RunsIn(job.Bounds, job)
         Dim w As Long = job.PixelWidth
         Dim h As Long = job.PixelHeight
         Dim px() As Byte
@@ -111,7 +114,7 @@ Class StandinCapture
         Dim fore() As Byte
         Colours job.Theme, back, fore
         Dim b As IaRect = job.Bounds
-        Dim runs As Collection = RunsIn(b)
+        Dim runs As Collection = RunsIn(b, job)
         Dim svg As String = "<svg xmlns=""http://www.w3.org/2000/svg"" width=""" & Num(b.W) & """ height=""" & Num(b.H) & _
             """ viewBox=""" & Num(b.X) & " " & Num(b.Y) & " " & Num(b.W) & " " & Num(b.H) & """>" & _
             "<rect x=""" & Num(b.X) & """ y=""" & Num(b.Y) & """ width=""" & Num(b.W) & """ height=""" & Num(b.H) & _
@@ -128,7 +131,7 @@ Class StandinCapture
     End Sub
 
     Public Sub Text(ByVal job As IaCaptureJob)
-        Set job.Runs = RunsIn(job.Bounds)
+        Set job.Runs = RunsIn(job.Bounds, job)
         job.Complete
     End Sub
 

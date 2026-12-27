@@ -31,8 +31,9 @@
 ' line when pattern is not given), the line checked again when text is appended to it; or, with
 ' quietMs, quiet: true once no line was added or appended to for quietMs, counted from the request
 ' at the earliest; or {line: null, quiet: false} at its timeout. A pattern is a literal, case
-' included. regex: true is refused unsupported, with capability "substitutions": the library has
-' no regular expressions until it serves that capability.
+' included, or with regex: true a regular expression (IaRegex.twin) that matches anywhere in the
+' text; one that does not compile is invalidParams. regex: true is refused unsupported, with
+' capability "substitutions", when the backend does not list that token (IaServer.RegexServed).
 
 ' A line of the console (SPEC.md section 5.11, ConsoleLine).
 [COMCreatable(False)]
@@ -93,6 +94,8 @@ Class IaConsoleWait
     ' "" for any line.
     Public Pattern As String
     Public HasPattern As Boolean
+    ' The pattern compiled, with regex: true; Nothing for a literal.
+    Public Regex As IaRegex
     ' -1 when not given.
     Public QuietMs As Double
     Public StartMs As Double
@@ -306,10 +309,21 @@ Class IaConsole
         If Not IaParams.ReadInt(c, pr, "quietMs", "quietMs", False, 0, q) Then Return Nothing
         If q >= 0 Then w.QuietMs = q
         If isRegex Then
-            Dim d As IaValue = IaJson.NewObject()
-            d.SetMember "capability", IaJson.NewString("substitutions")
-            c.Fail IaWire.ErrUnsupported, "this IDE has no regular expressions: it does not serve substitutions", d
-            Return Nothing
+            If Not mServer.RegexServed Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "capability", IaJson.NewString("substitutions")
+                c.Fail IaWire.ErrUnsupported, "this IDE has no regular expressions: it does not serve substitutions", d
+                Return Nothing
+            End If
+            If w.HasPattern Then
+                Set w.Regex = New IaRegex
+                If Not w.Regex.Compile(w.Pattern) Then
+                    Dim dm As IaValue = IaJson.NewObject()
+                    dm.SetMember "member", IaJson.NewString("pattern")
+                    c.Fail IaWire.ErrInvalidParams, "pattern is not a regular expression this IDE takes: " & w.Regex.Problem, dm
+                    Return Nothing
+                End If
+            End If
         End If
         Return w
     End Function
@@ -384,6 +398,7 @@ Class IaConsole
     Private Function Fits(ByVal w As IaConsoleWait, ByVal l As IaConsoleLine) As Boolean
         If l.Id <= w.Since Then Return False
         If Not w.HasPattern Then Return True
+        If Not w.Regex Is Nothing Then Return w.Regex.Test(l.Text)
         Return InStr(1, l.Text, w.Pattern, vbBinaryCompare) > 0
     End Function
 

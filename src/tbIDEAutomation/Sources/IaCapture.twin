@@ -22,11 +22,15 @@
 ' background. A handle in a target, keep or exclude needs the element tree (IaElementTree);
 ' without it, such a request is refused unsupported.
 '
-' Forbidden. The backend gives, with every capture, the text runs it drew, after substitution.
-' A literal pattern matches a run that holds it, case included. A pattern written /regex/ is
-' not checked by this version of the library: a capture asked while one is configured is
-' refused unsupported (capability "substitutions"), never answered unchecked. A backend that
-' gives no runs while a pattern is configured has its capture refused.
+' Substitutions and forbidden. The backend gives each text run it draws for a capture through
+' IaCaptureJob.Substitute, which applies the draw substitutions and counts each rule for the
+' result's substituted (SPEC.md section 9). It gives, with every capture, the text runs it drew,
+' after substitution. A literal pattern matches a run that holds it, case included; a pattern
+' written /regex/ matches as IaRegex does, when the backend lists substitutions. Without the
+' token a capture asked while a /regex/ pattern is configured is refused unsupported (capability
+' "substitutions"), never answered unchecked; a regular expression that gives up (IaRegex
+' Aborted) has the capture refused. A backend that gives no runs while a pattern is configured
+' has its capture refused.
 
 ' A run of text the backend drew (SPEC.md section 5.16, capture.text's runs).
 [COMCreatable(False)]
@@ -147,6 +151,9 @@ Class IaCaptureJob
     Private mPng() As Byte
     Private mPngLength As Long
     Private mSubstituted As IaValue
+    ' Each substitution rule's replacements in this capture, by rule, and the rules counted.
+    Private mCounts As Variant
+    Private mRules As IaSubstitutions
     Private mOwner As IaCaptures
     Private mCall As IaCall
     Private mDone As Boolean
@@ -161,10 +168,23 @@ Class IaCaptureJob
         Set mSubstituted = IaJson.NewArray()
     End Sub
 
-    Friend Sub Init(ByVal owner As IaCaptures, ByVal c As IaCall)
+    Friend Sub Init(ByVal owner As IaCaptures, ByVal c As IaCall, ByVal rules As IaSubstitutions)
         Set mOwner = owner
         Set mCall = c
+        Set mRules = rules
+        If rules.Count > 0 Then
+            Dim z() As Long
+            ReDim z(0 To rules.Count - 1)
+            mCounts = z
+        End If
     End Sub
+
+    ' A text run drawn for the capture, with the draw substitutions applied and counted.
+    Public Function Substitute(ByVal text As String) As String
+        If mRules Is Nothing Then Return text
+        If mRules.Count = 0 Then Return text
+        Return mRules.Apply(text, False, mCounts)
+    End Function
 
     ' The request's method: capture.raster, capture.vector, capture.text or capture.window.
     Public Property Get Method() As String
@@ -223,8 +243,25 @@ Class IaCaptureJob
         b = mPng
     End Sub
 
+    ' The rules that fired, from Substitute, in the rules' order, then those AddSubstituted gave.
     Friend Property Get Substituted() As IaValue
-        Return mSubstituted
+        Dim r As IaValue = IaJson.NewArray()
+        Dim i As Long
+        Dim s As IaValue
+        If Not mRules Is Nothing And Not IsEmpty(mCounts) Then
+            For i = 0 To mRules.Count - 1
+                If mCounts(i) > 0 Then
+                    Set s = IaJson.NewObject()
+                    s.SetMember "pattern", IaJson.NewString(mRules.Pattern(i))
+                    s.SetMember "count", IaJson.NewInt(mCounts(i))
+                    r.AddItem s
+                End If
+            Next
+        End If
+        For i = 0 To mSubstituted.Count - 1
+            r.AddItem mSubstituted.ItemAt(i)
+        Next
+        Return r
     End Property
 
     Private Sub Ends()
@@ -314,7 +351,7 @@ Class IaCaptures
             job.WithFrame = withFrame
             job.Hwnd = hwnd
             If Not CheckForbidden(c) Then Exit Sub
-            job.Init Me, c
+            job.Init Me, c, mServer.Substitutions
             mModel.Window job
             Exit Sub
         End If
@@ -365,7 +402,7 @@ Class IaCaptures
         End If
         If Not CheckForbidden(c) Then Exit Sub
 
-        job.Init Me, c
+        job.Init Me, c, mServer.Substitutions
         Select Case c.Method
             Case "capture.raster": mModel.Raster job
             Case "capture.vector": mModel.Vector job
@@ -448,20 +485,17 @@ Class IaCaptures
         Return v
     End Function
 
-    Private Function IsRegex(ByVal pattern As String) As Boolean
-        Return Len(pattern) >= 3 And Left$(pattern, 1) = "/" And Right$(pattern, 1) = "/"
-    End Function
-
     ' Refuses the capture before it is drawn when a pattern cannot be checked.
     Private Function CheckForbidden(ByVal c As IaCall) As Boolean
         Dim list As IaValue = Patterns()
         If list Is Nothing Then Return True
         Dim i As Long
+        If mServer.RegexServed Then Return True
         For i = 0 To list.Count - 1
-            If IsRegex(list.ItemAt(i).StrValue) Then
+            If IaSubstitute.IsRegexPattern(list.ItemAt(i).StrValue) Then
                 Dim d As IaValue = IaJson.NewObject()
                 d.SetMember "capability", IaJson.NewString("substitutions")
-                c.Fail IaWire.ErrUnsupported, "this IDE does not check a forbidden regular expression yet: " & list.ItemAt(i).StrValue, d
+                c.Fail IaWire.ErrUnsupported, "this IDE does not check a forbidden regular expression: " & list.ItemAt(i).StrValue, d
                 Return False
             End If
         Next
@@ -486,10 +520,17 @@ Class IaCaptures
         Dim run As IaTextRun
         Dim i As Long
         Dim pattern As String
+        Dim aborted As Boolean
+        Dim held As Boolean
         For Each run In job.Runs
             For i = 0 To list.Count - 1
                 pattern = list.ItemAt(i).StrValue
-                If InStr(1, run.Text, pattern, vbBinaryCompare) > 0 Then
+                held = IaSubstitute.Holds(run.Text, pattern, aborted)
+                If aborted Then
+                    c.Fail IaWire.ErrRefused, "the forbidden pattern " & pattern & " took too many steps on the text " & run.Text
+                    Return False
+                End If
+                If held Then
                     Dim d As IaValue = IaJson.NewObject()
                     d.SetMember "pattern", IaJson.NewString(pattern)
                     d.SetMember "text", IaJson.NewString(run.Text)

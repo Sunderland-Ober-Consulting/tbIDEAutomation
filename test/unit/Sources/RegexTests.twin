@@ -1,0 +1,160 @@
+' The regular expressions (IaRegex.twin): ECMAScript's syntax without flags, matched by
+' backtracking, the groups, ReplaceAll's $ patterns, what Compile refuses, and the step limit.
+
+[TestFixture]
+Module RegexTests
+    ' "start,length" of the first match, "none", or "refused: <problem>".
+    Private Function M(ByVal pattern As String, ByVal text As String) As String
+        Dim rx As New IaRegex
+        If Not rx.Compile(pattern) Then Return "refused: " & rx.Problem
+        Dim s As Long
+        Dim n As Long
+        If Not rx.Find(text, 1, s, n) Then Return "none"
+        Return s & "," & n
+    End Function
+
+    ' Every match replaced, and the count: "<text> #<count>".
+    Private Function R(ByVal pattern As String, ByVal text As String, ByVal replacement As String) As String
+        Dim rx As New IaRegex
+        If Not rx.Compile(pattern) Then Return "refused: " & rx.Problem
+        Dim n As Long
+        Dim out As String = rx.ReplaceAll(text, replacement, n)
+        Return out & " #" & n
+    End Function
+
+    Private Function Refuses(ByVal pattern As String) As Boolean
+        Dim rx As New IaRegex
+        Return Not rx.Compile(pattern)
+    End Function
+
+    [TestCase]
+    Public Sub Literals_DotAndEscapes()
+        Assert.Strict.AreEqual "2,3", M("a.c", "xabcx")
+        Assert.Strict.AreEqual "none", M("a\.c", "abc")
+        Assert.Strict.AreEqual "1,3", M("a\.c", "a.c")
+        Assert.Strict.AreEqual "none", M("a.c", "a" & vbLf & "c")
+        Assert.Strict.AreEqual "2,1", M("\u0041", "xA")
+        Assert.Strict.AreEqual "2,1", M("\x41", "xA")
+        Assert.Strict.AreEqual "1,2", M("\t\n", vbTab & vbLf)
+        Assert.Strict.AreEqual "2,3", M("\(\)\[", "x()[")
+        Assert.Strict.AreEqual "1,1", M("\/", "/")
+    End Sub
+
+    [TestCase]
+    Public Sub Classes_RangesNegationAndShorthands()
+        Assert.Strict.AreEqual "3,4", M("[a-c]+", "xxbcaay")
+        Assert.Strict.AreEqual "1,2", M("[^0-9]+", "ab12")
+        Assert.Strict.AreEqual "2,3", M("\d{2,3}", "a12345")
+        Assert.Strict.AreEqual "1,7", M("\w+\s\w+", "foo bar!")
+        Assert.Strict.AreEqual "2,1", M("[\d-z]", "a-")
+        Assert.Strict.AreEqual "3,1", M("\D", "12x")
+        Assert.Strict.AreEqual "none", M("[]", "abc")
+        Assert.Strict.AreEqual "1,1", M("[^]", "abc")
+        Assert.Strict.AreEqual "2,1", M("[\]]", "a]")
+        Assert.Strict.AreEqual "1,1", M("\s", ChrW(&HA0))
+    End Sub
+
+    [TestCase]
+    Public Sub Anchors_AndWordBoundaries()
+        Assert.Strict.AreEqual "none", M("^ab", "cab")
+        Assert.Strict.AreEqual "2,2", M("ab$", "cab")
+        Assert.Strict.AreEqual "3,3", M("\bfoo\b", "a foo b")
+        Assert.Strict.AreEqual "none", M("\bfoo\b", "afoob")
+        Assert.Strict.AreEqual "2,1", M("\Bo", "foo")
+        Assert.Strict.AreEqual "1,0", M("^", "abc")
+        Assert.Strict.AreEqual "1,0", M("^$", "")
+    End Sub
+
+    [TestCase]
+    Public Sub Groups_AlternationAndTheirSpans()
+        Dim rx As New IaRegex
+        Assert.Strict.IsTrue rx.Compile("(a|ab)(c|bcd)(d*)")
+        Dim s As Long
+        Dim n As Long
+        Assert.Strict.IsTrue rx.Find("abcd", 1, s, n)
+        Assert.Strict.AreEqual 1&, s
+        Assert.Strict.AreEqual 4&, n
+        Assert.Strict.AreEqual 3&, rx.GroupCount
+        Assert.Strict.AreEqual 1&, rx.GroupLength(1)
+        Assert.Strict.AreEqual 3&, rx.GroupLength(2)
+        Assert.Strict.AreEqual 0&, rx.GroupLength(3)
+        Assert.Strict.AreEqual "1,4", M("(?:ab)+", "ababx")
+        Assert.Strict.AreEqual "3,3", M("cat|dog", "a dog")
+        Assert.Strict.AreEqual "1,0", M("a|", "b")
+    End Sub
+
+    [TestCase]
+    Public Sub Quantifiers_GreedyLazyAndCounted()
+        Assert.Strict.AreEqual "1,5", M("a.*b", "aXbYb")
+        Assert.Strict.AreEqual "1,3", M("a.*?b", "aXbYb")
+        Assert.Strict.AreEqual "1,3", M("a{3}", "aaaa")
+        Assert.Strict.AreEqual "1,4", M("a{2,}", "aaaa")
+        Assert.Strict.AreEqual "1,1", M("a{1,3}?b?", "aab")
+        Assert.Strict.AreEqual "1,3", M("a{1,3}?b", "aab")
+        Assert.Strict.AreEqual "2,2", M("x{", "ax{b")
+        Assert.Strict.AreEqual "1,0", M("a??", "a")
+        Assert.Strict.AreEqual "1,0", M("a*?", "aaa")
+    End Sub
+
+    [TestCase]
+    Public Sub BackReferencesAndLookahead()
+        Assert.Strict.AreEqual "3,2", M("(\w)\1", "abccd")
+        Assert.Strict.AreEqual "8,3", M("foo(?=bar)", "foobaz foobar")
+        Assert.Strict.AreEqual "8,3", M("foo(?!bar)", "foobar foobaz")
+        Assert.Strict.AreEqual "4,3", M("(?=(a+))a*b\1", "baaabac")
+        Assert.Strict.AreEqual "none", M("(?=(a+))a*b\1", "aaab")
+        Assert.Strict.AreEqual "1,0", M("\1(a)?", "b")
+    End Sub
+
+    [TestCase]
+    Public Sub EmptyLoops_End()
+        Assert.Strict.AreEqual "1,4", M("(a*)*b", "aaab")
+        Assert.Strict.AreEqual "1,0", M("(a*)+", "b")
+        Assert.Strict.AreEqual "1,0", M("(?:)*", "x")
+    End Sub
+
+    [TestCase]
+    Public Sub Compile_RefusesWhatItDoesNotTake()
+        Assert.Strict.IsTrue Refuses("(")
+        Assert.Strict.IsTrue Refuses("a)")
+        Assert.Strict.IsTrue Refuses("a**")
+        Assert.Strict.IsTrue Refuses("*a")
+        Assert.Strict.IsTrue Refuses("(?<=a)b")
+        Assert.Strict.IsTrue Refuses("(?<n>a)")
+        Assert.Strict.IsTrue Refuses("[b-a]")
+        Assert.Strict.IsTrue Refuses("[abc")
+        Assert.Strict.IsTrue Refuses("\2(a)")
+        Assert.Strict.IsTrue Refuses("a{1001}")
+        Assert.Strict.IsTrue Refuses("a{3,2}")
+        Assert.Strict.IsTrue Refuses("\p{L}")
+        Assert.Strict.IsTrue Refuses("a\")
+        Assert.Strict.IsTrue Refuses("(?=a)*")
+        Dim rx As New IaRegex
+        rx.Compile "(a"
+        Assert.Strict.IsTrue InStr(rx.Problem, "unclosed") > 0, rx.Problem
+    End Sub
+
+    [TestCase]
+    Public Sub Matching_GivesUpAfterTooManySteps()
+        Dim rx As New IaRegex
+        Assert.Strict.IsTrue rx.Compile("(a|a)*b")
+        Assert.Strict.IsFalse rx.Test(String$(40, "a"))
+        Assert.Strict.IsTrue rx.Aborted
+        Assert.Strict.IsTrue rx.Test("aab")
+        Assert.Strict.IsFalse rx.Aborted
+    End Sub
+
+    [TestCase]
+    Public Sub ReplaceAll_ExpandsTheDollarPatterns()
+        Assert.Strict.AreEqual "2/1 and 44/33 #2", R("(\d+)-(\d+)", "1-2 and 33-44", "$2/$1")
+        Assert.Strict.AreEqual "ab! #1", R("ab", "ab", "$&!")
+        Assert.Strict.AreEqual "$ #1", R("a", "a", "$$")
+        Assert.Strict.AreEqual "x[x|y]y #1", R("\|", "x|y", "[$`|$']")
+        Assert.Strict.AreEqual "-a-b-c- #4", R("x*", "abc", "-")
+        Assert.Strict.AreEqual "$9 #1", R("(a)(b)", "ab", "$9")
+        Assert.Strict.AreEqual "b #1", R("(a)|(b)", "b", "$1$2")
+        Assert.Strict.AreEqual "BETA 1234 #1", R("BETA \d+", "BETA 1064", "BETA 1234")
+        Assert.Strict.AreEqual "abc #0", R("z", "abc", "y")
+        Assert.Strict.AreEqual "(time taken: 0.001s) #1", R("\(time taken: [0-9.]+s\)", "(time taken: 0.0021175s)", "(time taken: 0.001s)")
+    End Sub
+End Module

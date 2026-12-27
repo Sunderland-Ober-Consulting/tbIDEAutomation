@@ -208,6 +208,38 @@ Module CaptureTests
     End Sub
 
     [TestCase]
+    Public Sub Substitute_CountsEachRuleForTheCapture()
+        Kit.BeginCapture "substitutions", "{""substitutions"":[{""find"":""BETA 1064"",""replace"":""BETA 1234""}," & _
+            "{""find"":""0x[0-9A-F]+"",""regex"":true,""replace"":""0x00""},{""find"":""unused"",""replace"":""x""}]}"
+        Request "capture.raster", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":3,""h"":2}}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Assert.Strict.AreEqual "BETA 1234 at 0x00 and 0x00", job.Substitute("BETA 1064 at 0x1F and 0xAB")
+        GivePng job, 3, 2
+        Set job.Runs = Runs("BETA 1234 at 0x00 and 0x00")
+        job.Complete
+        Assert.Strict.AreEqual "[{""pattern"":""BETA 1064"",""count"":1},{""pattern"":""0x[0-9A-F]+"",""count"":2}]", _
+            Kit.Field(Kit.Sink.LastLine, "result.substituted")
+    End Sub
+
+    [TestCase]
+    Public Sub Forbidden_ARegexIsCheckedWithTheToken()
+        Kit.BeginCapture "substitutions", "{""forbidden"":[""/sec.et/""]}"
+        Request "capture.raster", "{""target"":{""window"":true}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        GivePng job, 800, 600
+        Set job.Runs = Runs("safe", "a secret here")
+        job.Complete
+        Assert.Strict.AreEqual "forbidden", Kit.LastCode()
+        Assert.Strict.AreEqual """/sec.et/""", Kit.Field(Kit.Sink.LastLine, "error.data.pattern")
+        Request "capture.raster", "{""target"":{""window"":true}}", 2
+        Set job = Kit.CaptureFake.LastJob()
+        GivePng job, 800, 600
+        Set job.Runs = Runs("safe")
+        job.Complete
+        Assert.Strict.IsTrue InStr(Kit.Sink.LastLine, """png""") > 0, Left$(Kit.Sink.LastLine, 200)
+    End Sub
+
+    [TestCase]
     Public Sub Text_AnswersTheRuns()
         Kit.BeginCapture
         Request "capture.text", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":100,""h"":20}}}"

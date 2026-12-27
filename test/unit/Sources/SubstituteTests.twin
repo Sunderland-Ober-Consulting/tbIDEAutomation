@@ -1,0 +1,67 @@
+' The substitutions (SPEC.md section 9, IaSubstitute.twin) through the server: a regular
+' expression checked when it is configured, the draw rules in order through Substitute, the views
+' rules on a view's answer and on no other, and console.wait's regex with the token.
+
+[TestFixture]
+Module SubstituteTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' The member configure refuses.
+    Private Function Refused(ByVal params As String) As String
+        Kit.Begin "", False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":" & params & "}"
+        If Kit.Server.Configured Then Return "(taken)"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Return Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Function
+
+    [TestCase]
+    Public Sub Configure_ChecksTheRegularExpressions()
+        Assert.Strict.AreEqual """substitutions[1].find""", Refused("{""substitutions"":[{""find"":""("",""replace"":""x""},{""find"":""a("",""regex"":true,""replace"":""b""}]}")
+        Assert.Strict.AreEqual """forbidden[1]""", Refused("{""forbidden"":[""(literal"",""/a(/""]}")
+        Assert.Strict.AreEqual "(taken)", Refused("{""substitutions"":[{""find"":""\\d+"",""regex"":true,""replace"":""0""}],""forbidden"":[""/x\\d/""]}")
+    End Sub
+
+    [TestCase]
+    Public Sub Substitute_AppliesTheDrawRulesInOrder()
+        Kit.Begin "", False
+        Kit.Send "{""id"":0,""method"":""configure"",""params"":{""substitutions"":[" & _
+            "{""find"":""BETA 1064"",""replace"":""BETA 1234""}," & _
+            "{""find"":""1234"",""replace"":""5678"",""where"":[""draw"",""views""]}," & _
+            "{""find"":""0x[0-9A-F]+"",""regex"":true,""replace"":""0x00""}," & _
+            "{""find"":""BETA"",""replace"":""beta"",""where"":[""views""]}]}}"
+        Assert.Strict.IsTrue Kit.Server.Configured, Kit.Sink.LastLine
+        Assert.Strict.AreEqual 4&, Kit.Server.Substitutions.Count
+        Assert.Strict.AreEqual "BETA 5678 at 0x00, 0x00", Kit.Server.Substitute("BETA 1064 at 0x1F, 0xAB")
+        Assert.Strict.AreEqual "nothing", Kit.Server.Substitute("nothing")
+        Assert.Strict.AreEqual "0x[0-9A-F]+", Kit.Server.Substitutions.Pattern(2)
+    End Sub
+
+    [TestCase]
+    Public Sub Views_AViewsAnswerIsSubstitutedAndNoOther()
+        Kit.BeginLayout "{""substitutions"":[{""find"":""Project"",""replace"":""P"",""where"":[""views""]}," & _
+            "{""find"":""Problems"",""replace"":""Issues""}]}"
+        Request "layout.get"
+        Assert.Strict.AreEqual """P Explorer""", Kit.Field(Kit.Sink.LastLine, "result.panels.0.title")
+        Assert.Strict.AreEqual """Problems""", Kit.Field(Kit.Sink.LastLine, "result.panels.1.title")
+        Assert.Strict.AreEqual "Project Explorer", Kit.LayoutFake.PanelOf("explorer").Title
+        Request "toolWindow.list", "{}", 2
+        Assert.Strict.AreEqual """Add-in Window""", Kit.Field(Kit.Sink.LastLine, "result.windows.0.title")
+    End Sub
+
+    [TestCase]
+    Public Sub ConsoleWait_TakesARegexWithTheToken()
+        Kit.BeginBuild "", "substitutions"
+        Request "console.wait", "{""since"":0,""pattern"":""^b+c$"",""regex"":true}"
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.Console.AddLine "print", "abbc"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Server.Console.AddLine "print", "bbc"
+        Assert.Strict.AreEqual """bbc""", Kit.Field(Kit.Sink.LastLine, "result.line.text")
+        Request "console.wait", "{""since"":0,""pattern"":""("",""regex"":true}", 2
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """pattern""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+End Module

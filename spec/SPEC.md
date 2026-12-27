@@ -1122,6 +1122,22 @@ which a fixed clock does not fix, since it is a difference of two readings.
 fails with `forbidden`, naming the pattern and the text, before any pixel is returned. The
 views are not checked. A literal matches a run of drawn text that holds it, case included.
 
+A rule without `where` applies to drawing alone. A rule replaces every occurrence, left to right:
+a literal `find` with `replace` as it is written, a `regex` one with `replace`'s `$$`, `$&`,
+`` $` ``, `$'` and `$1` to `$99` expanded, as ECMAScript's `replace` with the `g` flag does (a
+group that took no part gives the empty string). A `views` rule applies to every string in the
+answer of a view, the reads whose result carries a `version` (section 5.15, `wait.change`), and
+never to a member's name. A capture's `substituted` has one entry `{pattern, count}` for each
+rule that replaced anything in its drawing, in the rules' order: `pattern` is the rule's `find`
+and `count` the number of replacements.
+
+A regular expression is ECMAScript's syntax without flags, over UTF-16 code units. An IDE may
+refuse a construct it does not take (lookbehind, named groups, `\p`, a repetition count above
+1000): `configure` and `ide.setSubstitutions` answer such a `find`, or a `forbidden` `/regex/`,
+with `invalidParams` naming it (`substitutions[0].find`, `forbidden[1]`), and `console.wait`
+answers such a `pattern` with `invalidParams {member: "pattern"}`. A `forbidden` regular
+expression that the IDE gives up on, as too costly to decide, has the capture `refused`.
+
 A capture is never answered with its drawn text unchecked. An IDE that cannot check a `/regex/`
 pattern (one that does not list `substitutions`) refuses every capture while such a pattern is
 set, with `unsupported` and `capability: "substitutions"`, before it draws. An IDE that cannot

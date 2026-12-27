@@ -90,6 +90,8 @@ Module ConfigTests
         Assert.Strict.AreEqual """substitutions[0].find""", Refused("{""substitutions"":[{""find"":"""",""replace"":""b""}]}")
         Assert.Strict.AreEqual """substitutions[0].where""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""where"":[""draw"",""draw""]}]}")
         Assert.Strict.AreEqual """substitutions[0].where""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""where"":[""logs""]}]}")
+        ' each rule's where is checked for itself: two rules may each name views
+        Assert.Strict.AreEqual "(taken)", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""where"":[""views""]},{""find"":""c"",""replace"":""d"",""where"":[""views""]}]}")
         Assert.Strict.AreEqual """substitutions[0].regex""", Refused("{""substitutions"":[{""find"":""a"",""replace"":""b"",""regex"":""yes""}]}")
         Assert.Strict.AreEqual """forbidden""", Refused("{""forbidden"":[""a"",""""]}")
         Assert.Strict.AreEqual """window.clientSize.h""", Refused("{""window"":{""clientSize"":{""w"":800}}}")
