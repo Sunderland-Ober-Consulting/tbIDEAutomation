@@ -110,7 +110,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
@@ -538,6 +538,19 @@ answered, or after the connection has ended, returns `""` at once and raises no 
 A tool window's content is in the element tree under `root`; a `listview` or
 `virtuallistview` in it answers `element.items`; an `iframe` in it is a `webContent` node
 (section 5.16).
+
+`panel` and `target` name a panel, and `id` a tool window, by its `id`, case included; a name the
+IDE does not have fails `noSuchElement` with the member and the name given (`{panel}`,
+`{target}`, `{id}`). `layout.set` of a name that is not in `saved` fails `noSuchElement` with
+`{name}`. `layout.float`'s `rect` is in client pixels at 1x, with `w` and `h` above 0.
+`layout.dock` docks `panel` at `side` of `target`, another panel; `"tab"` puts it in `target`'s
+tab group.
+
+Each action is answered once its change shows, in `layout.get` or `toolWindow.list` (the panel
+shown or hidden, floating or docked, the layout `active`, the tool window visible or not), and
+the `ui` condition (section 6) has held for 100 ms since the IDE applied the change: drawn and
+still. `layout.show` and `layout.hide` answer the panel's `bounds` then, null when it is hidden.
+`layout.changed` is raised each time `layout.get`'s `version` changes.
 
 | event | params |
 |---|---|

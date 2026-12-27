@@ -1053,3 +1053,227 @@ Class FakePump
         Return Not Kit.Server.Ended
     End Function
 End Class
+
+' A backend with a layout:
+'
+'   explorer   "Project Explorer", shown, docked left, 0,20 200x400, z 1
+'   problems   "Problems", hidden, docked bottom, not drawn, z 0
+'   tw.addin   "Add-in Window", the add-in MyAddin's, floating, shown, 300,100 150x100, z 2
+'   layouts    Default (active) and Debug
+'   tool windows   tw.addin (MyAddin, visible, root 40) and tw.hidden (not visible, root 41)
+'
+' Each change applies at once, or with DelayChanges only on ApplyPending, and is logged ("show
+' problems", "float explorer 10,10 100x50", "dock problems explorer tab", "use Debug", "reset",
+' "twshow tw.hidden"). A shown panel is drawn at 0,420 600x100.
+Class FakeLayout
+    Implements IaIdeBackend
+    Implements IaLayoutModel
+
+    Public Inner As New FakeBackend
+    Public Panels As New Collection
+    Public Windows As New Collection
+    Public Active As String
+    Public Log As New Collection
+    Public DelayChanges As Boolean
+    Private mPending As New Collection
+
+    Private Sub Class_Initialize()
+        Panels.Add MakePanel("explorer", "Project Explorer", True, True, "left", MakeRect(0, 20, 200, 400), 1, "")
+        Panels.Add MakePanel("problems", "Problems", False, True, "bottom", Nothing, 0, "")
+        Panels.Add MakePanel("tw.addin", "Add-in Window", True, False, "", MakeRect(300, 100, 150, 100), 2, "MyAddin")
+        Windows.Add MakeWindow("tw.addin", "Add-in Window", "MyAddin", True, 40)
+        Windows.Add MakeWindow("tw.hidden", "Hidden Window", "MyAddin", False, 41)
+        Active = "Default"
+    End Sub
+
+    Private Function MakeRect(ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaRect
+        Dim r As New IaRect
+        r.SetTo x, y, w, h
+        Return r
+    End Function
+
+    Private Function MakePanel(ByVal pid As String, ByVal t As String, ByVal isShown As Boolean, ByVal isDocked As Boolean, _
+            ByVal where As String, ByVal r As IaRect, ByVal order As Long, ByVal owner As String) As IaPanel
+        Dim p As New IaPanel
+        p.Id = pid
+        p.Title = t
+        p.Shown = isShown
+        p.Docked = isDocked
+        p.Side = where
+        Set p.Bounds = r
+        p.Z = order
+        p.Addin = owner
+        Return p
+    End Function
+
+    Private Function MakeWindow(ByVal wid As String, ByVal t As String, ByVal owner As String, ByVal isVisible As Boolean, ByVal rootHandle As Long) As IaToolWindow
+        Dim w As New IaToolWindow
+        w.Id = wid
+        w.Title = t
+        w.Addin = owner
+        w.Visible = isVisible
+        w.Docked = False
+        If isVisible Then Set w.Bounds = MakeRect(300, 100, 150, 100)
+        w.Root = rootHandle
+        Return w
+    End Function
+
+    Public Function PanelOf(ByVal pid As String) As IaPanel
+        Dim p As IaPanel
+        For Each p In Panels
+            If p.Id = pid Then Return p
+        Next
+        Return Nothing
+    End Function
+
+    Public Function WindowOf(ByVal wid As String) As IaToolWindow
+        Dim w As IaToolWindow
+        For Each w In Windows
+            If w.Id = wid Then Return w
+        Next
+        Return Nothing
+    End Function
+
+    ' The log, one entry per line, and forgotten.
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    ' The changes held back by DelayChanges take effect.
+    Public Sub ApplyPending()
+        Dim e As Variant
+        For Each e In mPending
+            Apply CStr(e)
+        Next
+        Set mPending = New Collection
+    End Sub
+
+    Private Sub Change(ByVal entry As String)
+        Log.Add entry
+        If DelayChanges Then mPending.Add entry Else Apply entry
+    End Sub
+
+    Private Sub Apply(ByVal entry As String)
+        Dim w() As String = Split(entry, " ")
+        Dim p As IaPanel
+        Select Case w(0)
+            Case "show"
+                Set p = PanelOf(w(1))
+                p.Shown = True
+                If p.Bounds Is Nothing Then Set p.Bounds = MakeRect(0, 420, 600, 100)
+            Case "hide"
+                Set p = PanelOf(w(1))
+                p.Shown = False
+                Set p.Bounds = Nothing
+            Case "float"
+                Set p = PanelOf(w(1))
+                p.Docked = False
+                p.Side = ""
+            Case "dock"
+                Set p = PanelOf(w(1))
+                p.Docked = True
+                If w(3) = "tab" Then p.Side = PanelOf(w(2)).Side Else p.Side = w(3)
+            Case "use"
+                Active = w(1)
+            Case "reset"
+                Active = "Default"
+            Case "twshow"
+                WindowOf(w(1)).Visible = True
+            Case "twhide"
+                WindowOf(w(1)).Visible = False
+        End Select
+    End Sub
+
+    Private Function IaLayoutModel_Panels() As Collection
+        Return Panels
+    End Function
+
+    Private Function IaLayoutModel_ActiveLayout() As String
+        Return Active
+    End Function
+
+    Private Function IaLayoutModel_SavedLayouts() As Collection
+        Dim c As New Collection
+        c.Add "Default"
+        c.Add "Debug"
+        Return c
+    End Function
+
+    Private Function IaLayoutModel_ToolWindows() As Collection
+        Return Windows
+    End Function
+
+    Private Sub IaLayoutModel_ShowPanel(ByVal panelId As String)
+        Change "show " & panelId
+    End Sub
+
+    Private Sub IaLayoutModel_HidePanel(ByVal panelId As String)
+        Change "hide " & panelId
+    End Sub
+
+    Private Sub IaLayoutModel_FloatPanel(ByVal panelId As String, ByVal r As IaRect)
+        Change "float " & panelId & " " & r.X & "," & r.Y & " " & r.W & "x" & r.H
+    End Sub
+
+    Private Sub IaLayoutModel_DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String)
+        Change "dock " & panelId & " " & targetId & " " & where
+    End Sub
+
+    Private Sub IaLayoutModel_UseLayout(ByVal layoutName As String)
+        Change "use " & layoutName
+    End Sub
+
+    Private Sub IaLayoutModel_ResetLayout()
+        Change "reset"
+    End Sub
+
+    Private Sub IaLayoutModel_ShowToolWindow(ByVal windowId As String)
+        Change "twshow " & windowId
+    End Sub
+
+    Private Sub IaLayoutModel_HideToolWindow(ByVal windowId As String)
+        Change "twhide " & windowId
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

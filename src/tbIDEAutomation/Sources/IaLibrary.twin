@@ -11,7 +11,7 @@
 
 Module IaLibrary
     Public Const IaLibraryMajor As Long = 0
-    Public Const IaLibraryMinor As Long = 11
+    Public Const IaLibraryMinor As Long = 12
     Public Const IaLibraryPatch As Long = 0
-    Public Const IaLibraryVersion As String = "0.11.0"
+    Public Const IaLibraryVersion As String = "0.12.0"
 End Module

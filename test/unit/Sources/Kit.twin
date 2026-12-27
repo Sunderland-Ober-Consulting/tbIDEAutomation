@@ -15,6 +15,8 @@ Module Kit
     Public DialogsFake As FakeDialogs
     Public ModelFake As FakeDialogModel
     Public Pump As FakePump
+    ' The backend of BeginLayout.
+    Public LayoutFake As FakeLayout
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -106,6 +108,18 @@ Module Kit
         Set Server = New IaServer(b, Sink, Clock)
         Set Pump = New FakePump
         Set Server.NestedPump = Pump
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has a layout.
+    Public Sub BeginLayout()
+        Set LayoutFake = New FakeLayout
+        Set Backend = LayoutFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(LayoutFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady

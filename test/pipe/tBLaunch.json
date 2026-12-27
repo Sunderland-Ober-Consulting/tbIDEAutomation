@@ -79,6 +79,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaDialog.twin",
       "Sources/Library/IaDialog.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaLayout.twin",
+      "Sources/Library/IaLayout.twin"
     ]
   ]
 }

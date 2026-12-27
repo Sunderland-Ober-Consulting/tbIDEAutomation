@@ -1,0 +1,167 @@
+' The layout and tool-window domains (SPEC.md section 5.6) over FakeLayout: the reads, the params'
+' checks, and each action answered once its change shows and the UI has been still for 100 ms.
+
+[TestFixture]
+Module LayoutTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' Moves the clock on and ticks the server.
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheLayoutMethods()
+        Kit.BeginLayout
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """layout.get"",""layout.show"",""layout.hide"",""layout.float"",""layout.dock"",""layout.set""," & _
+            """layout.reset"",""toolWindow.list"",""toolWindow.show"",""toolWindow.hide"",""layout.changed""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Get_AnswersThePanelsTheLayoutsAndTheVersion()
+        Kit.BeginLayout
+        Request "layout.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""panels"":[" & _
+            "{""id"":""explorer"",""title"":""Project Explorer"",""shown"":true,""docked"":true,""side"":""left""," & _
+            """bounds"":{""x"":0,""y"":20,""w"":200,""h"":400},""z"":1}," & _
+            "{""id"":""problems"",""title"":""Problems"",""shown"":false,""docked"":true,""side"":""bottom"",""bounds"":null,""z"":0}," & _
+            "{""id"":""tw.addin"",""title"":""Add-in Window"",""shown"":true,""docked"":false," & _
+            """bounds"":{""x"":300,""y"":100,""w"":150,""h"":100},""z"":2,""addin"":""MyAddin""}]," & _
+            """active"":""Default"",""saved"":[""Default"",""Debug""],""version"":0}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Changed_RaisesLayoutChangedAndMovesTheVersion()
+        Kit.BeginLayout
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""layout.changed""]}}"
+        Kit.Server.Changed "layout.get"
+        Assert.Strict.AreEqual """layout.changed""", Kit.Field(Kit.Sink.LastLine, "event")
+        Request "layout.get"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub ToolWindowList_AnswersEveryWindow()
+        Kit.BeginLayout
+        Request "toolWindow.list"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""windows"":[" & _
+            "{""id"":""tw.addin"",""title"":""Add-in Window"",""addin"":""MyAddin"",""visible"":true,""docked"":false," & _
+            """bounds"":{""x"":300,""y"":100,""w"":150,""h"":100},""root"":40}," & _
+            "{""id"":""tw.hidden"",""title"":""Hidden Window"",""addin"":""MyAddin"",""visible"":false,""docked"":false," & _
+            """bounds"":null,""root"":41}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Show_IsAnsweredOnceTheUiIsStill()
+        Kit.BeginLayout
+        Dim n As Long = Kit.Sink.Count
+        Request "layout.show", "{""panel"":""problems""}"
+        Assert.Strict.AreEqual "show problems", Kit.LayoutFake.TakeLog()
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":{""x"":0,""y"":420,""w"":600,""h"":100}}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Show_WaitsForTheChangeAndForTheUi()
+        Kit.BeginLayout
+        Kit.LayoutFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "layout.show", "{""panel"":""problems""}"
+        Later 500
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.LayoutFake.ApplyPending
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Later 10
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""x"":0,""y"":420,""w"":600,""h"":100}", Kit.Field(Kit.Sink.LastLine, "result.bounds")
+    End Sub
+
+    [TestCase]
+    Public Sub Hide_AnswersNullBoundsOnceHidden()
+        Kit.BeginLayout
+        Request "layout.hide", "{""panel"":""explorer""}"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":null}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "hide explorer", Kit.LayoutFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Actions_FloatDockSetResetAndToolWindows()
+        Kit.BeginLayout
+        Request "layout.float", "{""panel"":""explorer"",""rect"":{""x"":10,""y"":10,""w"":100,""h"":50}}"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "layout.dock", "{""panel"":""explorer"",""target"":""problems"",""side"":""tab""}", 2
+        Later 100
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "bottom", Kit.LayoutFake.PanelOf("explorer").Side
+        Request "layout.set", "{""name"":""Debug""}", 3
+        Later 100
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Request "layout.reset", "{}", 4
+        Later 100
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.Sink.LastLine
+        Request "toolWindow.show", "{""id"":""tw.hidden""}", 5
+        Later 100
+        Assert.Strict.AreEqual "{""id"":5,""result"":{}}", Kit.Sink.LastLine
+        Request "toolWindow.hide", "{""id"":""tw.addin""}", 6
+        Later 100
+        Assert.Strict.AreEqual "{""id"":6,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "float explorer 10,10 100x50" & vbLf & "dock explorer problems tab" & vbLf & "use Debug" & vbLf & _
+            "reset" & vbLf & "twshow tw.hidden" & vbLf & "twhide tw.addin", Kit.LayoutFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Errors_UnknownNamesAndBadParams()
+        Kit.BeginLayout
+        Request "layout.show", "{""panel"":""nope""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""panel"":""nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "layout.show"
+        Assert.Strict.AreEqual """panel""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "layout.float", "{""panel"":""explorer"",""rect"":{""x"":0,""y"":0,""w"":0,""h"":10}}"
+        Assert.Strict.AreEqual """rect""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "layout.float", "{""panel"":""explorer"",""rect"":{""x"":0,""y"":""0"",""w"":5,""h"":10}}"
+        Assert.Strict.AreEqual """rect.y""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "layout.dock", "{""panel"":""explorer"",""target"":""problems"",""side"":""middle""}"
+        Assert.Strict.AreEqual """side""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "layout.dock", "{""panel"":""explorer"",""target"":""explorer"",""side"":""left""}"
+        Assert.Strict.AreEqual """target""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "layout.dock", "{""panel"":""explorer"",""target"":""nope"",""side"":""left""}"
+        Assert.Strict.AreEqual "{""target"":""nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "layout.set", "{""name"":""Mine""}"
+        Assert.Strict.AreEqual "{""name"":""Mine""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "toolWindow.show", "{""id"":""tw.nope""}"
+        Assert.Strict.AreEqual "{""id"":""tw.nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Assert.Strict.AreEqual "", Kit.LayoutFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Waiting_IsAnActionAndTimesOut()
+        Kit.BeginLayout
+        Kit.LayoutFake.DelayChanges = True
+        Request "layout.show", "{""panel"":""problems"",""timeout"":1000}"
+        Request "layout.hide", "{""panel"":""explorer""}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Later 1000
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "id")
+        ' the action waits on after its timeout, and holds the next back until its change shows
+        Kit.LayoutFake.ApplyPending
+        Later 100
+        Kit.LayoutFake.TakeLog
+        Request "layout.hide", "{""panel"":""explorer""}", 3
+        Assert.Strict.AreEqual "hide explorer", Kit.LayoutFake.TakeLog()
+    End Sub
+End Module

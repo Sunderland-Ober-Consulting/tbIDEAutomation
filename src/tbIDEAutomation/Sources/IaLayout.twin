@@ -1,0 +1,422 @@
+' IaLayout.twin: the layout and tool-window domains (SPEC.md section 5.6).
+'
+'   IaPanel         a panel of the layout, as the backend describes it
+'   IaToolWindow    a tool window, an add-in's or the IDE's
+'   IaLayoutModel   what a backend gives of its layout: it implements this beside IaIdeBackend
+'   IaLayouts       layout.get and toolWindow.list; layout.show, hide, float, dock, set and reset,
+'                   and toolWindow.show and hide, each answered once it shows in the model and
+'                   the UI is still
+'
+' The library does the reading of params, the JSON, the errors and the wait; the backend only
+' answers what its layout is, and applies a change. A backend that implements IaLayoutModel has
+' the server serve every request of section 5.6 and the layout.changed event. It calls
+' IaServer.Changed "layout.get" when a panel or tool window is shown, hidden, moved, docked or
+' floated, or the active layout changes; the server emits layout.changed then.
+'
+' An action is answered once what it asked for holds in the model (the panel shown or hidden,
+' floating or docked, the layout active, the tool window visible or not) and the ui condition of
+' wait.idle has held for StillMs (100 ms), counted from when the backend applied the change. Until
+' then it is looked at on each of the server's ticks; at its timeout the server answers timeout.
+
+' A panel of the layout (SPEC.md section 5.6, layout.get's panels).
+[COMCreatable(False)]
+Class IaPanel
+    Public Id As String
+    Public Title As String
+    Public Shown As Boolean
+    Public Docked As Boolean
+    ' Where it is docked: "left", "right", "top" or "bottom"; "" when floating.
+    Public Side As String
+    ' Where it is drawn; Nothing, null, when it is not.
+    Public Bounds As IaRect
+    ' Its place in the stacking order: higher is in front.
+    Public Z As Long
+    ' The add-in it belongs to, "" for the IDE's own.
+    Public Addin As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "title", IaJson.NewString(Title)
+        v.SetMember "shown", IaJson.NewBool(Shown)
+        v.SetMember "docked", IaJson.NewBool(Docked)
+        If Docked And Len(Side) > 0 Then v.SetMember "side", IaJson.NewString(Side)
+        v.SetMember "bounds", IaLayoutWire.RectJson(Bounds)
+        v.SetMember "z", IaJson.NewInt(Z)
+        If Len(Addin) > 0 Then v.SetMember "addin", IaJson.NewString(Addin)
+        Return v
+    End Function
+End Class
+
+' A tool window (SPEC.md section 5.6, toolWindow.list).
+[COMCreatable(False)]
+Class IaToolWindow
+    Public Id As String
+    Public Title As String
+    ' The add-in it belongs to, "" for the IDE's own.
+    Public Addin As String
+    Public Visible As Boolean
+    Public Docked As Boolean
+    Public Bounds As IaRect
+    ' The element its content is under, in the element tree.
+    Public Root As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "title", IaJson.NewString(Title)
+        v.SetMember "addin", IaJson.NewString(Addin)
+        v.SetMember "visible", IaJson.NewBool(Visible)
+        v.SetMember "docked", IaJson.NewBool(Docked)
+        v.SetMember "bounds", IaLayoutWire.RectJson(Bounds)
+        v.SetMember "root", IaJson.NewInt(Root)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its layout.
+Class IaLayoutModel
+    ' Every panel, as IaPanel, shown or not.
+    Public Function Panels() As Collection
+    End Function
+
+    ' The name of the layout in use.
+    Public Function ActiveLayout() As String
+    End Function
+
+    ' The names of the saved layouts, as strings.
+    Public Function SavedLayouts() As Collection
+    End Function
+
+    ' Every tool window, as IaToolWindow.
+    Public Function ToolWindows() As Collection
+    End Function
+
+    ' Each applies a change, as the IDE's own menu or drag would; the library has checked that
+    ' the panel, target, layout or tool window exists, and waits for the change itself.
+    Public Sub ShowPanel(ByVal panelId As String)
+    End Sub
+
+    Public Sub HidePanel(ByVal panelId As String)
+    End Sub
+
+    ' Floats the panel at the rectangle, in client pixels at 1x.
+    Public Sub FloatPanel(ByVal panelId As String, ByVal r As IaRect)
+    End Sub
+
+    ' Docks the panel at the side of the target panel: "left", "right", "top" or "bottom", or
+    ' "tab" for a tab beside it.
+    Public Sub DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String)
+    End Sub
+
+    Public Sub UseLayout(ByVal layoutName As String)
+    End Sub
+
+    ' Puts the IDE's default layout back.
+    Public Sub ResetLayout()
+    End Sub
+
+    Public Sub ShowToolWindow(ByVal windowId As String)
+    End Sub
+
+    Public Sub HideToolWindow(ByVal windowId As String)
+    End Sub
+End Class
+
+Module IaLayoutWire
+    [MustBeQualified]
+    Public Function RectJson(ByVal r As IaRect) As IaValue
+        If r Is Nothing Then Return IaJson.NewNull()
+        Return r.ToJson()
+    End Function
+
+    [MustBeQualified]
+    Public Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+End Module
+
+' The layout and tool-window requests. The reads are answered at once; the actions wait for their
+' change, one at a time, as the server's one-action rule has it.
+[COMCreatable(False)]
+Class IaLayouts
+    ' How long the ui condition must hold after a change before the action is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaLayoutModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The action waiting for its change: what it is, its target, and when the change was applied.
+    Private mCall As IaCall
+    Private mTarget As String
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal model As IaLayoutModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("layout.get", "layout.show", "layout.hide", "layout.float", "layout.dock", "layout.set", _
+            "layout.reset", "toolWindow.list", "toolWindow.show", "toolWindow.hide", "layout.changed")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If method = "layout.changed" Then Return False
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "layout.get"
+                Dim pa As IaValue = IaJson.NewArray()
+                Dim p As IaPanel
+                For Each p In mModel.Panels()
+                    pa.AddItem p.ToJson()
+                Next
+                Dim sa As IaValue = IaJson.NewArray()
+                Dim s As Variant
+                For Each s In mModel.SavedLayouts()
+                    sa.AddItem IaJson.NewString(CStr(s))
+                Next
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "panels", pa
+                r.SetMember "active", IaJson.NewString(mModel.ActiveLayout())
+                r.SetMember "saved", sa
+                r.SetMember "version", IaJson.NewInt(mServer.Version("layout.get"))
+                c.Respond r
+                Exit Sub
+            Case "toolWindow.list"
+                Dim wa As IaValue = IaJson.NewArray()
+                Dim w As IaToolWindow
+                For Each w In mModel.ToolWindows()
+                    wa.AddItem w.ToJson()
+                Next
+                Dim rw As IaValue = IaJson.NewObject()
+                rw.SetMember "windows", wa
+                c.Respond rw
+                Exit Sub
+        End Select
+
+        Dim target As String
+        Select Case c.Method
+            Case "layout.show", "layout.hide"
+                If Not ReadPanel(c, "panel", target) Then Exit Sub
+                If c.Method = "layout.show" Then mModel.ShowPanel target Else mModel.HidePanel target
+            Case "layout.float"
+                If Not ReadPanel(c, "panel", target) Then Exit Sub
+                Dim box As IaRect
+                If Not ReadRect(c, box) Then Exit Sub
+                mModel.FloatPanel target, box
+            Case "layout.dock"
+                If Not ReadPanel(c, "panel", target) Then Exit Sub
+                Dim beside As String
+                If Not ReadPanel(c, "target", beside) Then Exit Sub
+                If beside = target Then
+                    IaLayoutWire.Invalid c, "target", "a panel is not docked beside itself"
+                    Exit Sub
+                End If
+                Dim sv As IaValue = c.Params.Member("side")
+                If sv Is Nothing Then
+                    IaLayoutWire.Invalid c, "side", "side is required"
+                    Exit Sub
+                End If
+                Dim where As String
+                If sv.Kind = iaString Then where = sv.StrValue
+                Select Case where
+                    Case "left", "right", "top", "bottom", "tab"
+                    Case Else
+                        IaLayoutWire.Invalid c, "side", "side must be ""left"", ""right"", ""top"", ""bottom"" or ""tab"""
+                        Exit Sub
+                End Select
+                mModel.DockPanel target, beside, where
+            Case "layout.set"
+                Dim nv As IaValue = c.Params.Member("name")
+                If nv Is Nothing Then
+                    IaLayoutWire.Invalid c, "name", "name is required"
+                    Exit Sub
+                End If
+                If nv.Kind <> iaString Then
+                    IaLayoutWire.Invalid c, "name", "name must be a string"
+                    Exit Sub
+                End If
+                Dim known As Boolean
+                Dim ln As Variant
+                For Each ln In mModel.SavedLayouts()
+                    If StrComp(CStr(ln), nv.StrValue, vbBinaryCompare) = 0 Then known = True
+                Next
+                If Not known Then
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "name", IaJson.NewString(nv.StrValue)
+                    c.Fail IaWire.ErrNoSuchElement, "no saved layout " & nv.StrValue, d
+                    Exit Sub
+                End If
+                target = nv.StrValue
+                mModel.UseLayout target
+            Case "layout.reset"
+                mModel.ResetLayout
+            Case "toolWindow.show", "toolWindow.hide"
+                If Not ReadWindow(c, target) Then Exit Sub
+                If c.Method = "toolWindow.show" Then mModel.ShowToolWindow target Else mModel.HideToolWindow target
+        End Select
+        Set mCall = c
+        mTarget = target
+        mAppliedMs = mClock.NowMs()
+        Look
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+    End Sub
+
+    ' Answers the action once its change holds and the UI is still.
+    Private Sub Look()
+        Dim result As IaValue = IaJson.NewObject()
+        Dim p As IaPanel
+        Dim w As IaToolWindow
+        Select Case mCall.Method
+            Case "layout.show", "layout.hide"
+                Set p = PanelById(mTarget)
+                If p Is Nothing Then
+                    If mCall.Method = "layout.show" Then Exit Sub
+                    result.SetMember "bounds", IaJson.NewNull()
+                Else
+                    If p.Shown <> (mCall.Method = "layout.show") Then Exit Sub
+                    result.SetMember "bounds", IaLayoutWire.RectJson(p.Bounds)
+                End If
+            Case "layout.float", "layout.dock"
+                Set p = PanelById(mTarget)
+                If p Is Nothing Then Exit Sub
+                If p.Docked <> (mCall.Method = "layout.dock") Then Exit Sub
+            Case "layout.set"
+                If StrComp(mModel.ActiveLayout(), mTarget, vbBinaryCompare) <> 0 Then Exit Sub
+            Case "toolWindow.show", "toolWindow.hide"
+                Set w = WindowById(mTarget)
+                If w Is Nothing Then
+                    If mCall.Method = "toolWindow.show" Then Exit Sub
+                ElseIf w.Visible <> (mCall.Method = "toolWindow.show") Then
+                    Exit Sub
+                End If
+        End Select
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond result
+    End Sub
+
+    Private Function PanelById(ByVal panelId As String) As IaPanel
+        Dim p As IaPanel
+        For Each p In mModel.Panels()
+            If StrComp(p.Id, panelId, vbBinaryCompare) = 0 Then Return p
+        Next
+        Return Nothing
+    End Function
+
+    Private Function WindowById(ByVal windowId As String) As IaToolWindow
+        Dim w As IaToolWindow
+        For Each w In mModel.ToolWindows()
+            If StrComp(w.Id, windowId, vbBinaryCompare) = 0 Then Return w
+        Next
+        Return Nothing
+    End Function
+
+    ' The panel id at member; false, with the request answered, when it is missing or no panel has it.
+    Private Function ReadPanel(ByVal c As IaCall, ByVal member As String, ByRef panelId As String) As Boolean
+        Dim v As IaValue = c.Params.Member(member)
+        If v Is Nothing Then
+            IaLayoutWire.Invalid c, member, member & " is required"
+            Return False
+        End If
+        If v.Kind <> iaString Then
+            IaLayoutWire.Invalid c, member, member & " must be a panel's id"
+            Return False
+        End If
+        If PanelById(v.StrValue) Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember member, IaJson.NewString(v.StrValue)
+            c.Fail IaWire.ErrNoSuchElement, "no panel " & v.StrValue, d
+            Return False
+        End If
+        panelId = v.StrValue
+        Return True
+    End Function
+
+    Private Function ReadWindow(ByVal c As IaCall, ByRef windowId As String) As Boolean
+        Dim v As IaValue = c.Params.Member("id")
+        If v Is Nothing Then
+            IaLayoutWire.Invalid c, "id", "id is required"
+            Return False
+        End If
+        If v.Kind <> iaString Then
+            IaLayoutWire.Invalid c, "id", "id must be a tool window's id"
+            Return False
+        End If
+        If WindowById(v.StrValue) Is Nothing Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "id", IaJson.NewString(v.StrValue)
+            c.Fail IaWire.ErrNoSuchElement, "no tool window " & v.StrValue, d
+            Return False
+        End If
+        windowId = v.StrValue
+        Return True
+    End Function
+
+    ' layout.float's rect {x, y, w, h}, numbers, w and h above 0.
+    Private Function ReadRect(ByVal c As IaCall, ByRef box As IaRect) As Boolean
+        Dim v As IaValue = c.Params.Member("rect")
+        If v Is Nothing Then
+            IaLayoutWire.Invalid c, "rect", "rect is required"
+            Return False
+        End If
+        If v.Kind <> iaObject Then
+            IaLayoutWire.Invalid c, "rect", "rect must be {x, y, w, h}"
+            Return False
+        End If
+        Dim n(0 To 3) As Double
+        Dim i As Long
+        Dim part As IaValue
+        Dim names As Variant = Array("x", "y", "w", "h")
+        For i = 0 To 3
+            Set part = v.Member(names(i))
+            If part Is Nothing Then
+                IaLayoutWire.Invalid c, "rect." & names(i), "rect." & names(i) & " is required"
+                Return False
+            End If
+            If part.Kind <> iaNumber Then
+                IaLayoutWire.Invalid c, "rect." & names(i), "rect." & names(i) & " must be a number"
+                Return False
+            End If
+            n(i) = part.DblValue
+        Next
+        If n(2) <= 0 Or n(3) <= 0 Then
+            IaLayoutWire.Invalid c, "rect", "rect must have a width and a height above 0"
+            Return False
+        End If
+        Set box = New IaRect
+        box.SetTo n(0), n(1), n(2), n(3)
+        Return True
+    End Function
+End Class
