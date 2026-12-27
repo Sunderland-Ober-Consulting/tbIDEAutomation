@@ -30,6 +30,7 @@ Class StandinWork
 
     Public Server As IaServer
     Public Compiler As StandinCompiler
+    Public Hooks As StandinHooks
 
     ' The project: its folder as the client gave it ("" when none is open), its name and id.
     Private mPath As String
@@ -44,6 +45,9 @@ Class StandinWork
     ' from the command line).
     Private mPendingPath As String
     Private mPendingOp As IaOperation
+    ' The open held at the loadProject stage (test.holdStage), and its operation.
+    Private mStagedPath As String
+    Private mStagedOp As IaOperation
     ' The explorer.
     Private mMode As String
     Private mFilter As String
@@ -242,6 +246,11 @@ Class StandinWork
     End Sub
 
     Private Sub OpenNow(ByVal path As String, ByVal op As IaOperation)
+        If Hooks.StopsAt("loadProject") Then
+            mStagedPath = path
+            Set mStagedOp = op
+            Exit Sub
+        End If
         Dim why As String
         If Len(mPath) > 0 Then
             If Not CloseNow(False, why) Then
@@ -257,6 +266,15 @@ Class StandinWork
         Server.Projects.Opened mPath
         Compiler.Due
         If Not op Is Nothing Then op.Complete
+    End Sub
+
+    ' The loadProject stage is released: the held open goes on.
+    Public Sub ContinueOpen()
+        Dim path As String = mStagedPath
+        Dim op As IaOperation = mStagedOp
+        mStagedPath = ""
+        Set mStagedOp = Nothing
+        If Len(path) > 0 Then OpenNow path, op
     End Sub
 
     ' Reads the project folder: Settings and Sources\*.twin.
@@ -531,6 +549,16 @@ Class StandinWork
     Public Function RecentlyClosed() As Collection
         Return mRecent
     End Function
+
+    ' test.setRecentlyClosedTabs: the files, newest first, as they are given.
+    Public Sub SetRecentlyClosed(ByVal files As Collection)
+        Set mRecent = New Collection
+        Dim f As Variant
+        For Each f In files
+            mRecent.Add CStr(f)
+        Next
+        Server.Editors.TabsChanged
+    End Sub
 
     Public Function PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
         Dim f As StandinFile = FileOf(mActive)

@@ -69,6 +69,7 @@ if (sinceTag) since = execFileSync("git", ["describe", "--tags", "--abbrev=0"], 
 const LIBRARY_DOMAINS = {
   IaPreferences: ["options.", "keymap.", "theme."],
   IaDesigner: ["designer."],
+  IaTest: ["test."],
   IaCapture: ["capture."],
   IaPng: ["capture."],
   IaBuild: ["build.", "run."],
@@ -92,6 +93,7 @@ const PROJECT = "project";
 const STANDIN_DOMAINS = {
   Preferences: ["options.", "keymap.", "theme."],
   Designer: ["designer."],
+  Hooks: ["test."],
   Capture: ["capture."],
   Build: ["build.", "run.", "console."],
   Debugger: ["debugger.", "command.", "console."],

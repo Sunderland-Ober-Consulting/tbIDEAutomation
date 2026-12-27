@@ -1,40 +1,6 @@
 ' IaCompilerLink: the compilers and connections a transport tells it of, the contract's checks,
 ' and holding messages from the compiler (spec/DESIGN.md section 12; SPEC.md section 5.17).
 
-' A transport that holds on the channels it is told to, and records what it is asked to release.
-Class FakeCompilerFeed
-    Implements IaCompilerFeed
-
-    Public Released As New Collection
-    Private mHolds(0 To 5) As Boolean
-
-    Public Sub HoldOn(ByVal channel As IaChannel)
-        mHolds(channel) = True
-    End Sub
-
-    Private Function IaCompilerFeed_CanHold(ByVal channel As IaChannel) As Boolean
-        Return mHolds(channel)
-    End Function
-
-    Private Sub IaCompilerFeed_Release(ByVal handle As Long)
-        Released.Add handle
-    End Sub
-
-    ' What the settle is told of the compiler.
-    Public Idle As IaIdleState = iaIdleYes
-    Public UnreadBytes As Long
-    Public IdleAsked As Long
-
-    Private Function IaCompilerFeed_IdleState(ByVal pid As Long) As IaIdleState
-        IdleAsked = IdleAsked + 1
-        Return Idle
-    End Function
-
-    Private Function IaCompilerFeed_Unread(ByVal pid As Long) As Long
-        Return UnreadBytes
-    End Function
-End Class
-
 [TestFixture]
 Module CompilerTests
     Private mNone() As Byte

@@ -4,8 +4,9 @@
 ' compiler views over a compiler of its own (section 5.9, Compiler.twin), a build and a console
 ' (sections 5.10 and 5.11, Build.twin), a debugger and its commands (section 5.12 and
 ' command.*, Debugger.twin), a form designer (section 5.13, Designer.twin), options, keyboard
-' shortcuts and themes (section 5.14, Preferences.twin), and captures of a window it draws for
-' itself (section 5.16, Capture.twin). It has no real window. The conformance suite
+' shortcuts and themes (section 5.14, Preferences.twin), captures of a window it draws for
+' itself (section 5.16, Capture.twin), and notifications and the test hooks (sections 5.5 and
+' 5.17, Hooks.twin). It has no real window. The conformance suite
 ' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -45,6 +46,11 @@ Module Standin
         Set backend.Preferences.Server = server
         Set backend.Preferences.Debugger = backend.Debugger
         Set backend.Designer.Server = server
+        Set backend.Hooks.Server = server
+        Set backend.Hooks.Work = backend.Work
+        Set backend.Hooks.Compiler = backend.Compiler
+        Set backend.Work.Hooks = backend.Hooks
+        Set backend.Compiler.Hooks = backend.Hooks
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -120,8 +126,8 @@ End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
 ' connection; the project, the editor, the compiler, the build and the console, the debugger and
-' its commands, the designer, and the options, keymap and themes, by Work, Compiler, Build,
-' Debugger, Designer and Preferences.
+' its commands, the designer, the options, keymap and themes, and the notifications and test
+' hooks, by Work, Compiler, Build, Debugger, Designer, Preferences and Hooks.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -136,6 +142,8 @@ Class StandinBackend
     Implements IaKeymapModel
     Implements IaThemeModel
     Implements IaDesignerModel
+    Implements IaTestModel
+    Implements IaDialogModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -152,6 +160,7 @@ Class StandinBackend
     Public Debugger As New StandinDebugger
     Public Preferences As New StandinPreferences
     Public Designer As New StandinDesigner
+    Public Hooks As New StandinHooks
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -229,7 +238,60 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, and capture alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications and the test hooks alone"
+    End Sub
+
+    ' ---- IaTestModel and IaDialogModel, by Hooks, Work and Compiler ----
+
+    Private Function IaTestModel_ShowNotification(ByVal text As String, ByVal buttons As Collection, ByRef why As String) As Long
+        Return Hooks.ShowNotification(text, buttons)
+    End Function
+
+    Private Function IaTestModel_SetRecentlyClosedTabs(ByVal files As Collection) As String
+        Work.SetRecentlyClosed files
+        Return ""
+    End Function
+
+    Private Function IaTestModel_KillCompiler(ByRef why As String) As Long
+        why = "the stand-in's compiler has no process: it is the stand-in's own, as one the client provides"
+        Return 0
+    End Function
+
+    Private Function IaTestModel_HoldStage(ByVal stage As String) As String
+        Return Hooks.HoldStage(stage)
+    End Function
+
+    Private Sub IaTestModel_ReleaseStage()
+        Hooks.ReleaseStage
+    End Sub
+
+    Private Function IaTestModel_CompilerEndpoints() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDialogModel_Dialogs() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDialogModel_Notifications() As Collection
+        Return Hooks.Notifications()
+    End Function
+
+    Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+    End Sub
+
+    Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+    End Sub
+
+    Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+    End Sub
+
+    Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+        Hooks.CloseNotification noteHandle
+    End Sub
+
+    Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
+        Hooks.CloseNotification noteHandle
     End Sub
 
     ' ---- IaDesignerModel, by Designer ----

@@ -1,0 +1,98 @@
+' The stand-in's test hooks (SPEC.md section 5.17) and notifications (section 5.5), behind
+' StandinBackend's IaTestModel and IaDialogModel.
+'
+' A notification shows at once, at the bottom right of the 800x600 window, the newest highest; a
+' press or a dismiss closes it. test.setRecentlyClosedTabs sets the editor's recently closed tabs
+' (Work), which editor.tabs gives. The compiler has no process (Compiler.twin), so
+' test.killCompiler is refused and test.compilerEndpoints lists no channel. The stand-in holds two
+' stages: loadProject, before an open reads the project, so that project.open waits; and
+' startCompiler, at compiler.restart, so that compiler.get says "starting" and the restart waits.
+' It passes the other stages only at start-up, which has passed once a client can ask.
+
+[COMCreatable(False)]
+Class StandinHooks
+    Public Server As IaServer
+    Public Work As StandinWork
+    Public Compiler As StandinCompiler
+
+    Private mNotes As New Collection
+    Private mNextNote As Long
+    ' The stage asked for and not reached yet, and the stage the stand-in waits at; "" for none.
+    Private mHeld As String
+    Private mReached As String
+
+    ' ---- notifications ------------------------------------------------------------------------
+
+    Public Function Notifications() As Collection
+        Return mNotes
+    End Function
+
+    Public Function ShowNotification(ByVal text As String, ByVal buttons As Collection) As Long
+        mNextNote = mNextNote + 1
+        Dim n As New IaNotification
+        n.Handle = mNextNote
+        n.Text = text
+        Set n.Buttons = buttons
+        mNotes.Add n
+        Place
+        Server.NotificationsChanged
+        Return n.Handle
+    End Function
+
+    ' A press or a dismiss: the notification closes.
+    Public Sub CloseNotification(ByVal handle As Long)
+        Dim i As Long
+        For i = 1 To mNotes.Count
+            If mNotes(i).Handle = handle Then
+                mNotes.Remove i
+                Exit For
+            End If
+        Next
+        Place
+        Server.NotificationsChanged
+    End Sub
+
+    ' Lays the notifications out from the bottom right, 240x60 each, the oldest lowest.
+    Private Sub Place()
+        Dim i As Long
+        For i = 1 To mNotes.Count
+            Set mNotes(i).Bounds = New IaRect
+            mNotes(i).Bounds.SetTo 550, 530 - 70 * (i - 1), 240, 60
+        Next
+    End Sub
+
+    ' ---- stages -------------------------------------------------------------------------------
+
+    Public Function HoldStage(ByVal stage As String) As String
+        Select Case stage
+            Case "loadProject", "startCompiler"
+                mHeld = stage
+                Return ""
+        End Select
+        Return "the stand-in passes the " & stage & " stage only at start-up"
+    End Function
+
+    ' Whether the stand-in stops at the stage now: it was asked to, and that hold is used.
+    Public Function StopsAt(ByVal stage As String) As Boolean
+        If mHeld <> stage Then Return False
+        mHeld = ""
+        mReached = stage
+        Return True
+    End Function
+
+    Public Property Get Reached() As String
+        Return mReached
+    End Property
+
+    Public Sub ReleaseStage()
+        mHeld = ""
+        Dim was As String = mReached
+        mReached = ""
+        Select Case was
+            Case "loadProject"
+                Work.ContinueOpen
+            Case "startCompiler"
+                Compiler.ContinueRestart
+        End Select
+    End Sub
+End Class

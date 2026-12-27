@@ -1,0 +1,278 @@
+' IaTest.twin: the test domain (SPEC.md section 5.17).
+'
+'   IaCompilerEndpoint   a channel of the compiler, as test.compilerEndpoints gives it
+'   IaTestModel          what a backend gives of the test hooks: it implements this beside
+'                        IaIdeBackend
+'   IaTests              the test requests
+'
+' Every test request is an action; test.releaseStage and test.releaseResponses are answers, which
+' run beside a running action (SPEC.md section 2), so that a client can release a hold that an
+' action waits for.
+'
+' test.holdResponse and test.releaseResponses are the library's, over the compiler link
+' (IaCompiler.twin): the server lists them, and test.responseHeld, when the host has set a link,
+' whatever the backend implements. A hold on a channel whose transport cannot hold is refused.
+' The rest are the backend's, through IaTestModel; a backend that serves only some withholds the
+' others (IaWithheld).
+'
+' The library reads the params and gives the errors:
+'
+'   test.showNotification   text a string, required; buttons an array of strings, none when left
+'                           out. Answered {handle} once the notification shows in the backend's
+'                           IaDialogModel, when it has one, and the ui condition has held for
+'                           100 ms since the backend showed it.
+'   test.setRecentlyClosedTabs
+'                           files an array of strings, required, empty allowed. Answered once the
+'                           ui condition has held for 100 ms since the backend set them.
+'   test.killCompiler       answered {pid} at once; refused, with the backend's reason, when there
+'                           is no compiler process of the IDE's own to end (none running, or one
+'                           the client provides).
+'   test.holdStage          stage one of the five; a later holdStage replaces an earlier one.
+'                           Refused, with the backend's reason, for a stage it cannot hold.
+'   test.releaseStage       lets the held stage go on, and forgets a hold not reached yet; {} when
+'                           nothing is held.
+'   test.holdResponse       channel one of the compiler's channels, method a non-empty string,
+'                           count an integer from 1, 1 when left out.
+'   test.releaseResponses   {released}: how many held answers went to the IDE. The holds not used
+'                           are forgotten.
+'   test.compilerEndpoints  {channels}, in the backend's order; none when no compiler is connected.
+
+' A channel of the compiler (SPEC.md section 5.17, test.compilerEndpoints).
+[COMCreatable(False)]
+Class IaCompilerEndpoint
+    ' The channel's name, as IaChannelName gives it ("root", "fs", ...).
+    Public Name As String
+    Public Url As String
+    ' The key the IDE connects with; "" for none, and then key is left out.
+    Public Key As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "url", IaJson.NewString(Url)
+        If Len(Key) > 0 Then v.SetMember "key", IaJson.NewString(Key)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of the test hooks.
+Class IaTestModel
+    ' Shows a notification, as the IDE shows one of its own, with these buttons (strings, maybe
+    ' none). Returns its handle, as notification.list gives it; 0 when the IDE cannot show one,
+    ' with why set.
+    Public Function ShowNotification(ByVal text As String, ByVal buttons As Collection, ByRef why As String) As Long
+    End Function
+
+    ' Sets the IDE's list of recently closed tabs to these files (strings), newest first. Returns ""
+    ' when it is set, or why the IDE refuses it.
+    Public Function SetRecentlyClosedTabs(ByVal files As Collection) As String
+    End Function
+
+    ' Ends the main compiler's process as a crash would. Returns its pid; 0 when there is none of
+    ' the IDE's own to end, with why set.
+    Public Function KillCompiler(ByRef why As String) As Long
+    End Function
+
+    ' Pauses the IDE at the stage the next time it reaches it, until ReleaseStage: "splash",
+    ' "connectFileSystem", "loadProject", "startCompiler" or "licence". A later call replaces an
+    ' earlier one. Returns "" when it is taken, or why the IDE cannot hold that stage.
+    Public Function HoldStage(ByVal stage As String) As String
+    End Function
+
+    ' Lets the held stage go on, and forgets a hold not reached yet.
+    Public Sub ReleaseStage()
+    End Sub
+
+    ' The channels of the main compiler, as IaCompilerEndpoint, root first; Nothing or empty when
+    ' no compiler is connected.
+    Public Function CompilerEndpoints() As Collection
+    End Function
+End Class
+
+' The test requests. The actions that change the UI wait for it to be still, one at a time, as
+' the server's one-action rule has it; the rest are answered at once.
+[COMCreatable(False)]
+Class IaTests
+    ' How long the ui condition must hold after a change before the action is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaTestModel
+    Private mDialogs As IaDialogModel
+    Private mLink As IaCompilerLink
+    Private mBackend As IaIdeBackend
+    Private mClock As IaClock
+
+    ' The action waiting for the UI, the notification it showed (0 for none), and when the change
+    ' was applied.
+    Private mCall As IaCall
+    Private mHandle As Long
+    Private mAppliedMs As Double
+
+    ' model may be Nothing (only the link's names are served), and so may link.
+    Friend Sub Init(ByVal model As IaTestModel, ByVal link As IaCompilerLink, ByVal backend As IaIdeBackend, ByVal clock As IaClock)
+        Set mModel = model
+        Set mLink = link
+        Set mBackend = backend
+        Set mClock = clock
+        If TypeOf backend Is IaDialogModel Then Set mDialogs = backend
+    End Sub
+
+    ' The names served: the model's, and the link's.
+    Friend Function Methods() As Variant
+        Dim r As String
+        If Not mModel Is Nothing Then
+            r = "test.showNotification test.setRecentlyClosedTabs test.killCompiler test.holdStage " & _
+                "test.releaseStage test.compilerEndpoints"
+        End If
+        If Not mLink Is Nothing Then
+            If Len(r) > 0 Then r = r & " "
+            r = r & "test.holdResponse test.releaseResponses test.responseHeld"
+        End If
+        If Len(r) = 0 Then Return Array()
+        Return Split(r, " ")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim why As String
+        Dim r As IaValue
+        Select Case c.Method
+            Case "test.showNotification"
+                Dim text As String
+                If Not IaParams.ReadString(c, c.Params, "text", "text", True, False, text) Then Exit Sub
+                Dim buttons As Collection
+                If Not IaParams.ReadStrings(c, c.Params, "buttons", "buttons", False, False, buttons) Then Exit Sub
+                If buttons Is Nothing Then Set buttons = New Collection
+                Dim h As Long = mModel.ShowNotification(text, buttons, why)
+                If h = 0 Then
+                    Refuse c, why, "the IDE cannot show a notification"
+                    Exit Sub
+                End If
+                Await c, h
+            Case "test.setRecentlyClosedTabs"
+                Dim files As Collection
+                If Not IaParams.ReadStrings(c, c.Params, "files", "files", True, False, files) Then Exit Sub
+                why = mModel.SetRecentlyClosedTabs(files)
+                If Len(why) > 0 Then
+                    c.Fail IaWire.ErrRefused, why
+                    Exit Sub
+                End If
+                Await c, 0
+            Case "test.killCompiler"
+                Dim pid As Long = mModel.KillCompiler(why)
+                If pid = 0 Then
+                    Refuse c, why, "there is no compiler process of the IDE's own to end"
+                    Exit Sub
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "pid", IaJson.NewInt(pid)
+                c.Respond r
+            Case "test.holdStage"
+                Dim stage As String
+                If Not IaParams.ReadChoice(c, c.Params, "stage", "stage", True, _
+                        Array("splash", "connectFileSystem", "loadProject", "startCompiler", "licence"), stage) Then Exit Sub
+                why = mModel.HoldStage(stage)
+                If Len(why) > 0 Then
+                    c.Fail IaWire.ErrRefused, why
+                    Exit Sub
+                End If
+                c.Respond
+            Case "test.releaseStage"
+                mModel.ReleaseStage
+                c.Respond
+            Case "test.compilerEndpoints"
+                Dim a As IaValue = IaJson.NewArray()
+                Dim list As Collection = mModel.CompilerEndpoints()
+                Dim ep As IaCompilerEndpoint
+                If Not list Is Nothing Then
+                    For Each ep In list
+                        a.AddItem ep.ToJson()
+                    Next
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "channels", a
+                c.Respond r
+            Case "test.holdResponse"
+                Dim channelName As String
+                If Not IaParams.ReadChoice(c, c.Params, "channel", "channel", True, _
+                        Array("root", "fs", "debugger", "language", "formImage", "liveBackup"), channelName) Then Exit Sub
+                Dim method As String
+                If Not IaParams.ReadString(c, c.Params, "method", "method", True, True, method) Then Exit Sub
+                Dim count As Long = 1
+                If Not IaParams.ReadInt(c, c.Params, "count", "count", False, 1, count) Then Exit Sub
+                If Not mLink.HoldMethod(IaChannelOf(channelName), method, count) Then
+                    c.Fail IaWire.ErrRefused, "answers on the " & channelName & " channel cannot be held"
+                    Exit Sub
+                End If
+                c.Respond
+            Case "test.releaseResponses"
+                Set r = IaJson.NewObject()
+                r.SetMember "released", IaJson.NewInt(mLink.ReleaseAll())
+                c.Respond r
+        End Select
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+    End Sub
+
+    Private Sub Await(ByVal c As IaCall, ByVal handle As Long)
+        Set mCall = c
+        mHandle = handle
+        mAppliedMs = mClock.NowMs()
+        Look
+    End Sub
+
+    ' Answers the action once its change shows and the UI is still.
+    Private Sub Look()
+        If mHandle <> 0 And Not mDialogs Is Nothing Then
+            If Not Shown(mHandle) Then Exit Sub
+        End If
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        If c.Method = "test.showNotification" Then
+            Dim r As IaValue = IaJson.NewObject()
+            r.SetMember "handle", IaJson.NewInt(mHandle)
+            c.Respond r
+        Else
+            c.Respond
+        End If
+    End Sub
+
+    ' Whether the dialog model shows the notification.
+    Private Function Shown(ByVal handle As Long) As Boolean
+        Dim list As Collection = mDialogs.Notifications()
+        If list Is Nothing Then Return False
+        Dim n As IaNotification
+        For Each n In list
+            If n.Handle = handle Then Return True
+        Next
+        Return False
+    End Function
+
+    Private Sub Refuse(ByVal c As IaCall, ByVal why As String, ByVal otherwise As String)
+        If Len(why) = 0 Then why = otherwise
+        c.Fail IaWire.ErrRefused, why
+    End Sub
+End Class

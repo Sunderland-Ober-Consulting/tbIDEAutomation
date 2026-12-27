@@ -19,6 +19,7 @@
 Class StandinCompiler
     Public Server As IaServer
     Public Work As StandinWork
+    Public Hooks As StandinHooks
 
     ' The time after a compile.ended before the compiler condition holds (SPEC.md section 6).
     Private Const SETTLE_MS As Double = 300
@@ -43,6 +44,8 @@ Class StandinCompiler
     Private mInfos As Boolean
     ' restart and setTarget, answered once the next compile has ended.
     Private mOps As New Collection
+    ' The restart held at the startCompiler stage (test.holdStage); Nothing for none.
+    Private mStagedOp As IaOperation
 
     Private Sub Class_Initialize()
         Set mClock = New IaSystemClock
@@ -80,6 +83,8 @@ Class StandinCompiler
 
     ' A step of the main loop: ends a compile in flight, or starts one that is due.
     Public Sub Pump()
+        ' a restart held at the startCompiler stage has no process to compile with
+        If Not mStagedOp Is Nothing Then Exit Sub
         If mCompiling Then
             EndCompile
             Exit Sub
@@ -188,6 +193,7 @@ Class StandinCompiler
 
     Public Function CompilerState() As String
         If mTarget = "nocompile" Then Return "safeMode"
+        If Not mStagedOp Is Nothing Then Return "starting"
         If mCompiling Then Return "compiling"
         Return "idle"
     End Function
@@ -215,7 +221,7 @@ Class StandinCompiler
     ' when none is due or in flight and no restart waits.
     Public Function IdleSince() As Double
         If mTarget = "nocompile" Then Return iaHeldNever
-        If mCompiling Or mDue Or mOps.Count > 0 Then Return iaHeldNot
+        If mCompiling Or mDue Or mOps.Count > 0 Or Not mStagedOp Is Nothing Then Return iaHeldNot
         If mLast Is Nothing Then Return 0
         Return mEndedMs + SETTLE_MS
     End Function
@@ -229,6 +235,24 @@ Class StandinCompiler
         End If
         ' a new process: its compiles count from 1, and one in flight never ends
         mCompiling = False
+        If Hooks.StopsAt("startCompiler") Then
+            ' held before the new process starts (test.holdStage): nothing compiles until released
+            Set mStagedOp = op
+            Server.Changed "compiler.get"
+            Exit Sub
+        End If
+        StartAgain op
+    End Sub
+
+    ' The startCompiler stage is released: the held restart goes on.
+    Public Sub ContinueRestart()
+        Dim op As IaOperation = mStagedOp
+        Set mStagedOp = Nothing
+        If op Is Nothing Then Exit Sub
+        StartAgain op
+    End Sub
+
+    Private Sub StartAgain(ByVal op As IaOperation)
         mSeq = 0
         Set mLast = Nothing
         Server.Changed "compiler.get"

@@ -1020,6 +1020,31 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 
 Served only in automation mode, listed in `capabilities` as `test.<name>`.
 
+`test.showNotification` takes `text` and, when given, `buttons`; with no `buttons` the
+notification has none. It answers once `notification.list` gives the notification and the `ui`
+condition has held for 100 ms. `test.setRecentlyClosedTabs` sets the list `editor.tabs` gives
+as `recentlyClosed`, newest first; an empty `files` clears it. It answers once the `ui`
+condition has held for 100 ms.
+
+`test.killCompiler` answers at once with the pid it ended, and the crash follows as section 5.9
+has it (`compiler.crashed`). With no compiler process of the IDE's own (none running, or one the
+client provides) it is `refused`.
+
+`test.holdStage` holds one stage at a time: a later call replaces an earlier one not yet reached.
+A hold is used once the IDE reaches the stage. A stage the IDE cannot hold now (one it passes
+only at start-up, which has passed) is `refused` with the IDE's reason; a `stage` not in the
+list is `invalidParams`. `test.releaseStage` lets the stage the IDE waits at go on, forgets a
+hold not yet reached, and answers `{}` when nothing is held.
+
+`test.holdResponse` takes `channel` as section 5.9 names the compiler's channels and `method`
+a non-empty string: the opcode's name on `root` and `fs`, the request's method on `language`,
+the command on `debugger`. `count` is an integer from 1. A channel on which the IDE cannot hold
+answers is `refused`. Holds add up; `test.releaseResponses` delivers every held answer and
+forgets the holds not used.
+
+`test.compilerEndpoints` lists the main compiler's channels, root first, and none while no
+compiler is connected; `key` is left out for a channel that has none.
+
 ## 6. Idle conditions
 
 `wait.idle` holds until every condition in `for` (default `["ui"]`) has held for `quietMs`

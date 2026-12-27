@@ -31,6 +31,10 @@ Module Kit
     Public PreferencesFake As FakePreferences
     ' The backend of BeginDesigner.
     Public DesignerFake As FakeDesigner
+    ' The backend of BeginTest with hooks, and its compiler link and feed when it has one.
+    Public TestFake As FakeTestHooks
+    Public Link As IaCompilerLink
+    Public Feed As FakeCompilerFeed
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -226,6 +230,42 @@ Module Kit
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server for the test domain: with hooks, the backend is
+    ' TestFake, else a plain FakeBackend; with a link, Link over Feed, following compiler 100 with
+    ' its language channel open on connection 3.
+    Public Sub BeginTest(Optional ByVal hooks As Boolean = True, Optional ByVal withLink As Boolean = False, _
+            Optional ByVal withheld As String = "")
+        Dim b As IaIdeBackend
+        Set TestFake = Nothing
+        If hooks Then
+            Set TestFake = New FakeTestHooks
+            TestFake.WithheldNames = withheld
+            Set Backend = TestFake.Inner
+            Set b = TestFake
+        Else
+            Set Backend = New FakeBackend
+            Set b = Backend
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(b, Sink, Clock)
+        Set Link = Nothing
+        Set Feed = Nothing
+        If withLink Then
+            Set Feed = New FakeCompilerFeed
+            Set Link = New IaCompilerLink(Feed)
+            Set Link.Server = Server
+            Set Server.CompilerLink = Link
+        End If
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+        If withLink Then
+            Link.CompilerStarted 0, 100, True
+            Link.Opened 0, 3, 100, iaChLanguage
+        End If
     End Sub
 
     ' A started, configured and ready server whose backend has options, a keymap, themes and a

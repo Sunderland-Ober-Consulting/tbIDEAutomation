@@ -127,6 +127,10 @@
     [
       "../../../src/tbIDEAutomation/Sources/IaSubstitute.twin",
       "Sources/Library/IaSubstitute.twin"
+    ],
+    [
+      "../../../src/tbIDEAutomation/Sources/IaTest.twin",
+      "Sources/Library/IaTest.twin"
     ]
   ]
 }

@@ -3068,3 +3068,202 @@ Class FakeDesigner
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with the test hooks (IaTest.twin) and notifications (IaDialogModel). Each hook is
+' logged; with DelayShow a notification shows only at ApplyPending. KillPid 0 refuses
+' test.killCompiler as a provided compiler would; the stage "licence" is refused.
+Class FakeTestHooks
+    Implements IaIdeBackend
+    Implements IaTestModel
+    Implements IaDialogModel
+    Implements IaWithheld
+
+    Public Inner As New FakeBackend
+    Public Notes As New Collection
+    Public Log As New Collection
+    Public DelayShow As Boolean
+    ' ShowNotification's refusal: "" shows it.
+    Public ShowRefusal As String
+    Public KillPid As Long
+    Public HeldStage As String
+    Public Endpoints As New Collection
+    Public WithheldNames As String
+    Private mPending As New Collection
+    Private mNext As Long
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Public Sub ApplyPending()
+        Dim n As IaNotification
+        For Each n In mPending
+            Notes.Add n
+        Next
+        Set mPending = New Collection
+    End Sub
+
+    Public Sub AddEndpoint(ByVal n As String, ByVal u As String, ByVal k As String)
+        Dim e As New IaCompilerEndpoint
+        e.Name = n
+        e.Url = u
+        e.Key = k
+        Endpoints.Add e
+    End Sub
+
+    Private Function IaTestModel_ShowNotification(ByVal text As String, ByVal buttons As Collection, ByRef why As String) As Long
+        If Len(ShowRefusal) > 0 Then
+            why = ShowRefusal
+            Return 0
+        End If
+        mNext = mNext + 1
+        Dim n As New IaNotification
+        n.Handle = mNext
+        n.Text = text
+        Set n.Buttons = buttons
+        Log.Add "show " & text & " " & buttons.Count
+        If DelayShow Then mPending.Add n Else Notes.Add n
+        Return mNext
+    End Function
+
+    Private Function IaTestModel_SetRecentlyClosedTabs(ByVal files As Collection) As String
+        Dim s As String = "tabs"
+        Dim f As Variant
+        For Each f In files
+            s = s & " " & f
+        Next
+        Log.Add s
+        Return ""
+    End Function
+
+    Private Function IaTestModel_KillCompiler(ByRef why As String) As Long
+        If KillPid = 0 Then why = "the compiler is the client's"
+        Log.Add "kill"
+        Return KillPid
+    End Function
+
+    Private Function IaTestModel_HoldStage(ByVal stage As String) As String
+        If stage = "licence" Then Return "the fake has no licence stage"
+        HeldStage = stage
+        Log.Add "hold " & stage
+        Return ""
+    End Function
+
+    Private Sub IaTestModel_ReleaseStage()
+        HeldStage = ""
+        Log.Add "release"
+    End Sub
+
+    Private Function IaTestModel_CompilerEndpoints() As Collection
+        Return Endpoints
+    End Function
+
+    Private Function IaDialogModel_Dialogs() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaDialogModel_Notifications() As Collection
+        Return Notes
+    End Function
+
+    Private Sub IaDialogModel_PressButton(ByVal dialogHandle As Long, ByVal caption As String)
+    End Sub
+
+    Private Sub IaDialogModel_CloseDialog(ByVal dialogHandle As Long)
+    End Sub
+
+    Private Sub IaDialogModel_SetField(ByVal dialogHandle As Long, ByVal fieldId As String, ByVal newValue As IaValue)
+    End Sub
+
+    Private Sub IaDialogModel_PressNotification(ByVal noteHandle As Long, ByVal caption As String)
+    End Sub
+
+    Private Sub IaDialogModel_DismissNotification(ByVal noteHandle As Long)
+    End Sub
+
+    Private Function IaWithheld_Withheld() As IaValue
+        If Len(WithheldNames) = 0 Then Return Nothing
+        Dim a As IaValue = IaJson.NewArray()
+        Dim n As Variant
+        For Each n In Split(WithheldNames, ",")
+            a.AddItem IaJson.NewString(CStr(n))
+        Next
+        Return a
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class
+
+' A transport that holds on the channels it is told to, and records what it is asked to release.
+Class FakeCompilerFeed
+    Implements IaCompilerFeed
+
+    Public Released As New Collection
+    Private mHolds(0 To 5) As Boolean
+
+    Public Sub HoldOn(ByVal channel As IaChannel)
+        mHolds(channel) = True
+    End Sub
+
+    Private Function IaCompilerFeed_CanHold(ByVal channel As IaChannel) As Boolean
+        Return mHolds(channel)
+    End Function
+
+    Private Sub IaCompilerFeed_Release(ByVal handle As Long)
+        Released.Add handle
+    End Sub
+
+    ' What the settle is told of the compiler.
+    Public Idle As IaIdleState = iaIdleYes
+    Public UnreadBytes As Long
+    Public IdleAsked As Long
+
+    Private Function IaCompilerFeed_IdleState(ByVal pid As Long) As IaIdleState
+        IdleAsked = IdleAsked + 1
+        Return Idle
+    End Function
+
+    Private Function IaCompilerFeed_Unread(ByVal pid As Long) As Long
+        Return UnreadBytes
+    End Function
+End Class
