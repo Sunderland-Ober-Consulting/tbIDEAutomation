@@ -42,12 +42,38 @@ export async function exitCode(ide, timeout = 30000) {
   return Promise.race([ide.exited, sleep(timeout).then(() => null)]);
 }
 
-// Ends the IDE when it is still running, by its pid, and removes its profile.
+// How long the suite gives the system to let go of the profile's files once the IDE's exit code is
+// out. SPEC.md section 1 says at once; this is room for the system itself, not for the IDE's
+// processes.
+export const PROFILE_GRACE_MS = 1000;
+
+// Removes the profile of an IDE that has ended, as a client would once it has the exit code (SPEC.md
+// section 1: nothing the IDE started holds a file in it then). Answers {ok, ms, error}: ok false
+// when a file of it could still not be removed after PROFILE_GRACE_MS.
+export async function freeProfile(ide) {
+  const started = Date.now();
+  for (;;) {
+    try {
+      rmSync(ide.profile, { recursive: true, force: true });
+      return { ok: true, ms: Date.now() - started, error: null };
+    } catch (e) {
+      if (Date.now() - started >= PROFILE_GRACE_MS) return { ok: false, ms: Date.now() - started, error: e.message };
+      await sleep(50);
+    }
+  }
+}
+
+// Ends the IDE when it is still running, by its pid, and removes its profile when it can: a cleanup,
+// which never fails a case (freeProfile is the check).
 export async function stopIde(ide) {
   if (!ide) return;
   if ((await exitCode(ide, 0)) === null) killTree(ide.pid);
   await Promise.race([ide.finished.catch(() => null), sleep(10000)]);
-  rmSync(ide.profile, { recursive: true, force: true });
+  try {
+    rmSync(ide.profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch {
+    // left in the temp folder
+  }
 }
 
 // The IDE's visible top-level windows on its desktop.

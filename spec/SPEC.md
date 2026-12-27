@@ -56,6 +56,9 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
   (`PIPE_REJECT_REMOTE_CLIENTS`); a DACL granting access to the starting user alone. One client
   at a time; a second connection is refused while one is open. The IDE waits 20 s for the
   first client and exits with code 1 if none connects.
+- **The IDE's processes end with it.** Once the IDE's process has ended, no process it started
+  is running (its compilers, its helpers, a browser it hosts), and nothing it started holds a
+  file in the profile: the client may remove the profile as soon as it has the exit code.
 - **Exit codes**: 0 after `quit {code: 0}` or an orderly exit; the code given to `quit`
   otherwise; 1 the client left (under `onDisconnect: "exit"`) or never connected; 2 a bad
   command line or a pipe that could not be made; 3 an internal failure before `ready`.
@@ -246,9 +249,10 @@ itself. The IDE's own reads and writes go to the tree in either case.
 
 ### 3.4 `ready` (event, unsubscribed)
 
-`{ project: string | null, window: {bounds: Rect, clientSize, scale} }` once the main window
-exists and the `ui` condition holds (section 6), and, for a project named on the command line,
-the `io` condition too: the project is loaded and its file tree complete. The first compile is
+`{ project: string | null, window: {bounds: Rect, clientSize: {w: int, h: int}, scale} }` once
+the main window exists and the `ui` condition holds (section 6), and, for a project named on the command line,
+the `io` condition too: the project is loaded and its file tree complete. `clientSize` is in
+whole units of `scale`, as `configure`'s is; `bounds` may hold fractions. The first compile is
 not waited for; `compile.ended` says when it has ended. A request that needs the UI before
 `ready` waits for it unless it says `waitReady: false`, in which case it is `notReady`.
 

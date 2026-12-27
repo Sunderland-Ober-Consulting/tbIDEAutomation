@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect, openPipe, pipePath } from "./lib/client.mjs";
-import { startIde, stopIde, exitCode, visibleWindows } from "./lib/ide.mjs";
+import { startIde, stopIde, exitCode, visibleWindows, freeProfile } from "./lib/ide.mjs";
 
 // The time an IDE has to send ready after configure, and to end after quit.
 const READY_MS = 60000;
@@ -84,6 +84,8 @@ test("quit answers, exiting is the last line, and the IDE ends with the code ask
     assert.equal(c.log.at(-1), e);
     assert.equal(await exitCode(ide, END_MS), 7);
     assert.deepEqual((await ide.finished).dialogs, [], "the IDE showed a box");
+    const freed = await freeProfile(ide);
+    assert.ok(freed.ok, `the profile was still held ${freed.ms} ms after the exit code: ${freed.error}`);
   } finally {
     await stopIde(ide);
   }
@@ -94,6 +96,8 @@ test("the client leaving ends the IDE with exit code 1 under onDisconnect exit",
   try {
     c.close();
     assert.equal(await exitCode(ide, END_MS), 1);
+    const freed = await freeProfile(ide);
+    assert.ok(freed.ok, `the profile was still held ${freed.ms} ms after the exit code: ${freed.error}`);
   } finally {
     await stopIde(ide);
   }
