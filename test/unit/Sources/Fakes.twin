@@ -2072,8 +2072,11 @@ Class FakeBuildConsole
     Implements IaBuildModel
     Implements IaConsoleModel
     Implements IaCompilerModel
+    Implements IaWithheld
 
     Public Compiler As New FakeCompiler
+    ' The names it withholds (IaWithheld), separated by commas; "" for none.
+    Public WithheldNames As String
     Public Inner As FakeBackend
     Public Log As New Collection
     Public LastOp As IaOperation
@@ -2109,6 +2112,16 @@ Class FakeBuildConsole
             r = r & v
         Next
         Set Log = New Collection
+        Return r
+    End Function
+
+    Private Function IaWithheld_Withheld() As IaValue
+        If Len(WithheldNames) = 0 Then Return Nothing
+        Dim r As IaValue = IaJson.NewArray()
+        Dim n As Variant
+        For Each n In Split(WithheldNames, ",")
+            r.AddItem IaJson.NewString(CStr(n))
+        Next
         Return r
     End Function
 

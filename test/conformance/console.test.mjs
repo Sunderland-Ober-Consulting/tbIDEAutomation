@@ -7,7 +7,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
@@ -16,17 +16,22 @@ const KINDS = ["print", "ide", "error", "link", "input", "other"];
 
 let stage = null;
 let run = null;
+let failed = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, "project.get", "project.files", "console.lines", "console.line").length) {
-    await loadedProject(run.c);
-    assert.deepEqual((await run.c.request("subscribe", { events: ["console.*"] })).result, {});
-    if (!lacks(run.hello, "compiler.get").length) {
-      const r = await run.c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
-      assert.equal(r.result?.idle, true, JSON.stringify(r));
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get", "project.files", "console.lines", "console.line").length) {
+      await loadedProject(run.c);
+      assert.deepEqual((await run.c.request("subscribe", { events: ["console.*"] })).result, {});
+      if (!lacks(run.hello, "compiler.get").length) {
+        const r = await run.c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
+        assert.equal(r.result?.idle, true, JSON.stringify(r));
+      }
     }
+  } catch (e) {
+    failed = await setUpFailed(e, run);
   }
 });
 
@@ -37,12 +42,7 @@ after(async () => {
 });
 
 function skipUnless(t, ...names) {
-  const missing = lacks(run.hello, "project.get", "project.files", "console.lines", "console.line", ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, "project.get", "project.files", "console.lines", "console.line", ...names);
 }
 
 function shapeOfLine(l) {

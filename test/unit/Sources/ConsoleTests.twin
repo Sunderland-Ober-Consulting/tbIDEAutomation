@@ -36,6 +36,34 @@ Module ConsoleTests
     End Sub
 
     [TestCase]
+    Public Sub Withheld_NamesAreNotListedNotServedAndNotSent()
+        Kit.BeginBuild "console.execute,console.cleared,compiler.restart,dialog.wait"
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """console.lines""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """console.clear""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """compiler.get""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """dialog.list""") > 0, caps
+        Assert.Strict.AreEqual 0&, InStr(caps, """console.execute"""), caps
+        Assert.Strict.AreEqual 0&, InStr(caps, """console.cleared"""), caps
+        Assert.Strict.AreEqual 0&, InStr(caps, """compiler.restart"""), caps
+        Assert.Strict.AreEqual 0&, InStr(caps, """dialog.wait"""), caps
+        Request "console.execute", "{""text"":""Main""}"
+        Assert.Strict.AreEqual """unsupported""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual """console.execute""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Assert.Strict.AreEqual "", Kit.BuildFake.TakeLog()
+        Request "compiler.restart", "{}", 2
+        Assert.Strict.AreEqual """compiler.restart""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Request "dialog.wait", "{}", 3
+        Assert.Strict.AreEqual """dialog.wait""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Kit.Send "{""id"":4,""method"":""subscribe"",""params"":{""events"":[""console.*""]}}"
+        Dim before As Long = Kit.Sink.Count
+        Kit.Server.Console.AddLine "print", "a"
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count
+        Kit.Server.Console.Clear "command"
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count, Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
     Public Sub Lines_HaveIdsFromOneAndAnswerSinceAndCount()
         Kit.BeginBuild
         Request "console.lines"

@@ -19,9 +19,9 @@
 ' (IaEditor.twin) for editor.* and language.*; IaCompilerModel (IaProblems.twin) for problems.*,
 ' compiler.get, compiler.restart and compiler.setTarget; IaCaptureModel (IaCapture.twin)
 ' for capture.*; IaBuildModel (IaBuild.twin) for build.* and the run events; IaConsoleModel
-' (IaConsole.twin) for console.*; IaDebuggerModel (IaDebugger.twin) for debugger.*; and
-' IaIdleExcept, below, for
-' wait.idle's except over the tree.
+' (IaConsole.twin) for console.*; IaDebuggerModel (IaDebugger.twin) for debugger.*;
+' IaIdleExcept, below, for wait.idle's except over the tree; and IaWithheld, below, for the
+' names of those domains that a backend serving part of a model does not serve yet.
 '
 ' The server serves the dialog domain over the native calls whatever the backend implements: a
 ' backend calls IaServer.NativeCall where the IDE would show a picker or a message box of the
@@ -89,6 +89,20 @@ Class IaIdleExcept
     ' library finds them each time it looks, so that a backend may judge each frame by the areas
     ' it was given last before the frame. Called on the server's thread, often: it must be quick.
     Public Function UiIdleSince(ByVal areas As Collection) As Double
+    End Function
+End Class
+
+' The names of the library's domains that a backend does not serve yet, which it implements
+' beside IaIdeBackend when it serves part of a model. The server lists a domain's names in hello
+' once the backend implements the domain's model (IaProjectModel, IaCompilerModel, IaConsoleModel
+' and the rest); a name this lists is left out of hello, a request for it is unsupported
+' (SPEC.md section 10), and the server sends no such event. A client then decides by the list.
+' It does not apply to the server's own names: configure, subscribe, unsubscribe, quit, ide.get,
+' wait.idle, wait.event, wait.frames, wait.change, the private clipboard's and the compiler tap's.
+Class IaWithheld
+    ' The withheld method and event names, as an array of strings; Nothing for none. Read once,
+    ' in IaServer.Start.
+    Public Function Withheld() As IaValue
     End Function
 End Class
 

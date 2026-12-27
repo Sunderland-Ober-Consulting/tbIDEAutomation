@@ -50,7 +50,8 @@ to the page; none of that survives the move. This repository holds:
   compiler, where code on a thread of its own does not run as built code does.
 - **`test/conformance/`**: the conformance suite (SPEC.md section 11), in Node (`node --test`),
   run against any IDE: `node test/conformance/run.mjs <exe> [<args as JSON>]`, the arguments
-  holding `{pipe}` and `{profile}` and defaulting to SPEC.md section 1's. It starts each IDE on
+  holding `{pipe}` and `{profile}` and defaulting to SPEC.md section 1's, and the project a case
+  opens going where they hold `{project}`, or before them all. It starts each IDE on
   a private desktop leased from `tbbroker`, through the documentation repository's
   `scripts/lib/tb-ide.mjs` (`TB_DOCS`). It holds the cases every IDE must pass whatever it
   shows: lifecycle, framing, subscriptions, waits and time limits, the private clipboard, the

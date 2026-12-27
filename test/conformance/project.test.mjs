@@ -5,19 +5,24 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, rowOf, lf, PROJECT_NAME } from "./lib/project.mjs";
 
 let stage = null;
 let run = null;
+let failed = null;
 let main = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, "project.get", "project.files").length) {
-    await loadedProject(run.c);
-    main = await mainPath(run.c);
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get", "project.files").length) {
+      await loadedProject(run.c);
+      main = await mainPath(run.c);
+    }
+  } catch (e) {
+    failed = await setUpFailed(e, run);
   }
 });
 
@@ -27,17 +32,12 @@ after(async () => {
   stage?.remove();
 });
 
-function skipUnless(t, hello, ...names) {
-  const missing = lacks(hello, ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+function skipUnless(t, ...names) {
+  return skipsFor(t, run?.hello, failed, ...names);
 }
 
 test("project.get names the project opened on the command line", async (t) => {
-  if (skipUnless(t, run.hello, "project.get")) return;
+  if (skipUnless(t, "project.get")) return;
   const p = await loadedProject(run.c);
   assert.equal(typeof p.path, "string");
   assert.equal(p.dirty, false, JSON.stringify(p));
@@ -47,7 +47,7 @@ test("project.get names the project opened on the command line", async (t) => {
 });
 
 test("project.files lists the sources, and project.readFile gives a file as the IDE holds it", async (t) => {
-  if (skipUnless(t, run.hello, "project.files", "project.readFile")) return;
+  if (skipUnless(t, "project.files", "project.readFile")) return;
   const { c } = run;
   const all = (await c.request("project.files", {})).result.items;
   const item = all.find((i) => i.path === main);
@@ -62,13 +62,13 @@ test("project.files lists the sources, and project.readFile gives a file as the 
 });
 
 test("project.settings gives the project's Settings as JSON", async (t) => {
-  if (skipUnless(t, run.hello, "project.settings")) return;
+  if (skipUnless(t, "project.settings")) return;
   const r = await run.c.request("project.settings", {});
   assert.equal(r.result?.settings?.["project.name"], PROJECT_NAME, JSON.stringify(r));
 });
 
 test("an unknown file or folder is noSuchElement, and a missing path invalidParams", async (t) => {
-  if (skipUnless(t, run.hello, "project.files", "project.readFile")) return;
+  if (skipUnless(t, "project.files", "project.readFile")) return;
   const { c } = run;
   const nope = `${main}.nope`;
   let r = await c.request("project.readFile", { path: nope });
@@ -82,7 +82,7 @@ test("an unknown file or folder is noSuchElement, and a missing path invalidPara
 });
 
 test("the explorer lists the file, reveals and selects it, and filters", async (t) => {
-  if (skipUnless(t, run.hello, "explorer.get", "explorer.reveal", "explorer.select", "explorer.setFilter")) return;
+  if (skipUnless(t, "explorer.get", "explorer.reveal", "explorer.select", "explorer.setFilter")) return;
   const { c } = run;
   const get = async () => (await c.request("explorer.get", {})).result;
   const before = await get();
@@ -107,7 +107,7 @@ test("the explorer lists the file, reveals and selects it, and filters", async (
 });
 
 test("project.close and project.open raise their events, and no project is noProject", async (t) => {
-  if (skipUnless(t, run.hello, "project.close", "project.open", "project.opened", "project.closed", "project.settings")) return;
+  if (skipUnless(t, "project.close", "project.open", "project.opened", "project.closed", "project.settings")) return;
   const { c } = run;
   assert.deepEqual((await c.request("subscribe", { events: ["project.*"] })).result, {});
   const path = (await c.request("project.get", {})).result.path;
@@ -126,7 +126,7 @@ test("project.close and project.open raise their events, and no project is noPro
 });
 
 test("under projectOpens \"hold\" an open waits for project.proceed, and project.cancel drops it", { timeout: 180000 }, async (t) => {
-  if (skipUnless(t, run.hello, "projectOpens.hold", "project.open", "project.proceed", "project.cancel", "project.opening")) return;
+  if (skipUnless(t, "projectOpens.hold", "project.open", "project.proceed", "project.cancel", "project.opening")) return;
   const other = await readyIde({ projectOpens: "hold" });
   try {
     const { c } = other;

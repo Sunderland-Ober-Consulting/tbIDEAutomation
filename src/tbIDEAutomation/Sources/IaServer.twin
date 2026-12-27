@@ -217,6 +217,9 @@ Class IaServer
     Private mSubs As Collection
     ' The backend's capabilities, each item its own name.
     Private mServed As Collection
+    ' The names of the library's domains the backend withholds (IaWithheld), each item its own
+    ' name: hello does not list them, a request for one is unsupported, and no such event is sent.
+    Private mWithheld As Collection
 
     Public Sub New(ByVal backend As IaIdeBackend, ByVal output As IaOutput, Optional ByVal clock As IaClock = Nothing)
         Set mBackend = backend
@@ -229,6 +232,7 @@ Class IaServer
         Set mQueue = New Collection
         Set mSubs = New Collection
         Set mServed = New Collection
+        Set mWithheld = New Collection
         Set mWaits = New Collection
         Set mViews = New Collection
         Set mConfig = New IaConfig
@@ -321,6 +325,18 @@ Class IaServer
         Dim theirs As IaValue = mBackend.Capabilities()
         Dim i As Long
         Dim name As String
+        ' the names of the library's domains the backend does not serve yet (IaWithheld)
+        Set mWithheld = New Collection
+        If TypeOf mBackend Is IaWithheld Then
+            Dim withholding As IaWithheld = mBackend
+            Dim held As IaValue = withholding.Withheld()
+            If Not held Is Nothing Then
+                For i = 0 To held.Count - 1
+                    name = held.ItemAt(i).StrValue
+                    If Not Contains(mWithheld, name) Then mWithheld.Add name, name
+                Next
+            End If
+        End If
         ' the private clipboard's store is the library's, but only a backend whose copy and paste
         ' use it can claim it (SPEC.md section 3.2, clipboard)
         mPrivateClipboard = False
@@ -355,10 +371,7 @@ Class IaServer
             Set mElements = New IaElements
             mElements.Init tree, Me
             If TypeOf mBackend Is IaIdleExcept Then Set mIdleExcept = mBackend
-            For Each own In IaModel.ElementMethods()
-                caps.AddItem IaJson.NewString(own)
-                mServed.Add CStr(own), CStr(own)
-            Next
+            AddServed caps, IaModel.ElementMethods()
         End If
         ' the input domain over the backend's sink (IaInput.twin), with the element actions when
         ' there is a tree
@@ -371,10 +384,7 @@ Class IaServer
             Else
                 mInput.Init inputSink, tree, mElements, mClock
             End If
-            For Each own In mInput.Methods()
-                caps.AddItem IaJson.NewString(own)
-                mServed.Add CStr(own), CStr(own)
-            Next
+            AddServed caps, mInput.Methods()
         End If
         ' the command and menu domains (IaMenu.twin), with menu.open, invoke and close when there
         ' is input
@@ -383,20 +393,14 @@ Class IaServer
             Dim table As IaCommandTable = mBackend
             Set mCommands = New IaCommands
             mCommands.Init table, Me
-            For Each own In mCommands.Methods()
-                caps.AddItem IaJson.NewString(own)
-                mServed.Add CStr(own), CStr(own)
-            Next
+            AddServed caps, mCommands.Methods()
         End If
         Set mMenus = Nothing
         If TypeOf mBackend Is IaMenuModel Then
             Dim model As IaMenuModel = mBackend
             Set mMenus = New IaMenus
             mMenus.Init model, mInput, mClock
-            For Each own In mMenus.Methods()
-                caps.AddItem IaJson.NewString(own)
-                mServed.Add CStr(own), CStr(own)
-            Next
+            AddServed caps, mMenus.Methods()
         End If
         ' the layout and tool-window domains (IaLayout.twin)
         Set mLayouts = Nothing
@@ -404,10 +408,7 @@ Class IaServer
             Dim layoutModel As IaLayoutModel = mBackend
             Set mLayouts = New IaLayouts
             mLayouts.Init layoutModel, mBackend, Me, mClock
-            For Each own In mLayouts.Methods()
-                caps.AddItem IaJson.NewString(own)
-                mServed.Add CStr(own), CStr(own)
-            Next
+            AddServed caps, mLayouts.Methods()
         End If
         ' the project and explorer domains (IaProject.twin), with the hold of opens
         Set mProjects = Nothing
@@ -489,14 +490,11 @@ Class IaServer
         Else
             mDialogs.Init Nothing, mInput, Me, mClock
         End If
-        For Each own In mDialogs.Methods()
-            caps.AddItem IaJson.NewString(own)
-            mServed.Add CStr(own), CStr(own)
-        Next
+        AddServed caps, mDialogs.Methods()
         If Not theirs Is Nothing Then
             For i = 0 To theirs.Count - 1
                 name = theirs.ItemAt(i).StrValue
-                If Not Contains(mServed, name) Then
+                If Not Contains(mServed, name) And Not Contains(mWithheld, name) Then
                     mServed.Add name, name
                     caps.AddItem IaJson.NewString(name)
                 End If
@@ -602,6 +600,8 @@ Class IaServer
     Public Sub Emit(ByVal name As String, Optional ByVal params As IaValue = Nothing)
         If Not IaCatalogue.IsEvent(name) Then Err.Raise 5, "IaServer.Emit", "not an event of the protocol: " & name
         If mEnded Or Not mStarted Then Exit Sub
+        ' an event the backend withholds is not served
+        If Contains(mWithheld, name) Then Exit Sub
         If Subscribed(name) Then mOut.WriteLine mEvents.NextLine(name, params)
         ' wait.event sees every event, subscribed or not
         EventCame name, params
@@ -963,6 +963,7 @@ Class IaServer
                 Set wait = ReadWait(req)
                 If wait Is Nothing Then Exit Sub
             Case "dialog.wait"
+                If NotServed(req) Then Exit Sub
                 Set wait = ReadDialogWait(req)
                 If wait Is Nothing Then Exit Sub
             Case "element.wait"
@@ -970,6 +971,7 @@ Class IaServer
                 If mElements Is Nothing Then
                     If NotServed(req) Then Exit Sub
                 Else
+                    If NotServed(req) Then Exit Sub
                     Set wait = ReadElementWait(req)
                     If wait Is Nothing Then Exit Sub
                 End If
@@ -1854,7 +1856,6 @@ Class IaServer
         Reply req, IaWire.ErrInvalidParams, message, d
     End Sub
 
-    ' Lists a domain's names in hello's capabilities and as served.
     ' Whether the backend's capabilities list the name.
     Private Function Listed(ByVal theirs As IaValue, ByVal name As String) As Boolean
         If theirs Is Nothing Then Return False
@@ -1865,10 +1866,12 @@ Class IaServer
         Return False
     End Function
 
+    ' Lists a domain's names in hello's capabilities and as served, but those the backend
+    ' withholds.
     Private Sub AddServed(ByVal caps As IaValue, ByVal names As Variant)
         Dim own As Variant
         For Each own In names
-            If Not Contains(mServed, CStr(own)) Then
+            If Not Contains(mServed, CStr(own)) And Not Contains(mWithheld, CStr(own)) Then
                 caps.AddItem IaJson.NewString(CStr(own))
                 mServed.Add CStr(own), CStr(own)
             End If

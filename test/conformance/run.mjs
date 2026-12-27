@@ -3,7 +3,8 @@
 //   node test/conformance/run.mjs <exe> [<args as JSON>] [--project-file <file>]
 //
 // <exe> is the IDE under test; <args>, an array holding {pipe} and {profile}, its command line, by
-// default SPEC.md section 1's. The cases of sections 5.7 and 5.8 give the IDE the fixture project as
+// default SPEC.md section 1's. A case that opens a project on the command line puts it where <args>
+// holds {project}, and before every argument when <args> holds none. The cases of sections 5.7 and 5.8 give the IDE the fixture project as
 // a folder (fixture/ConformanceDemo); --project-file gives it that project packed into <file>
 // instead (the conformance job packs one with tblaunch pack), for an IDE that opens only a packed
 // project. TB_DOCS names the documentation repository's checkout, whose

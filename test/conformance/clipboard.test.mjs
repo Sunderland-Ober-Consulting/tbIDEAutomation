@@ -4,15 +4,18 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, startIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, startIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { connect } from "./lib/client.mjs";
 
 let run = null;
-let missing = [];
+let failed = null;
 
 before(async () => {
-  run = await readyIde();
-  missing = lacks(run.hello, "clipboard.private", "clipboard.get", "clipboard.set");
+  try {
+    run = await readyIde();
+  } catch (e) {
+    failed = await setUpFailed(e, run);
+  }
 });
 
 after(async () => {
@@ -21,11 +24,7 @@ after(async () => {
 });
 
 function skipUnlessServed(t) {
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, "clipboard.private", "clipboard.get", "clipboard.set");
 }
 
 // The first case reads the store before anything is set, so the cases run in order.

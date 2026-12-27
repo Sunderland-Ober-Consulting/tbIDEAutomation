@@ -8,7 +8,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
@@ -41,26 +41,31 @@ const PRINT_N_LINE = 10;
 
 let stage = null;
 let run = null;
+let failed = null;
 let main = null;
 
 const BASE = ["project.get", "project.files", "editor.open", "editor.setText", "debugger.get"];
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, ...BASE).length) {
-    const { c } = run;
-    await loadedProject(c);
-    main = await mainPath(c);
-    let r = await c.request("editor.open", { file: main }, { timeout: 30000 });
-    assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
-    r = await c.request("editor.setText", { text: TEXT }, { timeout: COMPILE_MS });
-    assert.ok(r.result, `editor.setText: ${JSON.stringify(r)}`);
-    if (!lacks(run.hello, "compiler.get").length) {
-      r = await c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
-      assert.equal(r.result?.idle, true, JSON.stringify(r));
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, ...BASE).length) {
+      const { c } = run;
+      await loadedProject(c);
+      main = await mainPath(c);
+      let r = await c.request("editor.open", { file: main }, { timeout: 30000 });
+      assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
+      r = await c.request("editor.setText", { text: TEXT }, { timeout: COMPILE_MS });
+      assert.ok(r.result, `editor.setText: ${JSON.stringify(r)}`);
+      if (!lacks(run.hello, "compiler.get").length) {
+        r = await c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
+        assert.equal(r.result?.idle, true, JSON.stringify(r));
+      }
+      assert.deepEqual((await c.request("subscribe", { events: ["debugger.*", "run.*", "console.line"] })).result, {});
     }
-    assert.deepEqual((await c.request("subscribe", { events: ["debugger.*", "run.*", "console.line"] })).result, {});
+  } catch (e) {
+    failed = await setUpFailed(e, run);
   }
 });
 
@@ -71,12 +76,7 @@ after(async () => {
 });
 
 function skipUnless(t, ...names) {
-  const missing = lacks(run.hello, ...BASE, ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, ...BASE, ...names);
 }
 
 const get = async (c) => (await c.request("debugger.get", {})).result;

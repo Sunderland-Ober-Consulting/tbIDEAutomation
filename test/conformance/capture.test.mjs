@@ -8,7 +8,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 import { readPng } from "./lib/png.mjs";
 
@@ -17,11 +17,16 @@ const WINDOW = { target: { window: true } };
 
 let stage = null;
 let run = null;
+let failed = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, "project.get").length) await loadedProject(run.c);
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get").length) await loadedProject(run.c);
+  } catch (e) {
+    failed = await setUpFailed(e, run);
+  }
 });
 
 after(async () => {
@@ -31,12 +36,7 @@ after(async () => {
 });
 
 function skipUnless(t, ...names) {
-  const missing = lacks(run.hello, ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, ...names);
 }
 
 async function still(c) {

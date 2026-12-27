@@ -7,7 +7,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, lf } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
@@ -15,16 +15,21 @@ const BUILD_MS = 120000;
 
 let stage = null;
 let run = null;
+let failed = null;
 let main = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended").length) {
-    await loadedProject(run.c);
-    main = await mainPath(run.c);
-    assert.deepEqual((await run.c.request("subscribe", { events: ["build.*"] })).result, {});
-    await compilerIdle(run.c);
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended").length) {
+      await loadedProject(run.c);
+      main = await mainPath(run.c);
+      assert.deepEqual((await run.c.request("subscribe", { events: ["build.*"] })).result, {});
+      await compilerIdle(run.c);
+    }
+  } catch (e) {
+    failed = await setUpFailed(e, run);
   }
 });
 
@@ -35,12 +40,7 @@ after(async () => {
 });
 
 function skipUnless(t, ...names) {
-  const missing = lacks(run.hello, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended", ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended", ...names);
 }
 
 // wait.idle for the compiler, when the IDE has a compiler condition to give.

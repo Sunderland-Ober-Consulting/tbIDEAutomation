@@ -129,7 +129,8 @@
       "run": [
         "node",
         "test\\conformance\\run.mjs",
-        "{jobdir}\\standin\\Standin_win64.exe"
+        "{jobdir}\\standin\\Standin_win64.exe",
+        "[\"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\", \"{{project}}\"]"
       ]
     }
   ]

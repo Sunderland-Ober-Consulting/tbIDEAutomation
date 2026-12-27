@@ -191,9 +191,11 @@ Module Kit
         Server.SignalReady
     End Sub
 
-    ' A started, configured and ready server whose backend has a build, a console and a compiler.
-    Public Sub BeginBuild()
+    ' A started, configured and ready server whose backend has a build, a console and a compiler,
+    ' and withholds the names in withheld, separated by commas.
+    Public Sub BeginBuild(Optional ByVal withheld As String = "")
         Set BuildFake = New FakeBuildConsole
+        BuildFake.WithheldNames = withheld
         Set CompilerFake = BuildFake.Compiler
         Set Backend = BuildFake.Inner
         Set Sink = New FakeOutput

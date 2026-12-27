@@ -1,6 +1,8 @@
 // The IDE under test: how the suite starts one, on a private desktop leased from tbbroker, and ends
 // it. TBIA_IDE names the IDE, as JSON: {exe, args?}, where args holds {pipe} and {profile} and
 // defaults to SPEC.md section 1's options, ["--automation", "{pipe}", "--profile", "{profile}"].
+// The project a case opens on the command line goes where args holds {project}, or before every
+// argument when args holds none; an argument holding {project} is left out when no project is given.
 // The documentation repository's scripts/lib/tb-ide.mjs leases the desktop and starts the program
 // (TB_DOCS names its checkout), so the IDE never runs on the user's desktop.
 
@@ -31,8 +33,11 @@ export const newPipeName = () => `tbia-${process.pid}-${randomBytes(4).toString(
 export async function startIde({ pipe = newPipeName(), project } = {}) {
   const spec = ideSpec();
   const profile = mkdtempSync(path.join(tmpdir(), "tbia-profile-"));
-  const args = spec.args.map((a) => a.replaceAll("{pipe}", pipe).replaceAll("{profile}", profile));
-  if (project) args.unshift(project);
+  const placed = spec.args.some((a) => a.includes("{project}"));
+  const args = spec.args
+    .filter((a) => project || !a.includes("{project}"))
+    .map((a) => a.replaceAll("{pipe}", pipe).replaceAll("{profile}", profile).replaceAll("{project}", project));
+  if (project && !placed) args.unshift(project);
   const run = await launchOnDesktop({ exe: spec.exe, args, tag: "tbia-conformance", dialogs: "close" });
   return { pid: run.pid, desktop: run.desktop, pipe, profile, exited: run.exited, finished: run.finished };
 }
@@ -82,13 +87,15 @@ export const END_MS = 30000;
 
 // An IDE, connected and configured, with ready read: {ide, c, hello, configured}, where
 // `configured` is configure's answer. `configure` is configure's params, or a function of hello
-// that answers them. A configure that fails is thrown, after the IDE is ended.
+// that answers them. A configure that fails is thrown, after the IDE is ended; the error's `hello`
+// is the IDE's hello when it sent one.
 export async function readyIde(configure = {}, options = {}) {
   const { connect } = await import("./client.mjs");
   const ide = await startIde(options);
+  let hello = null;
   try {
     const c = await connect(ide.pipe);
-    const hello = await c.event("hello");
+    hello = await c.event("hello");
     const params = typeof configure === "function" ? configure(hello) : configure;
     const configured = await c.request("configure", params);
     if (!configured.result) throw new Error(`configure failed: ${JSON.stringify(configured)}`);
@@ -96,8 +103,50 @@ export async function readyIde(configure = {}, options = {}) {
     return { ide, c, hello, configured };
   } catch (e) {
     await stopIde(ide);
+    if (hello && e && typeof e === "object") e.hello = hello;
     throw e;
   }
+}
+
+// The hello of an IDE started with no project, which is ended once it has said it; null when it
+// says none within READY_MS.
+async function probeHello() {
+  const { connect } = await import("./client.mjs");
+  let ide = null;
+  let c = null;
+  try {
+    ide = await startIde();
+    c = await connect(ide.pipe);
+    return await c.event("hello", { timeout: READY_MS });
+  } catch {
+    return null;
+  } finally {
+    c?.close();
+    await stopIde(ide);
+  }
+}
+
+// What a file's before() keeps when it cannot set up its IDE, in place of throwing, which would fail
+// every case of the file: {error, hello}. `hello` is the IDE's own when it sent one (`run`, or the
+// error readyIde threw), and otherwise that of an IDE started with no project only to read it, so
+// that a case whose names the IDE does not list still skips (skipsFor).
+export async function setUpFailed(error, run = null) {
+  return { error, hello: run?.hello ?? error?.hello ?? (await probeHello()) };
+}
+
+// Whether case `t` skips: true, after t.skip, when `hello` lacks any of `names`. When it lists them
+// all and the file's set-up failed (`failed`, from setUpFailed), the case fails with that error.
+export function skipsFor(t, hello, failed, ...names) {
+  hello ??= failed?.hello;
+  if (hello) {
+    const missing = lacks(hello, ...names);
+    if (missing.length) {
+      t.skip(`the IDE does not serve ${missing.join(", ")}`);
+      return true;
+    }
+  }
+  if (failed) throw new Error(`the file's IDE could not be set up: ${failed.error?.message ?? failed.error}`, { cause: failed.error });
+  return false;
 }
 
 // The names of `want` that hello's capabilities lack: a case skips when any is missing, since an IDE

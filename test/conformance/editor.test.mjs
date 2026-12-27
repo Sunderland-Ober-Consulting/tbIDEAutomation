@@ -6,21 +6,26 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, lf } from "./lib/project.mjs";
 
 let stage = null;
 let run = null;
+let failed = null;
 let main = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.open });
-  if (!lacks(run.hello, "project.get", "project.files", "editor.open").length) {
-    await loadedProject(run.c);
-    main = await mainPath(run.c);
-    const r = await run.c.request("editor.open", { file: main }, { timeout: 30000 });
-    assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
+  try {
+    run = await readyIde({}, { project: stage.open });
+    if (!lacks(run.hello, "project.get", "project.files", "editor.open").length) {
+      await loadedProject(run.c);
+      main = await mainPath(run.c);
+      const r = await run.c.request("editor.open", { file: main }, { timeout: 30000 });
+      assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
+    }
+  } catch (e) {
+    failed = await setUpFailed(e, run);
   }
 });
 
@@ -31,12 +36,7 @@ after(async () => {
 });
 
 function skipUnless(t, ...names) {
-  const missing = lacks(run.hello, "project.get", "project.files", "editor.open", ...names);
-  if (missing.length) {
-    t.skip(`the IDE does not serve ${missing.join(", ")}`);
-    return true;
-  }
-  return false;
+  return skipsFor(t, run?.hello, failed, "project.get", "project.files", "editor.open", ...names);
 }
 
 // Line n of the fixture's Main.twin, from 1.
