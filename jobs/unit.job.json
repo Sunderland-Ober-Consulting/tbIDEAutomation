@@ -3,7 +3,8 @@
   "job": "unit",
   "version": "0.2",
   "params": {
-    "docs": null
+    "docs": null,
+    "cases": ""
   },
   "env": {
     "TB_DOCS": "{docs}",
@@ -100,6 +101,8 @@
         "run",
         "test\\unit",
         "--tests",
+        "--cases",
+        "{cases}",
         "--arch",
         "win32"
       ]
@@ -118,6 +121,8 @@
         "run",
         "test\\unit",
         "--tests",
+        "--cases",
+        "{cases}",
         "--arch",
         "win64"
       ]

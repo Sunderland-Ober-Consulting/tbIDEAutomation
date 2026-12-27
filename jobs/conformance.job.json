@@ -3,7 +3,8 @@
   "job": "conformance",
   "version": "0.2",
   "params": {
-    "docs": null
+    "docs": null,
+    "suite": ""
   },
   "env": {
     "TB_DOCS": "{docs}",
@@ -116,7 +117,9 @@
       "run": [
         "node",
         "test\\conformance\\run.mjs",
-        "{jobdir}\\standin\\Standin_win32.exe"
+        "{jobdir}\\standin\\Standin_win32.exe",
+        "--files",
+        "{suite}"
       ]
     },
     {
@@ -130,7 +133,9 @@
         "node",
         "test\\conformance\\run.mjs",
         "{jobdir}\\standin\\Standin_win64.exe",
-        "[\"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\", \"{{project}}\"]"
+        "[\"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\", \"{{project}}\"]",
+        "--files",
+        "{suite}"
       ]
     }
   ]

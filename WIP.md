@@ -163,14 +163,24 @@ documentation repository's `ide-automation` branch, where the design was done.
   names the tblaunch it used: the tag of the pin. The build needs the documentation repository
   (for `impexp` and the broker's sources), given as the job's `docs` parameter, the checkout that
   `LOCAL.md` lists: `--param docs=<checkout>`.
+- **`tools/affected.mjs` runs what a change needs**, since the machine is shared with other
+  projects' work: `node tools/affected.mjs` maps the changed paths (the working tree against
+  `HEAD`, or `--since <rev>`) to the jobs, the units (Drover's `--only`, which brings each
+  unit's builds), the unit cases (the unit job's `cases`) and the suite files (the conformance
+  job's `suite`), prints the commands, and runs them with `--run` (`--docs`, or `TB_DOCS`). A
+  path its table does not know picks everything. `--all` runs the jobs whole.
 - **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
   (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
   (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`).
+  Its `cases` parameter, comma-separated `Fixture.Sub` names, narrows the unit tests; empty is
+  every case.
   Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
   tbLauncher's notes count a load failure: `tools/run-tests.mjs` runs the unit tests and runs such
   a case again, up to twice, with `--only`. Any other failure is not run again.
 - **`jobs/conformance.job.json`** builds tblaunch and the stand-in on win32 and win64
   (`tblaunch build test\standin --out`), and runs the conformance suite against each.
+  Its `suite` parameter, comma-separated file names without `.test.mjs`, narrows the suite;
+  empty is every file.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
