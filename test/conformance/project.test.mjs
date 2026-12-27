@@ -14,7 +14,7 @@ let main = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.folder });
+  run = await readyIde({}, { project: stage.open });
   if (!lacks(run.hello, "project.get", "project.files").length) {
     await loadedProject(run.c);
     main = await mainPath(run.c);
@@ -117,7 +117,7 @@ test("project.close and project.open raise their events, and no project is noPro
   assert.equal((await c.request("project.get", {})).result.path, null);
   r = await c.request("project.settings", {});
   assert.equal(r.error?.code, "noProject", JSON.stringify(r));
-  r = await c.request("project.open", { path: stage.folder }, { timeout: 60000 });
+  r = await c.request("project.open", { path: stage.open }, { timeout: 60000 });
   assert.deepEqual(r.result, {}, JSON.stringify(r));
   const opening = await c.event("project.opening");
   assert.equal(opening.params.source, "api", JSON.stringify(opening));
@@ -131,7 +131,7 @@ test("under projectOpens \"hold\" an open waits for project.proceed, and project
   try {
     const { c } = other;
     assert.deepEqual((await c.request("subscribe", { events: ["project.*"] })).result, {});
-    const opened = c.request("project.open", { path: stage.folder }, { timeout: 60000 });
+    const opened = c.request("project.open", { path: stage.open }, { timeout: 60000 });
     const opening = await c.event("project.opening");
     assert.equal(opening.params.source, "api", JSON.stringify(opening));
     assert.equal((await c.request("project.get", {})).result.path, null);
@@ -139,7 +139,7 @@ test("under projectOpens \"hold\" an open waits for project.proceed, and project
     assert.deepEqual((await opened).result, {}, "project.open");
     await c.event("project.opened");
     assert.deepEqual((await c.request("project.close", { discard: true }, { timeout: 30000 })).result, {});
-    const again = c.request("project.open", { path: stage.folder }, { timeout: 60000 });
+    const again = c.request("project.open", { path: stage.open }, { timeout: 60000 });
     await c.event("project.opening");
     assert.deepEqual((await c.request("project.cancel", {})).result, {});
     const r = await again;

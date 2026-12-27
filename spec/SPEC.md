@@ -641,6 +641,14 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 | `editor.revealed` | `{file, line}` an open's reveal ended |
 | `editor.tabsChanged` | `{}` |
 
+**The text's version** is the file's own: the `version` of `editor.text`, `editor.changed` and
+`editor.editAcknowledged`, the answer of `editor.replace`, `editor.setText` and `editor.undoTo`,
+and the param of `editor.undoTo`. Each edit of the file gives a version that file has not had,
+and two texts of the file with the same version are the same text. `editor.undoTo` puts back the
+text the file had at that version, and the file's version is that version again; a version the
+file has not had is `invalidParams`. `editor.get`'s `version` is the view's (section 4), and
+`wait.change` on `editor.text` counts a change of any file's text.
+
 ### 5.9 `problems`, `compile`, `compiler`
 
 ```

@@ -15,7 +15,7 @@ let main = null;
 
 before(async () => {
   stage = stageProject();
-  run = await readyIde({}, { project: stage.folder });
+  run = await readyIde({}, { project: stage.open });
   if (!lacks(run.hello, "project.get", "project.files", "editor.open").length) {
     await loadedProject(run.c);
     main = await mainPath(run.c);

@@ -1101,7 +1101,7 @@ there holds the library's version (`IaLibraryVersion`), apart from the protocol'
 ## 13. Decisions for the owner
 
 Each with the recommendation above. **All taken on 2026-12-25 as recommended, except 4, 7, 9
-and 14, changed as each says; the owner took 21, added later the same day, and 20, with changes, on 2026-12-26, and 22 to 25 on 2026-12-27** (recorded in this repository's `WIP.md`, "Decisions"). The
+and 14, changed as each says; the owner took 21, added later the same day, and 20, with changes, on 2026-12-26, and 22 to 26 on 2026-12-27** (recorded in this repository's `WIP.md`, "Decisions"). The
 ones marked **asks the launcher session** need that session's work and so the owner's word to it
 (any change to tblaunch is made by that session, never by us).
 
@@ -1211,6 +1211,14 @@ ones marked **asks the launcher session** need that session's work and so the ow
     reach all of them. The caret becomes an element (role `caret`). A `ui` frame breaks the
     condition unless its changed area lies wholly within excepted elements. Captures take no
     `except`.
+26. **The text's version is the file's own** (`SPEC.md` section 5.8): `editor.text`,
+    `editor.changed`, `editor.editAcknowledged`, the answers of `editor.replace`,
+    `editor.setText` and `editor.undoTo`, and `editor.undoTo`'s param carry the version of that
+    file's text, not a view's version. **Taken (owner, 2026-12-27).** `editor.undoTo` needs a
+    version that names one text of one file, as an editor's own version id does, and goes back
+    to it; a view's version grows on every change of any file and could not. The view versions
+    stay for `editor.get` and for `wait.change`, which counts a change of any file's text under
+    `editor.text`.
 
 ## 14. Open questions, for the lead and for Wayne
 

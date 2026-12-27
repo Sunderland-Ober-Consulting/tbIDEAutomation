@@ -53,6 +53,22 @@
       ]
     },
     {
+      "name": "fixture",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "pack",
+        "test\\conformance\\fixture\\ConformanceDemo",
+        "{jobdir}\\ConformanceDemo.twinproj"
+      ]
+    },
+    {
       "name": "standin-32",
       "plain": true,
       "cwd": "..",

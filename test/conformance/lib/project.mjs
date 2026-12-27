@@ -1,8 +1,9 @@
 // The project the cases of sections 5.7 and 5.8 open: fixture/ConformanceDemo, a project folder as
 // tblaunch unpacks one (Settings and Sources\Main.twin), copied into the temp folder for each IDE,
-// so that a save never writes into the repository.
+// so that a save never writes into the repository. When TBIA_PROJECT_FILE names that project packed
+// into a file (run.mjs --project-file), the copy is of the file, and the IDE is given it instead.
 
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,15 +15,22 @@ const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "f
 // The project's name, as its Settings give it.
 export const PROJECT_NAME = "ConformanceDemo";
 
-// A copy of the fixture: {folder, main, remove}, where `main` is Main.twin's text on disk.
+// A copy of the project: {open, main, remove}, where `open` is what the IDE is given, the folder or
+// the packed file, and `main` Main.twin's text in the fixture.
 export function stageProject() {
   const parent = mkdtempSync(path.join(tmpdir(), "tbia-project-"));
-  const folder = path.join(parent, PROJECT_NAME);
-  cpSync(fixture, folder, { recursive: true });
+  let open = path.join(parent, PROJECT_NAME);
+  const packed = process.env.TBIA_PROJECT_FILE;
+  if (packed) {
+    open += path.extname(packed);
+    copyFileSync(packed, open);
+  } else {
+    cpSync(fixture, open, { recursive: true });
+  }
   return {
-    folder,
+    open,
     parent,
-    main: readFileSync(path.join(folder, "Sources", "Main.twin"), "utf8"),
+    main: readFileSync(path.join(fixture, "Sources", "Main.twin"), "utf8"),
     remove: () => rmSync(parent, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
   };
 }
