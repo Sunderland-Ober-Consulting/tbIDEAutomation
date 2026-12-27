@@ -5,8 +5,9 @@
 ' stand-in reads it whole when it opens it, holds every file's text in memory, and writes the
 ' texts back on a save. Its file paths are /<project.name>/Sources/<file>. It draws nothing: the
 ' explorer's rows and the tabs have bounds of a fixed layout, a row 20 px high from y 40, a tab
-' 100 px wide from x 200. It has no compiler: every edit is acknowledged at once, and the
-' language requests answer nothing found.
+' 100 px wide from x 200. Every edit is acknowledged at once, and the language requests answer
+' nothing found. Its compiler (Compiler.twin) compiles the texts held here once the project opens
+' and after each edit.
 
 ' A file of the project, as the stand-in holds it.
 [COMCreatable(False)]
@@ -28,6 +29,7 @@ Class StandinWork
     Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path As LongPtr) As Long
 
     Public Server As IaServer
+    Public Compiler As StandinCompiler
 
     ' The project: its folder as the client gave it ("" when none is open), its name and id.
     Private mPath As String
@@ -82,12 +84,17 @@ Class StandinWork
         s.Loaded = Len(mPath) > 0
         s.Dirty = mDirty
         s.TraceMode = mTrace
-        #If Win64 Then
-            s.Target = "win64"
-        #Else
-            s.Target = "win32"
-        #End If
+        s.Target = Compiler.Target
         Return s
+    End Function
+
+    Public Property Get Loaded() As Boolean
+        Return Len(mPath) > 0
+    End Property
+
+    ' The project's sources, as StandinFile, for the compiler.
+    Public Function SourceFiles() As Collection
+        Return mFiles
     End Function
 
     Public Function Settings() As IaValue
@@ -238,6 +245,7 @@ Class StandinWork
         End If
         Server.Changed "explorer.get"
         Server.Projects.Opened mPath
+        Compiler.Due
         If Not op Is Nothing Then op.Complete
     End Sub
 
@@ -324,6 +332,7 @@ Class StandinWork
         Server.Changed "explorer.get"
         Server.Changed "editor.get"
         If hadTabs Then Server.Editors.TabsChanged
+        Compiler.Cleared
         Server.Projects.Closed old
         Return True
     End Function
@@ -772,6 +781,7 @@ Class StandinWork
         End If
         Server.Editors.Changed f.IdePath, f.Version
         Server.Editors.Acknowledged f.IdePath, f.Version
+        Compiler.Due
         If Not wasDirty And HandleOf(f.IdePath) <> 0 Then Server.Editors.TabsChanged
     End Sub
 

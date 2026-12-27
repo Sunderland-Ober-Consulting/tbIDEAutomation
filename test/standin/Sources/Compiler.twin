@@ -1,0 +1,398 @@
+' The stand-in's compiler (SPEC.md section 5.9), behind StandinBackend's IaCompilerModel.
+'
+' It has no process of its own: every pid is null, as for a compiler the client provides. It
+' compiles the project StandinWork holds in memory, in two steps of the stand-in's main loop:
+' compile.started on one Pump, compile.ended on the next, so that compiler.get says "compiling"
+' in between. A compile is due once a project opens, after each edit, after a restart and after a
+' change of target. An edit during a compile makes another compile due after it.
+'
+' Its rules, line by line, outside comments:
+'
+'   error (1), SI0001   Call <name>, where no Sub or Function of the project is named <name>
+'   hint (4), SI0100    Dim <name>, a declarator with no As
+'
+' The target "nocompile" is Safe Mode: the stand-in compiles nothing, compiler.get says
+' "safeMode", the compiler condition never holds, and compiler.restart is compilerDown. Its
+' services badge is always operational, and it has no licence and no add-ins.
+
+[COMCreatable(False)]
+Class StandinCompiler
+    Public Server As IaServer
+    Public Work As StandinWork
+
+    ' The time after a compile.ended before the compiler condition holds (SPEC.md section 6).
+    Private Const SETTLE_MS As Double = 300
+
+    Private mClock As IaClock
+    ' "win32", "win64" or "nocompile".
+    Private mTarget As String
+    ' The sequence number of the latest compile.started, 0 before any since the last restart.
+    Private mSeq As Long
+    Private mDue As Boolean
+    Private mCompiling As Boolean
+    Private mStartedMs As Double
+    ' When the latest compile ended: the compiler condition holds SETTLE_MS after.
+    Private mEndedMs As Double
+    ' The rows of the latest compile, every one of them, as IaProblem, and their counts.
+    Private mRows As New Collection
+    Private mCounts As New IaProblemCounts
+    Private mRowsSeq As Long
+    ' {seq, counts, ms} of the latest compile.ended; Nothing before any.
+    Private mLast As IaValue
+    Private mHints As Boolean
+    Private mInfos As Boolean
+    ' restart and setTarget, answered once the next compile has ended.
+    Private mOps As New Collection
+
+    Private Sub Class_Initialize()
+        Set mClock = New IaSystemClock
+        #If Win64 Then
+            mTarget = "win64"
+        #Else
+            mTarget = "win32"
+        #End If
+        mHints = True
+        mInfos = True
+    End Sub
+
+    Public Property Get Target() As String
+        Return mTarget
+    End Property
+
+    ' The project's sources changed, or it opened: a compile is due.
+    Public Sub Due()
+        mDue = True
+    End Sub
+
+    ' The project closed: no rows, and nothing due.
+    Public Sub Cleared()
+        mDue = False
+        If mRows.Count = 0 Then Exit Sub
+        Set mRows = New Collection
+        Set mCounts = New IaProblemCounts
+        Server.Changed "problems.get"
+    End Sub
+
+    ' A step of the main loop: ends a compile in flight, or starts one that is due.
+    Public Sub Pump()
+        If mCompiling Then
+            EndCompile
+            Exit Sub
+        End If
+        If Not mDue Then Exit Sub
+        mDue = False
+        If mTarget = "nocompile" Or Not Work.Loaded Then
+            CompleteOps
+            Exit Sub
+        End If
+        mSeq = mSeq + 1
+        mCompiling = True
+        mStartedMs = mClock.NowMs()
+        Server.Changed "compiler.get"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "seq", IaJson.NewInt(mSeq)
+        p.SetMember "pid", IaJson.NewNull()
+        Server.Emit "compile.started", p
+    End Sub
+
+    Private Sub EndCompile()
+        mCompiling = False
+        Dim files As IaValue = IaJson.NewArray()
+        Set mRows = Check(files)
+        Set mCounts = New IaProblemCounts
+        Dim rows As IaValue = IaJson.NewArray()
+        Dim pr As IaProblem
+        For Each pr In mRows
+            Select Case pr.Severity
+                Case 1: mCounts.Errors = mCounts.Errors + 1
+                Case 2: mCounts.Warnings = mCounts.Warnings + 1
+                Case 3: mCounts.Infos = mCounts.Infos + 1
+                Case Else: mCounts.Hints = mCounts.Hints + 1
+            End Select
+            rows.AddItem pr.ToJson()
+        Next
+        mRowsSeq = mSeq
+        mEndedMs = mClock.NowMs()
+        Dim ms As Long = CLng(mEndedMs - mStartedMs)
+        Set mLast = IaJson.NewObject()
+        mLast.SetMember "seq", IaJson.NewInt(mSeq)
+        mLast.SetMember "counts", mCounts.ToJson()
+        mLast.SetMember "ms", IaJson.NewInt(ms)
+        Server.Changed "problems.get"
+        Server.Changed "compiler.get"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "seq", IaJson.NewInt(mSeq)
+        p.SetMember "pid", IaJson.NewNull()
+        p.SetMember "counts", mCounts.ToJson()
+        p.SetMember "rows", rows
+        p.SetMember "ms", IaJson.NewInt(ms)
+        p.SetMember "files", files
+        Server.Emit "compile.ended", p
+        If Not mDue Then CompleteOps
+    End Sub
+
+    Private Sub CompleteOps()
+        Dim ops As Collection = mOps
+        Set mOps = New Collection
+        Dim op As IaOperation
+        For Each op In ops
+            If Not op.Finished Then
+                op.Pid = 0
+                op.Complete
+            End If
+        Next
+    End Sub
+
+    ' ---- IaCompilerModel ----------------------------------------------------------------------
+
+    Public Function Problems() As Collection
+        Dim c As New Collection
+        Dim pr As IaProblem
+        For Each pr In mRows
+            Select Case pr.Severity
+                Case 3: If mInfos Then c.Add pr
+                Case 4: If mHints Then c.Add pr
+                Case Else: c.Add pr
+            End Select
+        Next
+        Return c
+    End Function
+
+    Public Function ProblemCounts() As IaProblemCounts
+        Return mCounts
+    End Function
+
+    Public Function ProblemsSeq() As Long
+        Return mRowsSeq
+    End Function
+
+    Public Function ShowsHints() As Boolean
+        Return mHints
+    End Function
+
+    Public Function ShowsInfos() As Boolean
+        Return mInfos
+    End Function
+
+    Public Sub SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
+        If hints = mHints And infos = mInfos Then Exit Sub
+        mHints = hints
+        mInfos = infos
+        Server.Changed "problems.get"
+    End Sub
+
+    Public Function CompilerState() As String
+        If mTarget = "nocompile" Then Return "safeMode"
+        If mCompiling Then Return "compiling"
+        Return "idle"
+    End Function
+
+    Public Function CompilerArch() As String
+        If mTarget <> "nocompile" Then Return mTarget
+        #If Win64 Then
+            Return "win64"
+        #Else
+            Return "win32"
+        #End If
+    End Function
+
+    Public Sub Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+        text = "OPERATIONAL"
+        state = "operational"
+        tooltip = "the stand-in's compiler needs no services"
+    End Sub
+
+    Public Function LastCompile() As IaValue
+        Return mLast
+    End Function
+
+    ' The compiler condition: never in Safe Mode; else from SETTLE_MS after the latest compile,
+    ' when none is due or in flight and no restart waits.
+    Public Function IdleSince() As Double
+        If mTarget = "nocompile" Then Return iaHeldNever
+        If mCompiling Or mDue Or mOps.Count > 0 Then Return iaHeldNot
+        If mLast Is Nothing Then Return 0
+        Return mEndedMs + SETTLE_MS
+    End Function
+
+    Public Sub RestartCompiler(ByVal op As IaOperation)
+        If mTarget = "nocompile" Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IaJson.NewString("safeMode")
+            op.Fail IaWire.ErrCompilerDown, "the stand-in's compiler is in Safe Mode", d
+            Exit Sub
+        End If
+        ' a new process: its compiles count from 1, and one in flight never ends
+        mCompiling = False
+        mSeq = 0
+        Set mLast = Nothing
+        Server.Changed "compiler.get"
+        mOps.Add op
+        mDue = True
+    End Sub
+
+    Public Sub SetTarget(ByVal newTarget As String, ByVal op As IaOperation)
+        If newTarget <> mTarget Then
+            mTarget = newTarget
+            mCompiling = False
+            mSeq = 0
+            Set mLast = Nothing
+            If newTarget = "nocompile" Then Cleared
+            Server.Changed "compiler.get"
+            Server.Changed "project.get"
+        End If
+        mOps.Add op
+        mDue = True
+    End Sub
+
+    ' ---- the rules ----------------------------------------------------------------------------
+
+    ' The rows of every source of the project, by file and line; files gets the files' paths.
+    Private Function Check(ByVal files As IaValue) As Collection
+        Dim rows As New Collection
+        Dim sources As Collection = Work.SourceFiles()
+        Dim names As New Collection
+        Dim f As StandinFile
+        Dim lines() As String
+        Dim i As Long
+        Dim nm As String
+        For Each f In sources
+            files.AddItem IaJson.NewString(f.IdePath)
+            lines = Split(f.Text, vbLf)
+            For i = 0 To UBound(lines)
+                nm = Declared(Code(lines(i)))
+                If Len(nm) > 0 Then
+                    On Error Resume Next
+                    names.Add nm, LCase$(nm)
+                    On Error GoTo 0
+                End If
+            Next
+        Next
+        Dim s As String
+        Dim col As Long
+        For Each f In sources
+            lines = Split(f.Text, vbLf)
+            For i = 0 To UBound(lines)
+                s = Code(lines(i))
+                If FirstWord(s, "Call", col) Then
+                    nm = Identifier(s, col)
+                    If Len(nm) > 0 And Not Has(names, nm) Then
+                        rows.Add Row(1, "SI0001", "'" & nm & "' is not defined", f.IdePath, i + 1, col)
+                    End If
+                ElseIf FirstWord(s, "Dim", col) Then
+                    AddUntyped rows, s, col, f.IdePath, i + 1
+                End If
+            Next
+        Next
+        Return rows
+    End Function
+
+    ' A hint for each declarator of a Dim from col that has no As.
+    Private Sub AddUntyped(ByVal rows As Collection, ByVal s As String, ByVal col As Long, ByVal file As String, ByVal line As Long)
+        Dim at As Long = col
+        Dim stop_ As Long
+        Dim part As String
+        Dim nm As String
+        Dim lead As Long
+        Do While at <= Len(s)
+            stop_ = InStr(at, s, ",")
+            If stop_ = 0 Then stop_ = Len(s) + 1
+            part = VBA.Mid$(s, at, stop_ - at)
+            lead = Len(part) - Len(LTrim$(part))
+            nm = Identifier(s, at + lead)
+            If Len(nm) > 0 And InStr(1, " " & part & " ", " As ", vbTextCompare) = 0 Then
+                rows.Add Row(4, "SI0100", "'" & nm & "' is implicitly Variant", file, line, at + lead)
+            End If
+            at = stop_ + 1
+        Loop
+    End Sub
+
+    Private Function Row(ByVal severity As Long, ByVal code As String, ByVal message As String, ByVal file As String, _
+            ByVal line As Long, ByVal column As Long) As IaProblem
+        Dim p As New IaProblem
+        p.Severity = severity
+        p.Code = code
+        p.Message = message
+        p.File = file
+        p.Line = line
+        p.Column = column
+        Return p
+    End Function
+
+    ' The line without its CR and without a comment: what follows a ' outside a string.
+    Private Function Code(ByVal s As String) As String
+        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
+        Dim inString As Boolean
+        Dim i As Long
+        Dim ch As String
+        For i = 1 To Len(s)
+            ch = VBA.Mid$(s, i, 1)
+            If ch = """" Then
+                inString = Not inString
+            ElseIf ch = "'" And Not inString Then
+                Return Left$(s, i - 1)
+            End If
+        Next
+        Return s
+    End Function
+
+    ' The name of the Sub or Function the line declares; "" for none.
+    Private Function Declared(ByVal s As String) As String
+        Dim col As Long = 1
+        Dim w As String
+        Do
+            w = Identifier(s, Skip(s, col))
+            Select Case LCase$(w)
+                Case "public", "private", "friend", "static"
+                    col = Skip(s, col) + Len(w)
+                Case "sub", "function"
+                    Return Identifier(s, Skip(s, Skip(s, col) + Len(w)))
+                Case Else
+                    Return ""
+            End Select
+        Loop
+    End Function
+
+    ' Whether the line's first word is word; col gets where what follows it begins.
+    Private Function FirstWord(ByVal s As String, ByVal word As String, ByRef col As Long) As Boolean
+        Dim at As Long = Skip(s, 1)
+        If StrComp(Identifier(s, at), word, vbTextCompare) <> 0 Then Return False
+        col = Skip(s, at + Len(word))
+        Return True
+    End Function
+
+    ' The first column from col that is not a space or a tab.
+    Private Function Skip(ByVal s As String, ByVal col As Long) As Long
+        Do While col <= Len(s)
+            Select Case VBA.Mid$(s, col, 1)
+                Case " ", vbTab
+                    col = col + 1
+                Case Else
+                    Exit Do
+            End Select
+        Loop
+        Return col
+    End Function
+
+    ' The identifier that begins at col: letters, digits and _, not beginning with a digit.
+    Private Function Identifier(ByVal s As String, ByVal col As Long) As String
+        Dim i As Long = col
+        Dim ch As String
+        Do While i <= Len(s)
+            ch = VBA.Mid$(s, i, 1)
+            If ch Like "[A-Za-z_]" Or (i > col And ch Like "[0-9]") Then
+                i = i + 1
+            Else
+                Exit Do
+            End If
+        Loop
+        Return VBA.Mid$(s, col, i - col)
+    End Function
+
+    Private Function Has(ByVal names As Collection, ByVal nm As String) As Boolean
+        On Error Resume Next
+        Dim v As Variant = names(LCase$(nm))
+        Has = Err.Number = 0
+        On Error GoTo 0
+    End Function
+End Class

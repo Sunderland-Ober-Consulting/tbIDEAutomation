@@ -1,7 +1,8 @@
 ' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
 ' that serves the lifecycle of section 3, the registry tree (section 3.3, through the library's
-' IaRegistry), and a project and an editor (sections 5.7 and 5.8, Work.twin). It has no window. The conformance suite
-' (test/conformance) runs against it to test itself, as it runs against an IDE.
+' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
+' compiler views over a compiler of its own (section 5.9, Compiler.twin). It has no window. The
+' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
 '
@@ -26,6 +27,9 @@ Module Standin
         Dim server As IaServer = New IaServer(backend, host)
         Set backend.Registry.Server = server
         Set backend.Work.Server = server
+        Set backend.Compiler.Server = server
+        Set backend.Work.Compiler = backend.Compiler
+        Set backend.Compiler.Work = backend.Work
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -37,6 +41,7 @@ Module Standin
                 server.SignalReady backend.ReadyParams()
                 backend.Work.StartOpen project
             End If
+            backend.Compiler.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -95,11 +100,12 @@ Module Standin
 End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
-' connection.
+' connection; the project, the editor and the compiler, by Work and Compiler.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
     Implements IaEditorModel
+    Implements IaCompilerModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -110,6 +116,7 @@ Class StandinBackend
     Public EndedCode As Long
     Public Registry As New IaRegistry
     Public Work As New StandinWork
+    Public Compiler As New StandinCompiler
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -151,6 +158,9 @@ Class StandinBackend
         Registry.AddCapabilities a
         ' the stand-in has no copy or paste of its own: the library's store is its clipboard
         a.AddItem IaJson.NewString("clipboard.private")
+        ' its compiler raises the compile events itself, with no compiler link
+        a.AddItem IaJson.NewString("compile.started")
+        a.AddItem IaJson.NewString("compile.ended")
         Return a
     End Function
 
@@ -179,7 +189,7 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project and the editor alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor and the compiler alone"
     End Sub
 
     ' ---- IaProjectModel, by Work ----
@@ -381,6 +391,73 @@ Class StandinBackend
         Work.Language place, op
     End Sub
 
+    ' ---- IaCompilerModel, by Compiler ----
+
+    Private Function IaCompilerModel_Problems() As Collection
+        Return Compiler.Problems()
+    End Function
+
+    Private Function IaCompilerModel_ProblemCounts() As IaProblemCounts
+        Return Compiler.ProblemCounts()
+    End Function
+
+    Private Function IaCompilerModel_ProblemsSeq() As Long
+        Return Compiler.ProblemsSeq()
+    End Function
+
+    Private Function IaCompilerModel_ShowsHints() As Boolean
+        Return Compiler.ShowsHints()
+    End Function
+
+    Private Function IaCompilerModel_ShowsInfos() As Boolean
+        Return Compiler.ShowsInfos()
+    End Function
+
+    Private Sub IaCompilerModel_SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
+        Compiler.SetProblemFilters hints, infos
+    End Sub
+
+    Private Function IaCompilerModel_CompilerState() As String
+        Return Compiler.CompilerState()
+    End Function
+
+    Private Function IaCompilerModel_CompilerPid() As Long
+        Return 0
+    End Function
+
+    Private Function IaCompilerModel_CompilerArch() As String
+        Return Compiler.CompilerArch()
+    End Function
+
+    Private Sub IaCompilerModel_Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+        Compiler.Services text, state, tooltip
+    End Sub
+
+    Private Function IaCompilerModel_LicenceSet(ByRef edition As String) As Boolean
+        edition = ""
+        Return False
+    End Function
+
+    Private Function IaCompilerModel_Addins() As Collection
+        Return New Collection
+    End Function
+
+    Private Function IaCompilerModel_AddinsRoot() As String
+        Return ""
+    End Function
+
+    Private Function IaCompilerModel_LastCompile() As IaValue
+        Return Compiler.LastCompile()
+    End Function
+
+    Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
+        Compiler.RestartCompiler op
+    End Sub
+
+    Private Sub IaCompilerModel_SetTarget(ByVal target As String, ByVal op As IaOperation)
+        Compiler.SetTarget target, op
+    End Sub
+
     Private Function IaIdeBackend_State() As IaValue
         Dim s As IaValue = IaJson.NewObject()
         s.SetMember "ready", IaJson.NewBool(mReady)
@@ -388,6 +465,7 @@ Class StandinBackend
     End Function
 
     Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        If condition = "compiler" Then Return Compiler.IdleSince()
         Return 0
     End Function
 
