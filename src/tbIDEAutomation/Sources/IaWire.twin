@@ -69,6 +69,10 @@ Module IaWire
 
     ' SPEC.md section 2.1.
     [MustBeQualified]
+    Public Property Get ErrBadLine() As String
+        Return "badLine"
+    End Property
+    [MustBeQualified]
     Public Property Get ErrInvalidParams() As String
         Return "invalidParams"
     End Property
@@ -182,6 +186,8 @@ Module IaWire
         End If
         Dim id As IaValue = v.Member("id")
         If Not id Is Nothing Then
+            ' null is badLine's id (SPEC.md section 2), never a request's
+            If id.Kind = iaNull Then Return Bad(req, "id", "id must not be null")
             Set req.Id = id
             req.HasId = True
         End If
@@ -206,6 +212,13 @@ Module IaWire
         req.ProblemMember = member
         req.Message = message
         Return iaLineBadRequest
+    End Function
+
+    ' The answer to a line that is not a JSON object, or is over the limit: the connection's
+    ' last answer (SPEC.md section 2).
+    [MustBeQualified]
+    Public Function BadLineAnswer(ByVal message As String) As String
+        Return ErrorLine(IaJson.NewNull(), ErrBadLine, message)
     End Function
 
     ' The answer to a bad request, as ReadRequest described it.

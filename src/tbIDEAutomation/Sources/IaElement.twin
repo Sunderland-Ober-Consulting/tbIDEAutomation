@@ -431,6 +431,36 @@ Class IaElements
         End Select
     End Sub
 
+    ' The elements a wait's except names (SPEC.md section 5.15): every match of each selector,
+    ' as element.find {all: true} takes them; a selector whose within is gone matches nothing.
+    Friend Function Excepted(ByVal selectors As Collection) As Collection
+        Dim r As New Collection
+        Dim sel As IaSelector
+        Dim n As IaNode
+        Dim gone As Boolean
+        For Each sel In selectors
+            For Each n In sel.Order(Search(sel, gone))
+                r.Add n
+            Next
+        Next
+        Return r
+    End Function
+
+    ' Whether the element is one of the nodes, or inside one of them.
+    Friend Function IsInside(ByVal handle As Long, ByVal nodes As Collection) As Boolean
+        Dim n As IaNode
+        Dim h As Long = handle
+        Dim steps As Long
+        Do While h <> 0 And steps < 100000
+            For Each n In nodes
+                If n.Handle = h Then Return True
+            Next
+            h = mTree.Parent(h)
+            steps = steps + 1
+        Loop
+        Return False
+    End Function
+
     ' The matches of the selector in tree order, before Order and Pick. gone is set when
     ' within names an element that has been destroyed; there are no matches then.
     Friend Function Search(ByVal sel As IaSelector, ByRef gone As Boolean) As Collection
@@ -780,7 +810,7 @@ Module IaModel
         Dim r As Variant
         For Each r In Split("window panel toolbar button menuBar menu menuItem tab tabStrip list listItem tree " & _
                 "treeItem editor textBox checkBox comboBox dialog statusBar statusField splitter scrollBar " & _
-                "tooltip toolWindow designer designerControl webContent image label custom", " ")
+                "tooltip toolWindow designer designerControl webContent image label caret custom", " ")
             If StrComp(r, name, vbBinaryCompare) = 0 Then Return True
         Next
         Return False

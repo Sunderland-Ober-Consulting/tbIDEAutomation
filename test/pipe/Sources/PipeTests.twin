@@ -477,18 +477,56 @@ Module PipeTests
     End Sub
 
     ' A line that is not one JSON object ends the connection: the worker answers no ide.get
-    ' after it, though the server has not read it yet, and the server ends the connection when
-    ' it does.
+    ' after it, though the server has not read it yet, and the server answers it badLine and
+    ' ends the connection when it does.
     Public Sub Held_NothingIsAnsweredAfterALineThatIsNotAnObject()
+        BadLineEndsTheConnection "[{""id"":1,""method"":""ide.get""}]"
+    End Sub
+
+    ' The worker checks the whole line, as the server's parser does: a line whose braces balance
+    ' but which is not JSON is seen as bad before the server reads it.
+    Public Sub Held_TheWorkerChecksTheWholeLine()
+        Dim bad As Variant = Array("{""id"":}", "{""id"":01}", "{""id"":1.}", "{""id"":-}", "{""id"":1e}", _
+            "{""id"":""\q""}", "{""id"":""\u12G4""}", "{""id"":tru}", "{""id"":nul}", "{""id"":[1}", _
+            "{""id"":1,}", "{""id"":1}x", "{""id"" 1}", "{,}", "  ", "{""id"":[1,]}", _
+            "{""id"":""a" & Chr$(9) & "b""}", "{""x"":" & String$(513, "[") & String$(513, "]") & "}", _
+            "{""id"":2,""params"":{""x"":" & String$(512, "[") & String$(512, "]") & "}}")
+        Dim b As Variant
+        For Each b In bad
+            BadLineEndsTheConnection b
+        Next
+    End Sub
+
+    ' What the parser takes, the worker takes too: ide.get is still answered after it.
+    Public Sub Held_TheWorkerTakesEveryJsonLine()
         Dim backend As New FakeBackend
         Dim client As PipeClient
         Dim host As IaPipeHost = PipeKit.Ready(backend, client)
         Dim line As String
-        client.SendRaw IaUtf8.Encode("[{""id"":1,""method"":""ide.get""}]" & vbLf & "{""id"":2,""method"":""ide.get""}" & vbLf)
-        Check.IsFalse client.ReadLine(Nothing, 500, line), "the worker answered after the line: " & line
-        Check.AreEqual CLng(iaPipeEnded), CLng(PipeKit.PumpUntil(host, iaPipeEnded, 3000))
-        Check.AreEqual 1&, backend.EndedCount
-        Check.AreEqual 1&, backend.EndedCode
+        client.Send "{""id"":1,""method"":""ide.get"",""params"":{""x"":[-0.5e+3,0,1E9,true,false,null,""\u00e9\"" \/\b\f\n\r\t"",{},[]]}}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line), "no answer to the line of every kind of value"
+        Check.AreEqual "1", Kit.Field(line, "id")
+        ' params is depth 1 and x depth 2, so the innermost of 511 is at IaParser's limit, 512
+        client.Send "{""id"":2,""method"":""ide.get"",""params"":{""x"":" & String$(511, "[") & String$(511, "]") & "}}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line), "no answer to the line nested 512 deep"
+        Check.AreEqual "2", Kit.Field(line, "id")
+        host.Shutdown
+    End Sub
+
+    Private Sub BadLineEndsTheConnection(ByVal bad As String)
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.SendRaw IaUtf8.Encode(bad & vbLf & "{""id"":2,""method"":""ide.get""}" & vbLf)
+        Check.IsFalse client.ReadLine(Nothing, 300, line), "the worker answered after " & bad & ": " & line
+        Check.AreEqual CLng(iaPipeEnded), CLng(PipeKit.PumpUntil(host, iaPipeEnded, 3000)), bad
+        Check.IsTrue client.ReadLine(Nothing, 3000, line), "no badLine for " & bad
+        Check.AreEqual "null", Kit.Field(line, "id"), bad
+        Check.AreEqual "badLine", Kit.ErrorCode(line), bad
+        Check.IsFalse client.ReadLine(Nothing, 300, line), "an answer after badLine for " & bad & ": " & line
+        Check.AreEqual 1&, backend.EndedCount, bad
+        Check.AreEqual 1&, backend.EndedCode, bad
         host.Shutdown
     End Sub
 

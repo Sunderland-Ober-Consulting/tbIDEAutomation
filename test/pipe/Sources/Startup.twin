@@ -22,6 +22,8 @@ Module Startup
             "Held_TheBackendsLateAnswerIsDropped", _
             "Held_TwoLinesInOneWriteAreTwoRequests", _
             "Held_NothingIsAnsweredAfterALineThatIsNotAnObject", _
+            "Held_TheWorkerChecksTheWholeLine", _
+            "Held_TheWorkerTakesEveryJsonLine", _
             "Held_AWaitAnswersItsOwnResultAtItsTimeout", _
             "Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway", _
             "Native_TheHostsPumpTakesTheAnswer", _
@@ -54,6 +56,8 @@ Module Startup
             Case "Held_TheBackendsLateAnswerIsDropped": PipeTests.Held_TheBackendsLateAnswerIsDropped
             Case "Held_TwoLinesInOneWriteAreTwoRequests": PipeTests.Held_TwoLinesInOneWriteAreTwoRequests
             Case "Held_NothingIsAnsweredAfterALineThatIsNotAnObject": PipeTests.Held_NothingIsAnsweredAfterALineThatIsNotAnObject
+            Case "Held_TheWorkerChecksTheWholeLine": PipeTests.Held_TheWorkerChecksTheWholeLine
+            Case "Held_TheWorkerTakesEveryJsonLine": PipeTests.Held_TheWorkerTakesEveryJsonLine
             Case "Held_AWaitAnswersItsOwnResultAtItsTimeout": PipeTests.Held_AWaitAnswersItsOwnResultAtItsTimeout
             Case "Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway": PipeTests.Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway
             Case "Native_TheHostsPumpTakesTheAnswer": PipeTests.Native_TheHostsPumpTakesTheAnswer
@@ -82,9 +86,9 @@ Module Check
         If value Then Err.Raise vbObjectError + 1, "Check", "expected false " & what
     End Sub
 
-    Public Sub AreEqual(ByVal expected As Variant, ByVal actual As Variant)
+    Public Sub AreEqual(ByVal expected As Variant, ByVal actual As Variant, Optional ByVal what As String = "")
         If VarType(expected) <> VarType(actual) Or expected <> actual Then
-            Err.Raise vbObjectError + 1, "Check", "expected " & expected & ", got " & actual
+            Err.Raise vbObjectError + 1, "Check", "expected " & expected & ", got " & actual & IIf(Len(what) > 0, " (" & what & ")", "")
         End If
     End Sub
 End Module

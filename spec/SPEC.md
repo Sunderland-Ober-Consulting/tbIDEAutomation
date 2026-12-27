@@ -817,7 +817,7 @@ Moving and sizing a control, the context menus and the toolbox are operated by `
 | request | result |
 |---|---|
 | `wait.idle {for?: Condition[], quietMs?: int, except?: Selector[], timeout?}` | `{ idle: boolean, frame: int, pending: Condition[] }` |
-| `wait.change {view: string, from: Version, quietMs?: int, except?: Selector[], timeout?}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long; with `except`, a change that alters only what the excepted elements show is not counted |
+| `wait.change {view: string, from: Version, quietMs?: int, except?: Selector[], timeout?}` | `{ version, changed: boolean }`: returns when the view's version differs from `from`, or (with `quietMs`) once it has not changed for that long; with `except`, a change that alters only what the excepted elements show is not counted, and `changed` says whether a counted change came or the version already differed from `from` when the wait began |
 | `wait.event {event: string, timeout?}` | `{ event, params } | { timedOut: true }` |
 | `wait.frames {count: int, timeout?}` | `{ frame }` after `count` frames presented |
 

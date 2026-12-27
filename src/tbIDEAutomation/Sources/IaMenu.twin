@@ -212,6 +212,29 @@ Module IaMenuWire
         c.Fail IaWire.ErrInvalidParams, message, d
     End Sub
 
+    ' A menu name as a path compares it (SPEC.md section 5.4): each mnemonic marker removed, a
+    ' single & dropped and && kept as one &, then the white space at both ends, then lower case.
+    [MustBeQualified]
+    Public Function PathName(ByVal text As String) As String
+        Dim out As String
+        Dim i As Long = 1
+        Dim n As Long = Len(text)
+        Dim c As String
+        Do While i <= n
+            c = Mid$(text, i, 1)
+            If c = "&" Then
+                If i < n And Mid$(text, i + 1, 1) = "&" Then
+                    out = out & "&"
+                    i = i + 1
+                End If
+            Else
+                out = out & c
+            End If
+            i = i + 1
+        Loop
+        Return LCase$(Trim$(out))
+    End Function
+
     [MustBeQualified]
     Public Function ItemsJson(ByVal items As Collection) As IaValue
         Dim a As IaValue = IaJson.NewArray()
@@ -464,13 +487,13 @@ Class IaMenus
         mInput.Drive steps, Me
     End Sub
 
-    ' The item whose text, with the white space at both ends removed, is the name; never a
-    ' separator.
+    ' The item whose text is the name, as IaMenuWire.PathName compares them; never a separator.
     Private Function Find(ByVal shown As Collection, ByVal name As String) As IaMenuItem
+        Dim want As String = IaMenuWire.PathName(name)
         Dim it As IaMenuItem
         For Each it In shown
             If Not it.Separator Then
-                If StrComp(Trim$(it.Text), name, vbBinaryCompare) = 0 Then Return it
+                If StrComp(IaMenuWire.PathName(it.Text), want, vbBinaryCompare) = 0 Then Return it
             End If
         Next
         Return Nothing

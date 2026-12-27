@@ -185,8 +185,12 @@ End Class
 Class FakeTree
     Implements IaIdeBackend
     Implements IaElementTree
+    Implements IaIdleExcept
 
     Public Inner As New FakeBackend
+    ' What IaIdleExcept.UiIdleSince answers, and the areas it was last given.
+    Public ExceptUiSince As Double
+    Public LastAreas As Collection
     ' Raise an error from Children, as a backend that fails while the library searches.
     Public FailChildren As Boolean
     Private mRoot As Long
@@ -253,6 +257,11 @@ Class FakeTree
         Dim isObj As Boolean = IsObject(col(key))
         Has = Err.Number = 0
         Err.Clear
+    End Function
+
+    Private Function IaIdleExcept_UiIdleSince(ByVal areas As Collection) As Double
+        Set LastAreas = areas
+        Return ExceptUiSince
     End Function
 
     Private Function IaElementTree_Root() As Long

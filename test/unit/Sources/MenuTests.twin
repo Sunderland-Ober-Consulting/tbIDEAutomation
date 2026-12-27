@@ -146,6 +146,24 @@ Module MenuTests
     End Sub
 
     [TestCase]
+    Public Sub Open_NamesIgnoreCase()
+        Kit.BeginMenus
+        Request "menu.open", "{""path"":["" file "",""RECENT""]}"
+        Assert.Strict.AreEqual Lines(ClickAt("20,10"), "move 50,54"), Steps()
+        Assert.Strict.AreEqual "File | File>Recent", Kit.MenusFake.OpenText()
+    End Sub
+
+    [TestCase]
+    Public Sub PathName_DropsMnemonicsAndCase()
+        Assert.Strict.AreEqual "file", IaMenuWire.PathName("&File")
+        Assert.Strict.AreEqual "file", IaMenuWire.PathName("  F&ile ")
+        Assert.Strict.AreEqual "save & close", IaMenuWire.PathName("Save && Close")
+        Assert.Strict.AreEqual "a&b", IaMenuWire.PathName("&A&&&B")
+        Assert.Strict.AreEqual "x", IaMenuWire.PathName("x&")
+        Assert.Strict.AreEqual "", IaMenuWire.PathName("")
+    End Sub
+
+    [TestCase]
     Public Sub Open_ClosesTheMenusOpenFirst()
         Kit.BeginMenus
         Request "menu.open", "{""path"":[""File"",""Recent""]}"

@@ -20,10 +20,10 @@
 '   - ide.get is answered by the worker from the published ide view, once configure has been
 '     taken, with responsive false while the UI thread has not called Pump for a second. The view
 '     is published at each Pump, and before each line the server writes;
-'   - after a line that is not one JSON object, which ends the connection (section 2), the
-'     worker answers nothing more: the server ends the connection when it reads that line. A
-'     line that balances its braces but is not JSON inside is not seen here, and only the server
-'     ends the connection for it.
+'   - after a line that is not one JSON object, or is over MAX_LINE bytes, the worker answers
+'     nothing more: the server answers it badLine and ends the connection when it reads that line
+'     (section 2). The worker checks each line by RFC 8259's grammar as IaJson's parser does, its
+'     nesting limit included, so that it never answers a line the server would not reach.
 '
 ' A client that connects and leaves without sending a byte (a program that only looked at the
 ' pipe) is not the client: the pipe waits for the next, for what is left of the 20 s, and the
@@ -115,6 +115,8 @@ Module IaPipeWorker
     Private Const OWN_GRACE_MS As Long = 1000      ' a wait that answers its own result at its timeout
     Private Const TICK_MS As Long = 10
     Private Const DEFAULT_TIMEOUT As Long = 30000
+    Private Const MAX_LINE As Long = 67108864      ' IaLineReader.MaxLine; one byte more is the \r
+    Private Const MAX_NEST As Long = 512           ' IaParser: a value nested deeper fails
 
     Private Const ERROR_BROKEN_PIPE As Long = 109
     Private Const ERROR_NO_DATA As Long = 232
@@ -211,6 +213,17 @@ Module IaPipeWorker
     Private scTimeoutLen(0 To SLOTS - 1) As Long
     Private scTimeoutHave(0 To SLOTS - 1) As Long
     Private scTimeout(0 To SLOTS * TIMEOUT_BYTES - 1) As Byte
+    ' The line checker: where the line is in RFC 8259's grammar (a V_ state), the containers open
+    ' (1 an object, 2 an array), and within a string, a number or a literal, how far.
+    Private vState(0 To SLOTS - 1) As Long
+    Private vDepth(0 To SLOTS - 1) As Long
+    Private vStack(0 To SLOTS * (MAX_NEST + 2) - 1) As Byte
+    Private vKey(0 To SLOTS - 1) As Long           ' 1 the string is a member name
+    Private vEsc(0 To SLOTS - 1) As Long           ' 1 after \, or 2 to 5 within \uXXXX
+    Private vNum(0 To SLOTS - 1) As Long           ' an N_ state
+    Private vLit(0 To SLOTS - 1) As Long           ' the next byte of the literal, in lBytes
+    Private vLitEnd(0 To SLOTS - 1) As Long
+    Private vLen(0 To SLOTS - 1) As Long
 
     ' The fixed parts of the answers the worker writes, UTF-8, one after another.
     Private fBytes(0 To 511) As Byte
@@ -232,6 +245,31 @@ Module IaPipeWorker
     Private oBytes(0 To 127) As Byte
     Private oOff(0 To 4) As Long
     Private oLen(0 To 4) As Long
+    ' true, false and null, ASCII, one after another.
+    Private lBytes(0 To 15) As Byte
+
+    ' The line checker's states.
+    Private Const V_START As Long = 0       ' before the top level's {
+    Private Const V_VALUE As Long = 1       ' a value, after : or an array's ,
+    Private Const V_VALUE_OR_CLOSE As Long = 2  ' after [
+    Private Const V_KEY_OR_CLOSE As Long = 3    ' after {
+    Private Const V_KEY As Long = 4         ' after an object's ,
+    Private Const V_COLON As Long = 5       ' after a member name
+    Private Const V_AFTER As Long = 6       ' after a value inside a container
+    Private Const V_END As Long = 7         ' after the top level's }: white space alone
+    Private Const V_STRING As Long = 8
+    Private Const V_NUMBER As Long = 9
+    Private Const V_LITERAL As Long = 10
+    Private Const V_BAD As Long = 11
+    ' Within a number.
+    Private Const N_MINUS As Long = 0       ' after -: a digit
+    Private Const N_ZERO As Long = 1        ' after a leading 0
+    Private Const N_INT As Long = 2
+    Private Const N_DOT As Long = 3         ' after .: a digit
+    Private Const N_FRAC As Long = 4
+    Private Const N_E As Long = 5           ' after e: a sign or a digit
+    Private Const N_SIGN As Long = 6        ' after the exponent's sign: a digit
+    Private Const N_EXP As Long = 7
 
     ' ==== the UI thread ========================================================================
 
@@ -283,6 +321,10 @@ Module IaPipeWorker
         Next
         For i = 1 To Len(all)
             oBytes(i - 1) = AscW(Mid$(all, i, 1))
+        Next
+        all = "truefalsenull"
+        For i = 1 To Len(all)
+            lBytes(i - 1) = AscW(Mid$(all, i, 1))
         Next
         mResolved = True
     End Sub
@@ -861,6 +903,11 @@ Module IaPipeWorker
         scMethodHave(s) = 0
         scTimeoutLen(s) = 0
         scTimeoutHave(s) = 0
+        vState(s) = V_START
+        vDepth(s) = 0
+        vKey(s) = 0
+        vEsc(s) = 0
+        vLen(s) = 0
     End Sub
 
     Private Sub Scan(ByVal s As Long, ByVal n As Long)
@@ -880,6 +927,10 @@ Module IaPipeWorker
         If c = 10 Then
             EndLine s
             Exit Sub
+        End If
+        If vState(s) <> V_BAD Then
+            vLen(s) = vLen(s) + 1
+            If vLen(s) > MAX_LINE + 1 Then vState(s) = V_BAD Else CheckByte s, c
         End If
         If scBad(s) <> 0 Then Exit Sub
         If scDepth(s) = 0 Then
@@ -1003,6 +1054,226 @@ Module IaPipeWorker
         End Select
     End Sub
 
+    ' ---- the line checker ----------------------------------------------------------------
+    ' Follows a line by RFC 8259's grammar, as IaParser reads it: a top level that is an object,
+    ' the escapes \" \\ \/ \b \f \n \r \t \uXXXX, no control character in a string, a number
+    ' as -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?, no value nested deeper than MAX_NEST, and
+    ' white space alone after the top level. Bytes of 128 and above are taken as they come: the
+    ' reader decodes bad UTF-8 to U+FFFD, which the parser takes.
+
+    Private Sub CheckByte(ByVal s As Long, ByVal c As Long)
+        Dim st As Long = vState(s)
+        If st = V_STRING Then
+            If vEsc(s) = 0 Then
+                If c = 34 Then
+                    If vKey(s) <> 0 Then vState(s) = V_COLON Else vState(s) = V_AFTER
+                ElseIf c = 92 Then
+                    vEsc(s) = 1
+                ElseIf c < 32 Then
+                    vState(s) = V_BAD
+                End If
+            ElseIf vEsc(s) = 1 Then
+                Select Case c
+                    Case 34, 92, 47, 98, 102, 110, 114, 116
+                        vEsc(s) = 0
+                    Case 117
+                        vEsc(s) = 2
+                    Case Else
+                        vState(s) = V_BAD
+                End Select
+            Else
+                If (c >= 48 And c <= 57) Or (c >= 65 And c <= 70) Or (c >= 97 And c <= 102) Then
+                    If vEsc(s) = 5 Then vEsc(s) = 0 Else vEsc(s) = vEsc(s) + 1
+                Else
+                    vState(s) = V_BAD
+                End If
+            End If
+            Exit Sub
+        End If
+        If st = V_LITERAL Then
+            If c <> lBytes(vLit(s)) Then
+                vState(s) = V_BAD
+            Else
+                vLit(s) = vLit(s) + 1
+                If vLit(s) = vLitEnd(s) Then vState(s) = V_AFTER
+            End If
+            Exit Sub
+        End If
+        If st = V_NUMBER Then
+            If NumberByte(s, c) <> 0 Then Exit Sub
+            If vState(s) = V_BAD Then Exit Sub
+            ' the number has ended at c, which comes after it
+            vState(s) = V_AFTER
+            st = V_AFTER
+        End If
+        If c = 32 Or c = 9 Or c = 13 Then Exit Sub
+        Select Case st
+            Case V_START
+                If c = 123 Then
+                    NestOpen s, 1
+                    vState(s) = V_KEY_OR_CLOSE
+                Else
+                    vState(s) = V_BAD
+                End If
+            Case V_VALUE, V_VALUE_OR_CLOSE
+                If c = 93 And st = V_VALUE_OR_CLOSE Then
+                    NestClose s, 2
+                Else
+                    StartValue s, c
+                End If
+            Case V_KEY_OR_CLOSE, V_KEY
+                If c = 34 Then
+                    vState(s) = V_STRING
+                    vKey(s) = 1
+                    vEsc(s) = 0
+                ElseIf c = 125 And st = V_KEY_OR_CLOSE Then
+                    NestClose s, 1
+                Else
+                    vState(s) = V_BAD
+                End If
+            Case V_COLON
+                If c = 58 Then vState(s) = V_VALUE Else vState(s) = V_BAD
+            Case V_AFTER
+                If c = 44 Then
+                    If vStack(s * (MAX_NEST + 2) + vDepth(s)) = 1 Then vState(s) = V_KEY Else vState(s) = V_VALUE
+                ElseIf c = 125 Then
+                    NestClose s, 1
+                ElseIf c = 93 Then
+                    NestClose s, 2
+                Else
+                    vState(s) = V_BAD
+                End If
+            Case Else
+                vState(s) = V_BAD
+        End Select
+    End Sub
+
+    ' A value begins at c; the containers open are its depth.
+    Private Sub StartValue(ByVal s As Long, ByVal c As Long)
+        If vDepth(s) > MAX_NEST Then
+            vState(s) = V_BAD
+            Exit Sub
+        End If
+        Select Case c
+            Case 123
+                NestOpen s, 1
+                vState(s) = V_KEY_OR_CLOSE
+            Case 91
+                NestOpen s, 2
+                vState(s) = V_VALUE_OR_CLOSE
+            Case 34
+                vState(s) = V_STRING
+                vKey(s) = 0
+                vEsc(s) = 0
+            Case 116
+                StartLiteral s, 1, 4
+            Case 102
+                StartLiteral s, 5, 9
+            Case 110
+                StartLiteral s, 10, 13
+            Case 45
+                vState(s) = V_NUMBER
+                vNum(s) = N_MINUS
+            Case 48
+                vState(s) = V_NUMBER
+                vNum(s) = N_ZERO
+            Case 49 To 57
+                vState(s) = V_NUMBER
+                vNum(s) = N_INT
+            Case Else
+                vState(s) = V_BAD
+        End Select
+    End Sub
+
+    ' The literal's first byte, lBytes(at - 1), has been taken; its last is lBytes(fin - 1).
+    Private Sub StartLiteral(ByVal s As Long, ByVal at As Long, ByVal fin As Long)
+        vState(s) = V_LITERAL
+        vLit(s) = at
+        vLitEnd(s) = fin
+    End Sub
+
+    ' 1 when c belongs to the number; else 0, the number ended before c (V_BAD when it could not).
+    Private Function NumberByte(ByVal s As Long, ByVal c As Long) As Long
+        Dim digit As Long
+        If c >= 48 And c <= 57 Then digit = 1
+        Select Case vNum(s)
+            Case N_MINUS
+                If c = 48 Then
+                    vNum(s) = N_ZERO
+                ElseIf digit <> 0 Then
+                    vNum(s) = N_INT
+                Else
+                    vState(s) = V_BAD
+                    Return 0
+                End If
+                Return 1
+            Case N_ZERO, N_INT
+                If digit <> 0 And vNum(s) = N_INT Then Return 1
+                If c = 46 Then
+                    vNum(s) = N_DOT
+                    Return 1
+                End If
+                If c = 101 Or c = 69 Then
+                    vNum(s) = N_E
+                    Return 1
+                End If
+                Return 0
+            Case N_DOT
+                If digit = 0 Then
+                    vState(s) = V_BAD
+                    Return 0
+                End If
+                vNum(s) = N_FRAC
+                Return 1
+            Case N_FRAC
+                If digit <> 0 Then Return 1
+                If c = 101 Or c = 69 Then
+                    vNum(s) = N_E
+                    Return 1
+                End If
+                Return 0
+            Case N_E
+                If c = 43 Or c = 45 Then
+                    vNum(s) = N_SIGN
+                    Return 1
+                End If
+                If digit = 0 Then
+                    vState(s) = V_BAD
+                    Return 0
+                End If
+                vNum(s) = N_EXP
+                Return 1
+            Case N_SIGN
+                If digit = 0 Then
+                    vState(s) = V_BAD
+                    Return 0
+                End If
+                vNum(s) = N_EXP
+                Return 1
+            Case Else
+                If digit <> 0 Then Return 1
+                Return 0
+        End Select
+        Return 0
+    End Function
+
+    Private Sub NestOpen(ByVal s As Long, ByVal kind As Long)
+        vDepth(s) = vDepth(s) + 1
+        vStack(s * (MAX_NEST + 2) + vDepth(s)) = kind
+    End Sub
+
+    ' A } (kind 1) or ] (kind 2): it must close the innermost container.
+    Private Sub NestClose(ByVal s As Long, ByVal kind As Long)
+        If vDepth(s) = 0 Then
+            vState(s) = V_BAD
+        ElseIf vStack(s * (MAX_NEST + 2) + vDepth(s)) <> kind Then
+            vState(s) = V_BAD
+        Else
+            vDepth(s) = vDepth(s) - 1
+            If vDepth(s) = 0 Then vState(s) = V_END Else vState(s) = V_AFTER
+        End If
+    End Sub
+
     Private Sub PutStringByte(ByVal s As Long, ByVal c As Long)
         If scInKey(s) <> 0 Then
             If scKeyLen(s) < KEY_BYTES Then scKey(s * KEY_BYTES + scKeyLen(s)) = c
@@ -1074,7 +1345,7 @@ Module IaPipeWorker
     ' answered; nothing is, from a line that is not one JSON object on.
     Private Sub EndLine(ByVal s As Long)
         wLineNo(s) = wLineNo(s) + 1
-        If scBad(s) <> 0 Or scDone(s) = 0 Then wDead(s) = 1
+        If vState(s) <> V_END Then wDead(s) = 1
         If wDead(s) <> 0 Then
             ScanReset s
             Exit Sub

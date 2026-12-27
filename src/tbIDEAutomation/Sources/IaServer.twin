@@ -168,6 +168,8 @@ Class IaServer
 
     ' The element domain, when the backend implements IaElementTree; Nothing otherwise.
     Private mElements As IaElements
+    ' The ui condition with exceptions, when the backend implements IaIdleExcept beside the tree.
+    Private mIdleExcept As IaIdleExcept
     ' The input domain, when the backend implements IaInputSink; Nothing otherwise.
     Private mInput As IaInput
     ' The command and menu domains, when the backend implements IaCommandTable and
@@ -270,10 +272,12 @@ Class IaServer
         End If
         ' the element domain over the backend's tree (IaElement.twin)
         Set mElements = Nothing
+        Set mIdleExcept = Nothing
         If TypeOf mBackend Is IaElementTree Then
             Dim tree As IaElementTree = mBackend
             Set mElements = New IaElements
             mElements.Init tree, Me
+            If TypeOf mBackend Is IaIdleExcept Then Set mIdleExcept = mBackend
             For Each own In IaModel.ElementMethods()
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
@@ -402,6 +406,7 @@ Class IaServer
             If Not ReceiveLine(line) Then Return False
         Loop
         If mReader.Overlong Then
+            mOut.WriteLine IaWire.BadLineAnswer("a line is longer than " & mReader.MaxLine & " bytes")
             LeaveConnection
             Return False
         End If
@@ -418,6 +423,7 @@ Class IaServer
         Dim req As IaRequest
         Select Case IaWire.ReadRequest(line, req)
             Case iaLineFatal
+                mOut.WriteLine IaWire.BadLineAnswer(req.Message)
                 LeaveConnection
                 Return False
             Case iaLineBadRequest
@@ -462,8 +468,11 @@ Class IaServer
 
     ' The view's data has changed: its version grows by one. view is the name of the request
     ' that reads it (SPEC.md section 5.15, wait.change), one of IaCatalogue.IsView's. The
-    ' backend calls it for its views, the compiler link for compiler.get.
-    Public Sub Changed(ByVal view As String)
+    ' backend calls it for its views, the compiler link for compiler.get. within, when given,
+    ' holds the handles (Long) of the elements whose display alone the change alters, such as
+    ' the caret for a move of the caret: a wait.change whose except holds them all, or elements
+    ' they are inside, does not count the change.
+    Public Sub Changed(ByVal view As String, Optional ByVal within As Collection = Nothing)
         If Not IaCatalogue.IsView(view) Then Err.Raise 5, "IaServer.Changed", "not a view of the protocol: " & view
         Dim st As IaViewState = ViewState(view)
         If st Is Nothing Then
@@ -478,7 +487,13 @@ Class IaServer
         If mEnded Then Exit Sub
         Dim w As IaWait
         For Each w In Snapshot()
-            If w.Kind = "change" And w.View = view Then CheckWait w, mClock.NowMs()
+            If w.Kind = "change" And w.View = view Then
+                If Not ChangeExcepted(w, within) Then
+                    w.Counted = True
+                    w.LastCountedMs = st.ChangedMs
+                End If
+                CheckWait w, mClock.NowMs()
+            End If
             If w.Kind = "dialog" And view = "dialog.list" Then CheckWait w, mClock.NowMs()
             If mEnded Then Exit Sub
         Next
@@ -916,6 +931,7 @@ Class IaServer
         Set wait.Call_ = c
         wait.StartMs = mClock.NowMs()
         If wait.Kind = "frames" Then wait.Target = mBackend.Frame() + wait.Target
+        If wait.Kind = "change" Then wait.DifferedAtStart = Version(wait.View) <> wait.From
         mWaits.Add wait
         CheckWait wait, wait.StartMs
     End Sub
@@ -1033,6 +1049,7 @@ Class IaServer
                     End If
                     wc.QuietMs = CDbl(q.IntValue)
                 End If
+                If Not ReadExcept(req, wc) Then Return Nothing
                 Return wc
         End Select
         Return Nothing
@@ -1055,6 +1072,7 @@ Class IaServer
             End If
             w.QuietMs = CDbl(q.IntValue)
         End If
+        If Not ReadExcept(req, w) Then Return Nothing
         Dim f As IaValue = req.Params.Member("for")
         Dim names As New Collection
         If f Is Nothing Then
@@ -1086,6 +1104,62 @@ Class IaServer
             If all Or Contains(names, c) Then w.Conditions.Add c
         Next
         Return w
+    End Function
+
+    ' A wait's except (SPEC.md section 5.15): an array of selectors, kept in w.Excepts; Nothing
+    ' when absent or empty. False once the request has been answered invalidParams.
+    Private Function ReadExcept(ByVal req As IaRequest, ByVal w As IaWait) As Boolean
+        Dim e As IaValue = req.Params.Member("except")
+        If e Is Nothing Then Return True
+        If e.Kind <> iaArray Then
+            Invalid req, "except", "except must be an array of selectors"
+            Return False
+        End If
+        If e.Count = 0 Then Return True
+        Set w.Excepts = New Collection
+        Dim i As Long
+        Dim sel As IaSelector
+        Dim badMember As String
+        Dim problem As String
+        For i = 0 To e.Count - 1
+            Set sel = New IaSelector
+            If Not sel.Read(e.ItemAt(i), "except." & i, badMember, problem) Then
+                Invalid req, badMember, problem
+                Return False
+            End If
+            w.Excepts.Add sel
+        Next
+        Return True
+    End Function
+
+    ' Whether a change of a view is one a wait.change's except leaves out: every element in
+    ' within is an excepted element or inside one.
+    Private Function ChangeExcepted(ByVal w As IaWait, ByVal within As Collection) As Boolean
+        If w.Excepts Is Nothing Or within Is Nothing Or mElements Is Nothing Then Return False
+        If within.Count = 0 Then Return False
+        Dim nodes As Collection = mElements.Excepted(w.Excepts)
+        If nodes.Count = 0 Then Return False
+        Dim h As Variant
+        For Each h In within
+            If Not mElements.IsInside(CLng(h), nodes) Then Return False
+        Next
+        Return True
+    End Function
+
+    ' The time since which a condition has held for a wait: for ui with except, as the backend's
+    ' IaIdleExcept answers for the excepted elements' bounds.
+    Private Function HeldSinceFor(ByVal w As IaWait, ByVal condition As String) As Double
+        If condition = "ui" And Not w.Excepts Is Nothing And Not mIdleExcept Is Nothing Then
+            Dim areas As New Collection
+            Dim n As IaNode
+            For Each n In mElements.Excepted(w.Excepts)
+                If Not n.Bounds Is Nothing Then
+                    If Not n.Bounds.IsEmpty() Then areas.Add n.Bounds
+                End If
+            Next
+            If areas.Count > 0 Then Return mIdleExcept.UiIdleSince(areas)
+        End If
+        Return HeldSince(condition)
     End Function
 
     ' The time since which a condition has held, or iaHeldNot or iaHeldNever.
@@ -1135,18 +1209,29 @@ Class IaServer
             Case "change"
                 Dim ver As LongLong = Version(w.View)
                 Dim done As Boolean
-                If w.QuietMs < 0 Then
-                    done = ver <> w.From
+                Dim moved As Boolean
+                Dim lastMs As Double
+                If w.Excepts Is Nothing Then
+                    moved = ver <> w.From
+                    ' quietMs counts from the request at the earliest
+                    lastMs = ChangedMs(w.View)
                 Else
-                    ' once the view has not changed for quietMs, counted from the request at the earliest
-                    Dim last As Double = ChangedMs(w.View)
-                    If last < w.StartMs Then last = w.StartMs
-                    done = nowMs - last >= w.QuietMs
+                    ' only the changes except does not leave out count, and a version that
+                    ' differed from from when the wait began
+                    moved = w.DifferedAtStart Or w.Counted
+                    If w.Counted Then lastMs = w.LastCountedMs
+                End If
+                If w.QuietMs < 0 Then
+                    done = moved
+                Else
+                    ' once the view has not changed for quietMs
+                    If lastMs < w.StartMs Then lastMs = w.StartMs
+                    done = nowMs - lastMs >= w.QuietMs
                 End If
                 If done Or nowMs >= w.Call_.Deadline Then
                     Set r = IaJson.NewObject()
                     r.SetMember "version", IaJson.NewInt(ver)
-                    r.SetMember "changed", IaJson.NewBool(ver <> w.From)
+                    r.SetMember "changed", IaJson.NewBool(moved)
                     AnswerWith w, r
                 End If
             Case "element"
@@ -1212,7 +1297,7 @@ Class IaServer
         Dim c As Variant
         Dim since As Double
         For Each c In w.Conditions
-            since = HeldSince(c)
+            since = HeldSinceFor(w, c)
             If since = iaHeldNever Then
                 never.AddItem IaJson.NewString(c)
             ElseIf since < 0 Or nowMs - since < w.QuietMs Then
@@ -1534,5 +1619,9 @@ Class IaWait
     Public State As String             ' element: present, visible or gone
     Public Title As String             ' dialog: "" for any
     Public DialogKind As String        ' dialog: "" for any
+    Public Excepts As Collection       ' idle, change: IaSelector; Nothing for none
+    Public DifferedAtStart As Boolean  ' change with except: the version was not from at the start
+    Public Counted As Boolean          ' change: a change came that except did not leave out
+    Public LastCountedMs As Double     ' change: when the last such change came
 End Class
 

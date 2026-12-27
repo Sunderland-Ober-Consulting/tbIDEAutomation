@@ -204,6 +204,100 @@ Module IdleTests
         Assert.Strict.AreEqual "{""id"":2,""result"":{""version"":2,""changed"":false}}", Kit.Sink.LastLine
     End Sub
 
+    ' A window, an editor in it, and the editor's caret: the caret's handle.
+    Private Function CaretTree() As Long
+        Dim w As IaNode = Kit.TreeFake.AddNode(0, "window", "window", "", True, 0, 0, 800, 600)
+        Dim ed As IaNode = Kit.TreeFake.AddNode(w.Handle, "editor", "editor", "", True, 0, 0, 400, 300)
+        Dim caret As IaNode = Kit.TreeFake.AddNode(ed.Handle, "editor/caret[0]", "caret", "", True, 10, 20, 1, 16)
+        Return caret.Handle
+    End Function
+
+    Private Function Handles(ByVal h As Long) As Collection
+        Dim c As New Collection
+        c.Add h
+        Return c
+    End Function
+
+    [TestCase]
+    Public Sub WaitIdle_ExceptAsksTheBackendForTheExceptedBounds()
+        Kit.BeginTree
+        CaretTree
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Kit.TreeFake.ExceptUiSince = 0
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""except"":[{""role"":""caret""}]}}"
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        Assert.Strict.AreEqual 1&, Kit.TreeFake.LastAreas.Count
+        Dim r As IaRect = Kit.TreeFake.LastAreas(1)
+        Assert.Strict.AreEqual "{""x"":10,""y"":20,""w"":1,""h"":16}", IaJson.Serialize(r.ToJson())
+        ' without except the ui condition is the backend's own
+        Kit.Send "{""id"":2,""method"":""wait.idle""}"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_AnExceptThatMatchesNothingExceptsNothing()
+        Kit.BeginTree
+        Kit.TreeFake.AddNode 0, "window", "window", "", True, 0, 0, 800, 600
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""except"":[{""role"":""caret""}]}}"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Assert.Strict.IsTrue Kit.TreeFake.LastAreas Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_ABadExceptIsInvalid()
+        Kit.BeginTree
+        Kit.Send "{""id"":1,""method"":""wait.idle"",""params"":{""except"":5}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode
+        Assert.Strict.AreEqual """except""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":2,""method"":""wait.idle"",""params"":{""except"":[{""role"":""nope""}]}}"
+        Assert.Strict.AreEqual """except.0.role""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.Send "{""id"":3,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""except"":[1]}}"
+        Assert.Strict.AreEqual """except.0""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_ExceptLeavesOutAChangeWithinTheExcepted()
+        Kit.BeginTree
+        Dim caret As Long = CaretTree()
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""except"":[{""role"":""caret""}]}}"
+        Kit.Server.Changed "problems.get", Handles(caret)
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        ' the editor, the caret's parent, is not inside the caret
+        Kit.Server.Changed "problems.get", Handles(caret - 1)
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":2,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_ExceptCountsAChangeWithoutWithin()
+        Kit.BeginTree
+        CaretTree
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""except"":[{""role"":""caret""}]}}"
+        Kit.Server.Changed "problems.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":1,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_ExceptAnswersAnOlderVersionAtOnce()
+        Kit.BeginTree
+        Dim caret As Long = CaretTree()
+        Kit.Server.Changed "problems.get", Handles(caret)
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""except"":[{""role"":""caret""}]}}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":1,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_OnlyExceptedChangesAreUnchangedAtTheTimeout()
+        Kit.BeginTree
+        Dim caret As Long = CaretTree()
+        Kit.Send "{""id"":1,""method"":""wait.change"",""params"":{""view"":""problems.get"",""from"":0,""quietMs"":50,""except"":[{""role"":""caret""}],""timeout"":200}}"
+        Kit.Clock.Now = Kit.Clock.Now + 10
+        Kit.Server.Changed "problems.get", Handles(caret)
+        Kit.Clock.Now = Kit.Clock.Now + 50
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":1,""changed"":false}}", Kit.Sink.LastLine
+    End Sub
+
     [TestCase]
     Public Sub WaitChange_TheTimeoutAnswersUnchanged()
         Kit.Begin

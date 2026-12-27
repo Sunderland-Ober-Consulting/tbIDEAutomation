@@ -14,7 +14,8 @@
 ' has the tree too; IaCommandTable (IaMenu.twin) for command.*; IaMenuModel (IaMenu.twin)
 ' for menu.bar and menu.items, with menu.open, invoke and close when it has the sink too;
 ' IaDialogModel (IaDialog.twin) for its own dialogs and the notification domain; and
-' IaLayoutModel (IaLayout.twin) for layout.* and toolWindow.*.
+' IaLayoutModel (IaLayout.twin) for layout.* and toolWindow.*; and IaIdleExcept, below, for
+' wait.idle's except over the tree.
 '
 ' The server serves the dialog domain over the native calls whatever the backend implements: a
 ' backend calls IaServer.NativeCall where the IDE would show a picker or a message box of the
@@ -68,6 +69,19 @@ Class IaIdeBackend
     ' onDisconnect "stay", when the IDE goes on without a client.
     Public Sub Ended(ByVal code As Long, ByVal exitIde As Boolean)
     End Sub
+End Class
+
+' The ui condition with exceptions (SPEC.md sections 5.15 and 6, except), which a backend that
+' implements IaElementTree implements beside it when it can tell where a frame changed. Without
+' it, a wait.idle with except waits for ui as IdleSince("ui") answers: never idle too early.
+Class IaIdleExcept
+    ' As IaIdeBackend.IdleSince("ui"), but a frame whose changed area lies wholly within the
+    ' areas, and the layout, paint, animation and deferred work that produce only such a frame,
+    ' do not break the condition. areas holds IaRect: the bounds of the excepted elements as the
+    ' library finds them each time it looks, so that a backend may judge each frame by the areas
+    ' it was given last before the frame. Called on the server's thread, often: it must be quick.
+    Public Function UiIdleSince(ByVal areas As Collection) As Double
+    End Function
 End Class
 
 Class IaIdeBackendFactory

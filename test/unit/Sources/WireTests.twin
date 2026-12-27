@@ -61,6 +61,12 @@ Module WireTests
         Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("[1]", req))
         Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("{""id"":1", req))
         Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("", req))
+        Assert.Strict.AreEqual CLng(iaLineFatal), CLng(IaWire.ReadRequest("{""id"":}", req))
+    End Sub
+
+    [TestCase]
+    Public Sub BadLineAnswer_HasANullId()
+        Assert.Strict.AreEqual "{""id"":null,""error"":{""code"":""badLine"",""message"":""why""}}", IaWire.BadLineAnswer("why")
     End Sub
 
     [TestCase]

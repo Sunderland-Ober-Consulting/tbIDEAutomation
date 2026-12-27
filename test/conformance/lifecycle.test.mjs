@@ -1,6 +1,6 @@
 // The lifecycle (SPEC.md sections 1 to 3): hello first, configure first, ready after it, quit and
-// exiting, the client leaving, a line that is not a JSON object, no client, a second client, and a
-// pipe name in use. Each case starts an IDE of its own.
+// exiting, the client leaving, a line that is not a JSON object (answered badLine), no client, a
+// second client, and a pipe name in use. Each case starts an IDE of its own.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -91,18 +91,23 @@ test("the client leaving ends the IDE with exit code 1 under onDisconnect exit",
 for (const [what, line] of [
   ["text that is not JSON", "ide.get please"],
   ["JSON that is not an object", '[{"id":1,"method":"ide.get"}]'],
+  ["braces that balance around text that is not JSON", '{"id":}'],
 ]) {
-  test(`a line of ${what} ends the connection, and the IDE under onDisconnect exit`, { timeout: 120000 }, async () => {
+  test(`a line of ${what} is answered badLine, ends the connection, and the IDE under onDisconnect exit`, { timeout: 120000 }, async () => {
     const { ide, c } = await readyIde({ onDisconnect: "exit" });
     try {
       const before = c.log.length;
-      c.sendLine(line);
-      c.send({ id: "after", method: "ide.get" });
+      // one write: a write after the IDE has closed the pipe can lose what it wrote before
+      c.sendLine(`${line}\n${JSON.stringify({ id: "after", method: "ide.get" })}`);
       assert.ok(await c.closes(END_MS), "the pipe did not close");
       assert.ok(
         !c.log.slice(before).some((m) => m.id === "after"),
         `a request after the line was answered: ${c.raw.slice(before).join(" | ")}`,
       );
+      const bad = c.log.slice(before).filter((m) => m.error?.code === "badLine");
+      assert.equal(bad.length, 1, `not one badLine answer: ${c.raw.slice(before).join(" | ")}`);
+      assert.equal(bad[0].id, null);
+      assert.equal(c.log.at(-1), bad[0], `a line came after badLine: ${c.raw.slice(before).join(" | ")}`);
       assert.equal(await exitCode(ide, END_MS), 1);
     } finally {
       await stopIde(ide);
