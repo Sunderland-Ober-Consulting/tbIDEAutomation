@@ -91,6 +91,10 @@
     [
       "../../../src/tbIDEAutomation/Sources/IaProblems.twin",
       "Sources/Library/IaProblems.twin"
+    ],
+    [
+      "../../../src/tbIDEAutomation/Sources/IaCapture.twin",
+      "Sources/Library/IaCapture.twin"
     ]
   ]
 }

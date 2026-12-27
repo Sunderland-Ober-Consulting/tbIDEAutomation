@@ -80,6 +80,11 @@
 ' name on root and fs, the request's method on language, the command on debugger), raising
 ' test.responseHeld; HoldNext holds the next messages of a channel, whatever they are. A held
 ' message is still decoded at once: the rounds count it when it comes, not when it is released.
+' A hold takes effect only once the server runs the request, and a request sent before ready
+' waits until ready (IaServer.SignalReady). The compiler can answer the IDE's first requests
+' before ready, so a hold sent after configure can come too late for them: fs
+' DownloadFolderStructure's first reply, the project's first file tree, is one. A client that has
+' to hold a message of start-up holds one the compiler sends later, such as fs ReadFileContent.
 '
 ' The tap (SPEC.md section 5.9, capability compiler.tap): the followed compiler's requests and
 ' their answers, as compiler.request and compiler.response, built only while the client is

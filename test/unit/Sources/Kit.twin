@@ -21,6 +21,8 @@ Module Kit
     Public ProjectFake As FakeProject
     ' The backend of BeginCompiler.
     Public CompilerFake As FakeCompiler
+    ' The backend of BeginCapture, whose Tree is TreeFake.
+    Public CaptureFake As FakeCapture
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -162,6 +164,26 @@ Module Kit
         End If
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured (with the params given) and ready server whose backend has an element
+    ' tree and a drawing, and serves the names in served.
+    Public Sub BeginCapture(Optional ByVal served As String = "", Optional ByVal configureParams As String = "{}")
+        Set CaptureFake = New FakeCapture
+        Set TreeFake = CaptureFake.Tree
+        Set Backend = CaptureFake.Inner
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                Backend.Serve n
+            Next
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(CaptureFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
         Server.SignalReady
     End Sub
 

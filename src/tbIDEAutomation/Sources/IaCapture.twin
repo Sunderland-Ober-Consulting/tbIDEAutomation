@@ -1,0 +1,1068 @@
+' IaCapture.twin: the capture domain (SPEC.md section 5.16, but web.*) and its formats (section 8).
+'
+'   IaTextRun       a run of text the backend drew, as capture.text gives it
+'   IaFontUse       a font file a vector capture drew with, and the glyphs it used
+'   IaCaptureJob    a capture handed to the backend, which it finishes exactly once
+'   IaCaptureModel  what a backend gives of its drawing: it implements this beside IaIdeBackend
+'   IaCaptures      capture.raster, capture.text, and capture.vector and capture.window when the
+'                   backend lists them
+'   IaPng           a PNG written from pixels (section 8.1), and the check of one
+'
+' The library reads the params, resolves the target to a rectangle snapped outward to whole
+' pixels at the scale, answers notIdle for requireIdle, and checks what the backend gives
+' before any of it goes to the client: the drawn text against forbidden (section 9), the PNG
+' against section 8.1 (8-bit RGBA, not interlaced, the size of the bounds times the scale) and
+' the SVG against section 8.2 (its size, no script, no foreignObject, no external reference).
+' A result that fails a check is answered refused, naming the check; a forbidden match is
+' answered forbidden. The backend only draws.
+'
+' A backend that implements IaCaptureModel has the server serve capture.raster and
+' capture.text. It lists capture.vector and capture.window in Capabilities for those two, which
+' are both methods and feature tokens, and capture.alpha when it draws on a transparent
+' background. A handle in a target, keep or exclude needs the element tree (IaElementTree);
+' without it, such a request is refused unsupported.
+'
+' Forbidden. The backend gives, with every capture, the text runs it drew, after substitution.
+' A literal pattern matches a run that holds it, case included. A pattern written /regex/ is
+' not checked by this version of the library: a capture asked while one is configured is
+' refused unsupported (capability "substitutions"), never answered unchecked. A backend that
+' gives no runs while a pattern is configured has its capture refused.
+
+' A run of text the backend drew (SPEC.md section 5.16, capture.text's runs).
+[COMCreatable(False)]
+Class IaTextRun
+    Public Text As String
+    ' In client pixels at 1x.
+    Public Bounds As IaRect
+    Public Family As String
+    Public Size As Double
+    Public Weight As Long
+    ' "normal", "italic" or "oblique".
+    Public Style As String
+    ' Whether the target's edge cuts the run.
+    Public Clipped As Boolean
+    ' The element that drew it.
+    Public Node As Long
+
+    Private Sub Class_Initialize()
+        Set Bounds = New IaRect
+        Weight = 400
+        Style = "normal"
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim f As IaValue = IaJson.NewObject()
+        f.SetMember "family", IaJson.NewString(Family)
+        f.SetMember "size", IaJson.NewDouble(Size)
+        f.SetMember "weight", IaJson.NewInt(Weight)
+        f.SetMember "style", IaJson.NewString(Style)
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "text", IaJson.NewString(Text)
+        v.SetMember "bounds", Bounds.ToJson()
+        v.SetMember "font", f
+        v.SetMember "clipped", IaJson.NewBool(Clipped)
+        v.SetMember "node", IaJson.NewInt(Node)
+        Return v
+    End Function
+End Class
+
+' A font file a vector capture drew with (SPEC.md section 5.16, capture.vector's fonts).
+[COMCreatable(False)]
+Class IaFontUse
+    Public Family As String
+    Public Weight As Long
+    Public Style As String
+    ' The font file's path.
+    Public File As String
+    ' The glyph ids used, as Longs.
+    Public Glyphs As Collection
+
+    Private Sub Class_Initialize()
+        Weight = 400
+        Style = "normal"
+        Set Glyphs = New Collection
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim g As IaValue = IaJson.NewArray()
+        Dim id As Variant
+        For Each id In Glyphs
+            g.AddItem IaJson.NewInt(CLng(id))
+        Next
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "family", IaJson.NewString(Family)
+        v.SetMember "weight", IaJson.NewInt(Weight)
+        v.SetMember "style", IaJson.NewString(Style)
+        v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "glyphs", g
+        Return v
+    End Function
+End Class
+
+' A capture handed to the backend. The library sets what to draw; the backend sets what it drew
+' and calls Complete, or calls Fail, exactly once, at once or later. A job may finish after the
+' request's timeout or after the connection ended: nothing is written then.
+[COMCreatable(False)]
+Class IaCaptureJob
+    ' What to draw, set by the library.
+
+    ' The target element; 0 when the target is a rectangle or the window.
+    Public Handle As Long
+    ' The area to draw, in client pixels at 1x, snapped outward to whole pixels at PixelScale. Not
+    ' set for capture.window, whose window the backend knows.
+    Public Bounds As IaRect
+    ' Pixels per client pixel: the raster's scale; 1 for the others.
+    Public PixelScale As Double
+    ' The picture's size in pixels: Bounds times PixelScale, whole numbers.
+    Public PixelWidth As Long
+    Public PixelHeight As Long
+    ' The raster's background: "theme", "transparent", or a colour as "#rrggbb" or "#rrggbbaa".
+    Public Background As String
+    ' The elements to draw alone (on a transparent background, or in a vector capture), and the
+    ' elements to leave out, each with its subtree: Longs.
+    Public Keep As Collection
+    Public Exclude As Collection
+    ' The theme to draw in, switched for the capture and back: "dark", "light", or "" for the
+    ' one in use.
+    Public Theme As String
+    ' capture.window: whether to draw the frame, and the window, 0 for the main one.
+    Public WithFrame As Boolean
+    Public Hwnd As Long
+
+    ' What the backend drew, set before Complete.
+
+    ' capture.vector: the SVG, the fonts as IaFontUse, the number of images, and the effects
+    ' drawn as images, as strings.
+    Public Svg As String
+    Public Fonts As Collection
+    Public Images As Long
+    Public Unsupported As Collection
+    ' Every run of text drawn, as IaTextRun: capture.text's result, and what forbidden is
+    ' checked against for the others. Nothing when the backend cannot say.
+    Public Runs As Collection
+    ' capture.window: the client area's and the frame's bounds, in screen pixels.
+    Public WindowBounds As IaRect
+    Public FrameBounds As IaRect
+
+    Private mPng() As Byte
+    Private mPngLength As Long
+    Private mSubstituted As IaValue
+    Private mOwner As IaCaptures
+    Private mCall As IaCall
+    Private mDone As Boolean
+
+    Private Sub Class_Initialize()
+        PixelScale = 1
+        Background = "theme"
+        Set Keep = New Collection
+        Set Exclude = New Collection
+        Set Fonts = New Collection
+        Set Unsupported = New Collection
+        Set mSubstituted = IaJson.NewArray()
+    End Sub
+
+    Friend Sub Init(ByVal owner As IaCaptures, ByVal c As IaCall)
+        Set mOwner = owner
+        Set mCall = c
+    End Sub
+
+    ' The request's method: capture.raster, capture.vector, capture.text or capture.window.
+    Public Property Get Method() As String
+        Return mCall.Method
+    End Property
+
+    ' Whether the request's time has run out: the client has its answer, timeout.
+    Public Property Get TimedOut() As Boolean
+        Return mCall.TimedOut
+    End Property
+
+    ' Whether Complete or Fail was called.
+    Public Property Get Finished() As Boolean
+        Return mDone
+    End Property
+
+    ' The PNG's bytes, the first count of b: capture.raster's and capture.window's picture.
+    Public Sub SetPng(ByRef b() As Byte, ByVal count As Long)
+        mPngLength = count
+        If count <= 0 Then Exit Sub
+        ReDim mPng(0 To count - 1)
+        Dim i As Long
+        For i = 0 To count - 1
+            mPng(i) = b(i)
+        Next
+    End Sub
+
+    ' A substitution rule fired count times in the drawing (SPEC.md section 9, substituted).
+    Public Sub AddSubstituted(ByVal pattern As String, ByVal count As Long)
+        Dim s As IaValue = IaJson.NewObject()
+        s.SetMember "pattern", IaJson.NewString(pattern)
+        s.SetMember "count", IaJson.NewInt(count)
+        mSubstituted.AddItem s
+    End Sub
+
+    ' The drawing is done, with the members above set.
+    Public Sub Complete()
+        Ends
+        Dim owner As IaCaptures = mOwner
+        Set mOwner = Nothing
+        owner.Completed Me, mCall
+    End Sub
+
+    ' The capture failed, with a code of SPEC.md section 2.1 and its data.
+    Public Sub Fail(ByVal code As String, ByVal message As String, Optional ByVal data As IaValue = Nothing)
+        Ends
+        Set mOwner = Nothing
+        If Not mCall.Finished Then mCall.Fail code, message, data
+    End Sub
+
+    Friend Property Get PngLength() As Long
+        Return mPngLength
+    End Property
+
+    Friend Sub PngBytes(ByRef b() As Byte)
+        b = mPng
+    End Sub
+
+    Friend Property Get Substituted() As IaValue
+        Return mSubstituted
+    End Property
+
+    Private Sub Ends()
+        If mDone Then Err.Raise 5, "IaCaptureJob", "the capture " & mCall.Method & " was finished already"
+        mDone = True
+    End Sub
+End Class
+
+' What a backend gives of its drawing. Each method draws the job's target and finishes the job.
+Class IaCaptureModel
+    ' The client area, in client pixels at 1x: the target "window".
+    Public Function ClientBounds() As IaRect
+    End Function
+
+    ' Draws Bounds at PixelScale into a PNG (SPEC.md section 8.1), and gives the runs drawn.
+    Public Sub Raster(ByVal job As IaCaptureJob)
+    End Sub
+
+    ' Draws Bounds into an SVG (SPEC.md sections 8.2 and 8.3), with its fonts, and the runs.
+    ' Called only when the backend lists capture.vector.
+    Public Sub Vector(ByVal job As IaCaptureJob)
+    End Sub
+
+    ' Gives the runs drawn inside Bounds, and draws nothing.
+    Public Sub Text(ByVal job As IaCaptureJob)
+    End Sub
+
+    ' Draws a top-level window of the IDE's process into a PNG, with its bounds and the runs.
+    ' Called only when the backend lists capture.window.
+    Public Sub Window(ByVal job As IaCaptureJob)
+    End Sub
+End Class
+
+' The capture requests.
+[COMCreatable(False)]
+Class IaCaptures
+    ' The most pixels a side of a picture may have.
+    Private Const MAX_SIDE As Long = 16384
+    ' What two numbers may differ by and count equal: a snap's rounding, an SVG's size.
+    Private Const EPS As Double = 0.000001
+
+    Private mModel As IaCaptureModel
+    Private mBackend As IaIdeBackend
+    Private mTree As IaElementTree
+    Private mServer As IaServer
+    Private mVector As Boolean
+    Private mWindow As Boolean
+    Private mAlpha As Boolean
+
+    ' tree is Nothing when the backend has none. vector, window and alpha say whether the backend
+    ' lists capture.vector, capture.window and capture.alpha.
+    Friend Sub Init(ByVal model As IaCaptureModel, ByVal backend As IaIdeBackend, ByVal tree As IaElementTree, _
+            ByVal server As IaServer, ByVal vector As Boolean, ByVal window As Boolean, ByVal alpha As Boolean)
+        Set mModel = model
+        Set mBackend = backend
+        Set mTree = tree
+        Set mServer = server
+        mVector = vector
+        mWindow = window
+        mAlpha = alpha
+    End Sub
+
+    Friend Function Methods() As Variant
+        Dim r As String = "capture.raster capture.text"
+        If mVector Then r = r & " capture.vector"
+        If mWindow Then r = r & " capture.window"
+        Return Split(r, " ")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim job As New IaCaptureJob
+        Dim p As IaValue = c.Params
+        If c.Method = "capture.window" Then
+            ' a field passed ByRef is a copy, so each member is read into a local first
+            Dim withFrame As Boolean
+            Dim hwnd As Long
+            If Not IaParams.ReadBool(c, p, "frame", "frame", False, withFrame) Then Exit Sub
+            If Not IaParams.ReadInt(c, p, "hwnd", "hwnd", False, 0, hwnd) Then Exit Sub
+            job.WithFrame = withFrame
+            job.Hwnd = hwnd
+            If Not CheckForbidden(c) Then Exit Sub
+            job.Init Me, c
+            mModel.Window job
+            Exit Sub
+        End If
+
+        Dim factor As Double = 1
+        If c.Method = "capture.raster" Then
+            Dim sv As IaValue = p.Member("scale")
+            If Not sv Is Nothing Then
+                If sv.Kind <> iaNumber Then
+                    IaParams.Invalid c, "scale", "scale must be a number"
+                    Exit Sub
+                End If
+                If sv.DblValue <= 0 Then
+                    IaParams.Invalid c, "scale", "scale must be above 0"
+                    Exit Sub
+                End If
+                factor = sv.DblValue
+            End If
+        End If
+        job.PixelScale = factor
+        If Not ReadTarget(c, job) Then Exit Sub
+
+        If c.Method <> "capture.text" Then
+            Dim theme As String
+            If Not IaParams.ReadChoice(c, p, "theme", "theme", False, Array("dark", "light"), theme) Then Exit Sub
+            job.Theme = theme
+            If Not ReadHandles(c, "keep", job.Keep) Then Exit Sub
+            If Not ReadHandles(c, "exclude", job.Exclude) Then Exit Sub
+        End If
+        If c.Method = "capture.raster" Then
+            If Not ReadBackground(c, job) Then Exit Sub
+            If job.Keep.Count > 0 And job.Background <> "transparent" Then
+                IaParams.Invalid c, "keep", "keep needs background ""transparent"""
+                Exit Sub
+            End If
+            Dim idle As Boolean
+            If Not IaParams.ReadBool(c, p, "requireIdle", "requireIdle", False, idle) Then Exit Sub
+            If idle Then
+                If mBackend.IdleSince("ui") < 0 Then
+                    Dim pending As IaValue = IaJson.NewArray()
+                    pending.AddItem IaJson.NewString("ui")
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "pending", pending
+                    c.Fail IaWire.ErrNotIdle, "the UI is not idle", d
+                    Exit Sub
+                End If
+            End If
+        End If
+        If Not CheckForbidden(c) Then Exit Sub
+
+        job.Init Me, c
+        Select Case c.Method
+            Case "capture.raster": mModel.Raster job
+            Case "capture.vector": mModel.Vector job
+            Case "capture.text": mModel.Text job
+        End Select
+    End Sub
+
+    ' From IaCaptureJob.Complete: checks what the backend gave, and answers.
+    Friend Sub Completed(ByVal job As IaCaptureJob, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        If Not CheckRuns(c, job) Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        Dim problem As String
+        Dim b() As Byte
+        Select Case c.Method
+            Case "capture.text"
+                Dim runs As IaValue = IaJson.NewArray()
+                Dim run As IaTextRun
+                For Each run In job.Runs
+                    runs.AddItem run.ToJson()
+                Next
+                r.SetMember "runs", runs
+            Case "capture.raster", "capture.window"
+                If job.PngLength = 0 Then
+                    c.Fail IaWire.ErrRefused, "the IDE gave no picture"
+                    Exit Sub
+                End If
+                job.PngBytes b
+                Dim w As Long
+                Dim h As Long
+                If Not IaPng.Check(b, job.PngLength, w, h, problem) Then
+                    c.Fail IaWire.ErrRefused, "the IDE's picture is not as SPEC.md section 8.1 has it: " & problem
+                    Exit Sub
+                End If
+                If c.Method = "capture.raster" Then
+                    If w <> job.PixelWidth Or h <> job.PixelHeight Then
+                        c.Fail IaWire.ErrRefused, "the IDE's picture is " & w & " by " & h & " pixels, not " & _
+                            job.PixelWidth & " by " & job.PixelHeight
+                        Exit Sub
+                    End If
+                    r.SetMember "png", IaJson.NewString(IaBase64.Encode(b, job.PngLength))
+                    r.SetMember "bounds", job.Bounds.ToJson()
+                    r.SetMember "scale", IaJson.NewDouble(job.PixelScale)
+                    r.SetMember "substituted", job.Substituted
+                Else
+                    If job.WindowBounds Is Nothing Or job.FrameBounds Is Nothing Then
+                        c.Fail IaWire.ErrRefused, "the IDE gave no window bounds"
+                        Exit Sub
+                    End If
+                    r.SetMember "png", IaJson.NewString(IaBase64.Encode(b, job.PngLength))
+                    r.SetMember "bounds", job.WindowBounds.ToJson()
+                    r.SetMember "frameBounds", job.FrameBounds.ToJson()
+                End If
+            Case "capture.vector"
+                If Not CheckSvg(job.Svg, job.Bounds, problem) Then
+                    c.Fail IaWire.ErrRefused, "the IDE's SVG is not as SPEC.md section 8.2 has it: " & problem
+                    Exit Sub
+                End If
+                Dim fonts As IaValue = IaJson.NewArray()
+                Dim f As IaFontUse
+                For Each f In job.Fonts
+                    fonts.AddItem f.ToJson()
+                Next
+                r.SetMember "svg", IaJson.NewString(job.Svg)
+                r.SetMember "bounds", job.Bounds.ToJson()
+                r.SetMember "fonts", fonts
+                r.SetMember "images", IaJson.NewInt(job.Images)
+                r.SetMember "unsupported", IaParams.StringsJson(job.Unsupported)
+                r.SetMember "substituted", job.Substituted
+        End Select
+        c.Respond r
+    End Sub
+
+    ' The configured forbidden patterns, or Nothing for none.
+    Private Function Patterns() As IaValue
+        Dim v As IaValue = mServer.Config.Value("forbidden")
+        If v Is Nothing Then Return Nothing
+        If v.Kind <> iaArray Then Return Nothing
+        If v.Count = 0 Then Return Nothing
+        Return v
+    End Function
+
+    Private Function IsRegex(ByVal pattern As String) As Boolean
+        Return Len(pattern) >= 3 And Left$(pattern, 1) = "/" And Right$(pattern, 1) = "/"
+    End Function
+
+    ' Refuses the capture before it is drawn when a pattern cannot be checked.
+    Private Function CheckForbidden(ByVal c As IaCall) As Boolean
+        Dim list As IaValue = Patterns()
+        If list Is Nothing Then Return True
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            If IsRegex(list.ItemAt(i).StrValue) Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "capability", IaJson.NewString("substitutions")
+                c.Fail IaWire.ErrUnsupported, "this IDE does not check a forbidden regular expression yet: " & list.ItemAt(i).StrValue, d
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' The runs drawn against the forbidden patterns; capture.text's runs must be given.
+    Private Function CheckRuns(ByVal c As IaCall, ByVal job As IaCaptureJob) As Boolean
+        Dim list As IaValue = Patterns()
+        If job.Runs Is Nothing Then
+            If c.Method = "capture.text" Then
+                c.Fail IaWire.ErrRefused, "the IDE gave no text runs"
+                Return False
+            End If
+            If Not list Is Nothing Then
+                c.Fail IaWire.ErrRefused, "the IDE did not say what text it drew, so forbidden cannot be checked"
+                Return False
+            End If
+            Return True
+        End If
+        If list Is Nothing Then Return True
+        Dim run As IaTextRun
+        Dim i As Long
+        Dim pattern As String
+        For Each run In job.Runs
+            For i = 0 To list.Count - 1
+                pattern = list.ItemAt(i).StrValue
+                If InStr(1, run.Text, pattern, vbBinaryCompare) > 0 Then
+                    Dim d As IaValue = IaJson.NewObject()
+                    d.SetMember "pattern", IaJson.NewString(pattern)
+                    d.SetMember "text", IaJson.NewString(run.Text)
+                    c.Fail IaWire.ErrForbidden, "the capture would draw the forbidden pattern " & pattern, d
+                    Return False
+                End If
+            Next
+        Next
+        Return True
+    End Function
+
+    ' target {handle | rect | window: true}, exactly one, into job.Handle, Bounds and the pixel size.
+    Private Function ReadTarget(ByVal c As IaCall, ByVal job As IaCaptureJob) As Boolean
+        Dim t As IaValue
+        If Not IaParams.ReadObject(c, c.Params, "target", "target", True, t) Then Return False
+        Dim given As Long
+        If t.Has("handle") Then given = given + 1
+        If t.Has("rect") Then given = given + 1
+        If t.Has("window") Then given = given + 1
+        If given <> 1 Then
+            IaParams.Invalid c, "target", "target must have exactly one of handle, rect and window"
+            Return False
+        End If
+        Dim area As New IaRect
+        If t.Has("handle") Then
+            Dim hv As IaValue = t.Member("handle")
+            If Not IaModel.IsHandle(hv) Then
+                IaParams.Invalid c, "target.handle", "target.handle must be an element's handle"
+                Return False
+            End If
+            If Not NeedTree(c) Then Return False
+            Dim n As IaNode = mTree.Node(CLng(hv.IntValue))
+            If Not ElementThere(c, CLng(hv.IntValue), n) Then Return False
+            If Not n.Visible Then
+                ElementError c, IaWire.ErrNotVisible, n.Handle, "the element " & n.Handle & " is not drawn"
+                Return False
+            End If
+            If n.Bounds.IsEmpty() Then
+                ElementError c, IaWire.ErrZeroSize, n.Handle, "the element " & n.Handle & " has no size"
+                Return False
+            End If
+            job.Handle = n.Handle
+            area.SetTo n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H
+        ElseIf t.Has("rect") Then
+            If Not ReadRect(c, t.Member("rect"), "target.rect", area) Then Return False
+        Else
+            Dim wv As IaValue = t.Member("window")
+            If wv.Kind <> iaBool Then
+                IaParams.Invalid c, "target.window", "target.window must be true"
+                Return False
+            End If
+            If Not wv.BoolValue Then
+                IaParams.Invalid c, "target.window", "target.window must be true"
+                Return False
+            End If
+            Dim client As IaRect = mModel.ClientBounds()
+            If client Is Nothing Then
+                c.Fail IaWire.ErrRefused, "the IDE has no window to capture"
+                Return False
+            End If
+            If client.IsEmpty() Then
+                c.Fail IaWire.ErrRefused, "the IDE has no window to capture"
+                Return False
+            End If
+            area.SetTo client.X, client.Y, client.W, client.H
+        End If
+        ' bounds are snapped outward to whole pixels at the scale (SPEC.md section 5.16)
+        Dim s As Double = job.PixelScale
+        Dim x0 As Double = Int(area.X * s + EPS)
+        Dim y0 As Double = Int(area.Y * s + EPS)
+        Dim x1 As Double = -Int(-(area.X + area.W) * s + EPS)
+        Dim y1 As Double = -Int(-(area.Y + area.H) * s + EPS)
+        If x1 - x0 > MAX_SIDE Or y1 - y0 > MAX_SIDE Then
+            IaParams.Invalid c, "scale", "the picture would be over " & MAX_SIDE & " pixels a side"
+            Return False
+        End If
+        If x1 <= x0 Or y1 <= y0 Then
+            IaParams.Invalid c, "target", "the target has no pixel at this scale"
+            Return False
+        End If
+        job.PixelWidth = CLng(x1 - x0)
+        job.PixelHeight = CLng(y1 - y0)
+        Set job.Bounds = New IaRect
+        job.Bounds.SetTo x0 / s, y0 / s, (x1 - x0) / s, (y1 - y0) / s
+        Return True
+    End Function
+
+    ' keep or exclude: handles of elements that exist.
+    Private Function ReadHandles(ByVal c As IaCall, ByVal member As String, ByVal list As Collection) As Boolean
+        Dim v As IaValue = c.Params.Member(member)
+        If v Is Nothing Then Return True
+        If v.Kind <> iaArray Then
+            IaParams.Invalid c, member, member & " must be an array of handles"
+            Return False
+        End If
+        If v.Count = 0 Then Return True
+        If Not NeedTree(c) Then Return False
+        Dim i As Long
+        Dim h As Long
+        For i = 0 To v.Count - 1
+            If Not IaModel.IsHandle(v.ItemAt(i)) Then
+                IaParams.Invalid c, member & "." & i, member & "." & i & " must be an element's handle"
+                Return False
+            End If
+            h = CLng(v.ItemAt(i).IntValue)
+            If Not ElementThere(c, h, mTree.Node(h)) Then Return False
+            list.Add h
+        Next
+        Return True
+    End Function
+
+    ' background "theme" | "transparent" | "#rgb" | "#rrggbb" | "#rrggbbaa", as "theme",
+    ' "transparent" or "#rrggbb[aa]" in lower case; alpha below ff needs capture.alpha.
+    Private Function ReadBackground(ByVal c As IaCall, ByVal job As IaCaptureJob) As Boolean
+        Dim v As IaValue = c.Params.Member("background")
+        If v Is Nothing Then Return True
+        Const WHY As String = "background must be ""theme"", ""transparent"" or a colour as ""#rrggbb"" or ""#rrggbbaa"""
+        If v.Kind <> iaString Then
+            IaParams.Invalid c, "background", WHY
+            Return False
+        End If
+        Dim s As String = LCase$(v.StrValue)
+        Dim translucent As Boolean
+        If s = "theme" Then
+        ElseIf s = "transparent" Then
+            translucent = True
+        Else
+            If Left$(s, 1) <> "#" Then
+                IaParams.Invalid c, "background", WHY
+                Return False
+            End If
+            Dim hex As String = Mid$(s, 2)
+            Dim i As Long
+            For i = 1 To Len(hex)
+                If InStr("0123456789abcdef", Mid$(hex, i, 1)) = 0 Then
+                    IaParams.Invalid c, "background", WHY
+                    Return False
+                End If
+            Next
+            Select Case Len(hex)
+                Case 3
+                    s = "#" & String$(2, Mid$(hex, 1, 1)) & String$(2, Mid$(hex, 2, 1)) & String$(2, Mid$(hex, 3, 1))
+                Case 6
+                Case 8
+                    If Right$(hex, 2) = "ff" Then
+                        s = Left$(s, 7)
+                    Else
+                        translucent = True
+                    End If
+                Case Else
+                    IaParams.Invalid c, "background", WHY
+                    Return False
+            End Select
+        End If
+        If translucent And Not mAlpha Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "capability", IaJson.NewString("capture.alpha")
+            c.Fail IaWire.ErrUnsupported, "this IDE does not draw on a transparent background", d
+            Return False
+        End If
+        job.Background = s
+        Return True
+    End Function
+
+    Private Function ReadRect(ByVal c As IaCall, ByVal v As IaValue, ByVal member As String, ByVal r As IaRect) As Boolean
+        If v.Kind <> iaObject Then
+            IaParams.Invalid c, member, member & " must be {x, y, w, h}"
+            Return False
+        End If
+        Dim n(0 To 3) As Double
+        Dim names As Variant = Array("x", "y", "w", "h")
+        Dim part As IaValue
+        Dim i As Long
+        For i = 0 To 3
+            Set part = v.Member(names(i))
+            If part Is Nothing Then
+                IaParams.Invalid c, member & "." & names(i), member & "." & names(i) & " is required"
+                Return False
+            End If
+            If part.Kind <> iaNumber Then
+                IaParams.Invalid c, member & "." & names(i), member & "." & names(i) & " must be a number"
+                Return False
+            End If
+            n(i) = part.DblValue
+        Next
+        If n(2) <= 0 Or n(3) <= 0 Then
+            IaParams.Invalid c, member, member & " must have a width and a height above 0"
+            Return False
+        End If
+        r.SetTo n(0), n(1), n(2), n(3)
+        Return True
+    End Function
+
+    Private Function NeedTree(ByVal c As IaCall) As Boolean
+        If Not mTree Is Nothing Then Return True
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "capability", IaJson.NewString("element.find")
+        c.Fail IaWire.ErrUnsupported, "this IDE has no element tree, so a capture names no element", d
+        Return False
+    End Function
+
+    Private Function ElementThere(ByVal c As IaCall, ByVal h As Long, ByVal n As IaNode) As Boolean
+        If Not n Is Nothing Then Return True
+        ElementError c, IaWire.ErrStale, h, "the element " & h & " has been destroyed"
+        Return False
+    End Function
+
+    Private Sub ElementError(ByVal c As IaCall, ByVal code As String, ByVal h As Long, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "handle", IaJson.NewInt(h)
+        c.Fail code, message, d
+    End Sub
+
+    ' SPEC.md section 8.2's checks that the text of an SVG shows: its root's width, height and
+    ' viewBox are the bounds' size; no script, no foreignObject, and no reference but to the
+    ' document itself (#) or to data.
+    Friend Function CheckSvg(ByVal svg As String, ByVal bounds As IaRect, ByRef problem As String) As Boolean
+        If Len(svg) = 0 Then
+            problem = "it is empty"
+            Return False
+        End If
+        Dim low As String = LCase$(svg)
+        If InStr(low, "<script") > 0 Then
+            problem = "it has a script"
+            Return False
+        End If
+        If InStr(low, "<foreignobject") > 0 Then
+            problem = "it has a foreignObject"
+            Return False
+        End If
+        If InStr(low, "@import") > 0 Then
+            problem = "it imports a style sheet"
+            Return False
+        End If
+        Dim at As Long = InStr(low, "<svg")
+        If at = 0 Then
+            problem = "it has no svg element"
+            Return False
+        End If
+        Dim close_ As Long = InStr(at, svg, ">")
+        If close_ = 0 Then
+            problem = "its svg element is not closed"
+            Return False
+        End If
+        Dim root As String = Mid$(svg, at, close_ - at + 1)
+        Dim w As Double
+        Dim h As Double
+        If Not Length(Attribute(root, "width"), w) Or Not Length(Attribute(root, "height"), h) Then
+            problem = "its root has no width or height in pixels"
+            Return False
+        End If
+        If Abs(w - bounds.W) > EPS Or Abs(h - bounds.H) > EPS Then
+            problem = "its root is " & w & " by " & h & ", not " & bounds.W & " by " & bounds.H
+            Return False
+        End If
+        Dim box() As String = Split(Trim$(Replace(Replace(Attribute(root, "viewBox"), ",", " "), "  ", " ")), " ")
+        Dim bw As Double
+        Dim bh As Double
+        If UBound(box) <> 3 Then
+            problem = "its root has no viewBox"
+            Return False
+        End If
+        If Not Length(box(2), bw) Or Not Length(box(3), bh) Then
+            problem = "its root's viewBox is not four numbers"
+            Return False
+        End If
+        If Abs(bw - bounds.W) > EPS Or Abs(bh - bounds.H) > EPS Then
+            problem = "its viewBox is " & bw & " by " & bh & ", not " & bounds.W & " by " & bounds.H
+            Return False
+        End If
+        If Not OwnReferences(low, problem) Then Return False
+        Return True
+    End Function
+
+    ' Every href and url() refers into the document or to data.
+    Private Function OwnReferences(ByVal low As String, ByRef problem As String) As Boolean
+        Dim i As Long = 1
+        Dim j As Long
+        Dim q As String
+        Dim target As String
+        Do
+            i = InStr(i, low, "href")
+            If i = 0 Then Exit Do
+            j = i + 4
+            Do While Mid$(low, j, 1) = " "
+                j = j + 1
+            Loop
+            If Mid$(low, j, 1) = "=" Then
+                j = j + 1
+                Do While Mid$(low, j, 1) = " "
+                    j = j + 1
+                Loop
+                q = Mid$(low, j, 1)
+                If q = """" Or q = "'" Then
+                    target = LTrim$(Mid$(low, j + 1, 5))
+                    If Left$(target, 1) <> "#" And Left$(target, 5) <> "data:" Then
+                        problem = "it refers outside itself"
+                        Return False
+                    End If
+                End If
+            End If
+            i = j
+        Loop
+        i = 1
+        Do
+            i = InStr(i, low, "url(")
+            If i = 0 Then Exit Do
+            target = LTrim$(Mid$(low, i + 4, 6))
+            If Left$(target, 1) = """" Or Left$(target, 1) = "'" Then target = LTrim$(Mid$(target, 2))
+            If Left$(target, 1) <> "#" And Left$(target, 5) <> "data:" Then
+                problem = "it refers outside itself"
+                Return False
+            End If
+            i = i + 4
+        Loop
+        Return True
+    End Function
+
+    ' The value of an attribute of a start tag, or "".
+    Private Function Attribute(ByVal tag As String, ByVal name As String) As String
+        Dim low As String = LCase$(tag)
+        Dim key As String = LCase$(name)
+        Dim i As Long = 1
+        Dim j As Long
+        Dim before As String
+        Dim q As String
+        Dim e As Long
+        Do
+            i = InStr(i, low, key)
+            If i = 0 Then Return ""
+            before = Mid$(low, i - 1, 1)
+            j = i + Len(key)
+            If before = " " Or before = vbTab Or before = vbCr Or before = vbLf Then
+                Do While Mid$(low, j, 1) = " "
+                    j = j + 1
+                Loop
+                If Mid$(low, j, 1) = "=" Then
+                    j = j + 1
+                    Do While Mid$(low, j, 1) = " "
+                        j = j + 1
+                    Loop
+                    q = Mid$(tag, j, 1)
+                    If q = """" Or q = "'" Then
+                        e = InStr(j + 1, tag, q)
+                        If e > 0 Then Return Mid$(tag, j + 1, e - j - 1)
+                    End If
+                End If
+            End If
+            i = j
+        Loop
+    End Function
+
+    ' A number, with "px" or nothing after it.
+    Private Function Length(ByVal s As String, ByRef n As Double) As Boolean
+        s = Trim$(s)
+        If LCase$(Right$(s, 2)) = "px" Then s = Left$(s, Len(s) - 2)
+        If Len(s) = 0 Then Return False
+        Dim v As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(s, v, problem) Then Return False
+        If v.Kind <> iaNumber Then Return False
+        n = v.DblValue
+        Return True
+    End Function
+End Class
+
+' PNG (SPEC.md section 8.1): written from pixels, for a backend that has its pixels and no
+' encoder of its own, and checked, for every picture a backend gives.
+Module IaPng
+    Private mCrc(0 To 255) As LongLong
+    Private mCrcReady As Boolean
+
+    ' A PNG of the pixels: width by height, 8-bit RGBA, rows from the top, each pixel R, G, B, A,
+    ' from rgba(0). The image data is stored, not compressed, so that the same pixels always give
+    ' the same bytes; its length is the bytes written.
+    [MustBeQualified]
+    Public Function Encode(ByRef rgba() As Byte, ByVal width As Long, ByVal height As Long, ByRef length As Long) As Byte()
+        If width <= 0 Or height <= 0 Then Err.Raise 5, "IaPng.Encode", "a PNG has at least one pixel"
+        Dim rowBytes As Long = width * 4 + 1
+        Dim rawLen As Long = rowBytes * height
+        Dim blocks As Long = (rawLen + 65534) \ 65535
+        Dim zlibLen As Long = 2 + rawLen + blocks * 5 + 4
+        Dim total As Long = 8 + (12 + 13) + (12 + zlibLen) + 12
+        Dim out() As Byte
+        ReDim out(0 To total - 1)
+        Dim at As Long
+        Dim sig As Variant = Array(137, 80, 78, 71, 13, 10, 26, 10)
+        Dim i As Long
+        For i = 0 To 7
+            out(i) = sig(i)
+        Next
+        at = 8
+        ' IHDR
+        Dim start As Long = at
+        PutU32 out, at, 13
+        PutType out, at, "IHDR"
+        PutU32 out, at, width
+        PutU32 out, at, height
+        out(at) = 8: out(at + 1) = 6: out(at + 2) = 0: out(at + 3) = 0: out(at + 4) = 0
+        at = at + 5
+        PutCrc out, start, at
+        ' IDAT: a zlib stream of stored blocks
+        start = at
+        PutU32 out, at, zlibLen
+        PutType out, at, "IDAT"
+        out(at) = &H78: out(at + 1) = &H1
+        at = at + 2
+        Dim a1 As Long = 1
+        Dim a2 As Long = 0
+        Dim left_ As Long = rawLen
+        Dim inBlock As Long
+        Dim n As Long
+        Dim row As Long
+        Dim col As Long
+        Dim src As Long
+        Dim b As Byte
+        For row = 0 To height - 1
+            For col = -1 To width * 4 - 1
+                If inBlock = 0 Then
+                    n = left_
+                    If n > 65535 Then n = 65535
+                    If left_ = n Then out(at) = 1 Else out(at) = 0
+                    out(at + 1) = n And &HFF
+                    out(at + 2) = (n \ 256) And &HFF
+                    out(at + 3) = (65535 - n) And &HFF
+                    out(at + 4) = ((65535 - n) \ 256) And &HFF
+                    at = at + 5
+                    inBlock = n
+                    left_ = left_ - n
+                End If
+                If col < 0 Then
+                    b = 0
+                Else
+                    b = rgba(src)
+                    src = src + 1
+                End If
+                out(at) = b
+                at = at + 1
+                inBlock = inBlock - 1
+                a1 = a1 + b
+                If a1 >= 65521 Then a1 = a1 - 65521
+                a2 = a2 + a1
+                If a2 >= 65521 Then a2 = a2 - 65521
+            Next
+        Next
+        PutU32 out, at, CLngLng(a2) * 65536 + a1
+        PutCrc out, start, at
+        ' IEND
+        start = at
+        PutU32 out, at, 0
+        PutType out, at, "IEND"
+        PutCrc out, start, at
+        length = at
+        Return out
+    End Function
+
+    ' Whether the first count bytes of png are a PNG as section 8.1 has it: the signature, an
+    ' IHDR of 8-bit RGBA, not interlaced, then chunks whose lengths fit, ending with IEND.
+    ' width and height are the IHDR's; problem says what is wrong.
+    [MustBeQualified]
+    Public Function Check(ByRef png() As Byte, ByVal count As Long, ByRef width As Long, ByRef height As Long, ByRef problem As String) As Boolean
+        Dim sig As Variant = Array(137, 80, 78, 71, 13, 10, 26, 10)
+        Dim i As Long
+        If count < 8 + 25 + 12 Then
+            problem = "it is too short to be a PNG"
+            Return False
+        End If
+        For i = 0 To 7
+            If png(i) <> sig(i) Then
+                problem = "it has no PNG signature"
+                Return False
+            End If
+        Next
+        If GetU32(png, 8) <> 13 Or TypeAt(png, 12) <> "IHDR" Then
+            problem = "it does not begin with an IHDR"
+            Return False
+        End If
+        Dim w As LongLong = GetU32(png, 16)
+        Dim h As LongLong = GetU32(png, 20)
+        If w = 0 Or h = 0 Or w > 2147483647 Or h > 2147483647 Then
+            problem = "it has no pixel"
+            Return False
+        End If
+        If png(24) <> 8 Or png(25) <> 6 Then
+            problem = "it is not 8-bit RGBA"
+            Return False
+        End If
+        If png(28) <> 0 Then
+            problem = "it is interlaced"
+            Return False
+        End If
+        Dim at As Long = 33
+        Dim n As LongLong
+        Dim t As String
+        Dim sawData As Boolean
+        Do
+            If at + 12 > count Then
+                problem = "it does not end with an IEND"
+                Return False
+            End If
+            n = GetU32(png, at)
+            t = TypeAt(png, at + 4)
+            If at + 12 + n > count Then
+                problem = "its " & t & " chunk runs past its end"
+                Return False
+            End If
+            If t = "IDAT" Then sawData = True
+            at = at + 12 + CLng(n)
+            If t = "IEND" Then Exit Do
+        Loop
+        If Not sawData Then
+            problem = "it has no image data"
+            Return False
+        End If
+        If at <> count Then
+            problem = "it has bytes after its IEND"
+            Return False
+        End If
+        width = CLng(w)
+        height = CLng(h)
+        Return True
+    End Function
+
+    ' CRC-32 of png(first) to png(last - 1), as PNG's chunks have it.
+    [MustBeQualified]
+    Public Function Crc32(ByRef b() As Byte, ByVal first As Long, ByVal last As Long) As LongLong
+        If Not mCrcReady Then
+            Dim k As Long
+            Dim j As Long
+            Dim c As LongLong
+            For k = 0 To 255
+                c = k
+                For j = 1 To 8
+                    If (c And 1) <> 0 Then c = 3988292384^ Xor (c \ 2) Else c = c \ 2
+                Next
+                mCrc(k) = c
+            Next
+            mCrcReady = True
+        End If
+        Dim r As LongLong = 4294967295^
+        Dim i As Long
+        For i = first To last - 1
+            r = mCrc(CLng((r Xor b(i)) And 255)) Xor (r \ 256)
+        Next
+        Return r Xor 4294967295^
+    End Function
+
+    Private Sub PutU32(ByRef b() As Byte, ByRef at As Long, ByVal v As LongLong)
+        b(at) = CByte((v \ 16777216) And 255)
+        b(at + 1) = CByte((v \ 65536) And 255)
+        b(at + 2) = CByte((v \ 256) And 255)
+        b(at + 3) = CByte(v And 255)
+        at = at + 4
+    End Sub
+
+    Private Sub PutType(ByRef b() As Byte, ByRef at As Long, ByVal t As String)
+        Dim i As Long
+        For i = 1 To 4
+            b(at + i - 1) = Asc(Mid$(t, i, 1))
+        Next
+        at = at + 4
+    End Sub
+
+    ' The CRC of a chunk that starts at start (its length) and whose data ends at at.
+    Private Sub PutCrc(ByRef b() As Byte, ByVal start As Long, ByRef at As Long)
+        PutU32 b, at, Crc32(b, start + 4, at)
+    End Sub
+
+    Private Function GetU32(ByRef b() As Byte, ByVal at As Long) As LongLong
+        Return CLngLng(b(at)) * 16777216 + CLngLng(b(at + 1)) * 65536 + CLngLng(b(at + 2)) * 256 + b(at + 3)
+    End Function
+
+    Private Function TypeAt(ByRef b() As Byte, ByVal at As Long) As String
+        Return Chr$(b(at)) & Chr$(b(at + 1)) & Chr$(b(at + 2)) & Chr$(b(at + 3))
+    End Function
+End Module

@@ -1,0 +1,146 @@
+' The stand-in's drawing (SPEC.md section 5.16, through the library's IaCapture.twin). It has no
+' window, so it draws one of its own: an 800x600 client area in the theme's colour, with two runs
+' of text, each drawn as a box of the text's colour: a title, and the open project's path. The
+' raster is written with IaPng; the vector is an SVG of the same boxes with each run as <text>.
+' It has no font file, so a vector capture lists no fonts. The same state gives the same bytes.
+
+Class StandinCapture
+    ' Where the open project's path comes from.
+    Public Work As StandinWork
+
+    ' The runs drawn in the window: IaTextRun, in client pixels at 1x.
+    Public Function WindowRuns() As Collection
+        Dim r As New Collection
+        r.Add MakeRun("twinBASIC stand-in", 8, 4, 160, 16)
+        Dim path As String
+        If Not Work Is Nothing Then path = Work.State().Path
+        If Len(path) > 0 Then r.Add MakeRun(path, 8, 578, 600, 16)
+        Return r
+    End Function
+
+    Private Function MakeRun(ByVal text As String, ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaTextRun
+        Dim run As New IaTextRun
+        run.Text = text
+        run.Bounds.SetTo x, y, w, h
+        run.Family = "Segoe UI"
+        run.Size = 12
+        Return run
+    End Function
+
+    ' The runs that meet the area, each marked clipped when the area does not hold it whole.
+    Private Function RunsIn(ByVal area As IaRect) As Collection
+        Dim r As New Collection
+        Dim run As IaTextRun
+        For Each run In WindowRuns()
+            If Meets(run.Bounds, area) Then
+                run.Clipped = Not area.Holds(run.Bounds)
+                r.Add run
+            End If
+        Next
+        Return r
+    End Function
+
+    Private Function Meets(ByVal a As IaRect, ByVal b As IaRect) As Boolean
+        Return a.X < b.X + b.W And b.X < a.X + a.W And a.Y < b.Y + b.H And b.Y < a.Y + a.H
+    End Function
+
+    ' The theme's background and text colours, as R, G, B.
+    Private Sub Colours(ByVal theme As String, ByRef back() As Byte, ByRef fore() As Byte)
+        ReDim back(0 To 2)
+        ReDim fore(0 To 2)
+        If theme = "dark" Then
+            back(0) = &H1E: back(1) = &H1E: back(2) = &H1E
+            fore(0) = &HD4: fore(1) = &HD4: fore(2) = &HD4
+        Else
+            back(0) = &HFF: back(1) = &HFF: back(2) = &HFF
+            fore(0) = &H20: fore(1) = &H20: fore(2) = &H20
+        End If
+    End Sub
+
+    Public Sub Raster(ByVal job As IaCaptureJob)
+        Dim back() As Byte
+        Dim fore() As Byte
+        Colours job.Theme, back, fore
+        Dim alpha As Long = 255
+        Select Case Len(job.Background)
+            Case 7, 9
+                back(0) = CByte("&H" & Mid$(job.Background, 2, 2))
+                back(1) = CByte("&H" & Mid$(job.Background, 4, 2))
+                back(2) = CByte("&H" & Mid$(job.Background, 6, 2))
+                If Len(job.Background) = 9 Then alpha = CLng("&H" & Mid$(job.Background, 8, 2))
+        End Select
+        If job.Background = "transparent" Then alpha = 0
+        Dim runs As Collection = RunsIn(job.Bounds)
+        Dim w As Long = job.PixelWidth
+        Dim h As Long = job.PixelHeight
+        Dim px() As Byte
+        ReDim px(0 To CLng(w) * h * 4 - 1)
+        Dim s As Double = job.PixelScale
+        Dim i As Long
+        Dim x As Long
+        Dim y As Long
+        Dim cx As Double
+        Dim cy As Double
+        Dim inRun As Boolean
+        Dim run As IaTextRun
+        For y = 0 To h - 1
+            cy = job.Bounds.Y + (y + 0.5) / s
+            For x = 0 To w - 1
+                cx = job.Bounds.X + (x + 0.5) / s
+                inRun = False
+                For Each run In runs
+                    If run.Bounds.HoldsPoint(cx, cy) Then inRun = True
+                Next
+                If inRun Then
+                    px(i) = fore(0): px(i + 1) = fore(1): px(i + 2) = fore(2): px(i + 3) = 255
+                Else
+                    px(i) = back(0): px(i + 1) = back(1): px(i + 2) = back(2): px(i + 3) = CByte(alpha)
+                End If
+                i = i + 4
+            Next
+        Next
+        Dim n As Long
+        Dim png() As Byte = IaPng.Encode(px, w, h, n)
+        job.SetPng png, n
+        Set job.Runs = runs
+        job.Complete
+    End Sub
+
+    Public Sub Vector(ByVal job As IaCaptureJob)
+        Dim back() As Byte
+        Dim fore() As Byte
+        Colours job.Theme, back, fore
+        Dim b As IaRect = job.Bounds
+        Dim runs As Collection = RunsIn(b)
+        Dim svg As String = "<svg xmlns=""http://www.w3.org/2000/svg"" width=""" & Num(b.W) & """ height=""" & Num(b.H) & _
+            """ viewBox=""" & Num(b.X) & " " & Num(b.Y) & " " & Num(b.W) & " " & Num(b.H) & """>" & _
+            "<rect x=""" & Num(b.X) & """ y=""" & Num(b.Y) & """ width=""" & Num(b.W) & """ height=""" & Num(b.H) & _
+            """ fill=""" & Hex6(back) & """/>"
+        Dim run As IaTextRun
+        For Each run In runs
+            svg = svg & "<text x=""" & Num(run.Bounds.X) & """ y=""" & Num(run.Bounds.Y + run.Size) & """ font-family=""" & _
+                run.Family & """ font-weight=""" & run.Weight & """ font-style=""" & run.Style & """ font-size=""" & _
+                Num(run.Size) & """ fill=""" & Hex6(fore) & """>" & Escape(run.Text) & "</text>"
+        Next
+        job.Svg = svg & "</svg>"
+        Set job.Runs = runs
+        job.Complete
+    End Sub
+
+    Public Sub Text(ByVal job As IaCaptureJob)
+        Set job.Runs = RunsIn(job.Bounds)
+        job.Complete
+    End Sub
+
+    Private Function Num(ByVal d As Double) As String
+        Return IaJson.Serialize(IaJson.NewDouble(d))
+    End Function
+
+    Private Function Hex6(ByRef c() As Byte) As String
+        Return "#" & Right$("0" & Hex$(c(0)), 2) & Right$("0" & Hex$(c(1)), 2) & Right$("0" & Hex$(c(2)), 2)
+    End Function
+
+    Private Function Escape(ByVal s As String) As String
+        Return Replace(Replace(Replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+    End Function
+End Class

@@ -1954,3 +1954,112 @@ Class FakeCompiler
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with an element tree and a drawing (IaCapture.twin). Each capture's job is kept in
+' Jobs, for the test to finish; ClientRect is the window's client area.
+Class FakeCapture
+    Implements IaIdeBackend
+    Implements IaElementTree
+    Implements IaCaptureModel
+
+    Public Tree As New FakeTree
+    Public Inner As FakeBackend
+    Public ClientRect As New IaRect
+    Public Jobs As New Collection
+
+    Private Sub Class_Initialize()
+        Set Inner = Tree.Inner
+        ClientRect.SetTo 0, 0, 800, 600
+    End Sub
+
+    ' The last job handed over.
+    Public Function LastJob() As IaCaptureJob
+        If Jobs.Count = 0 Then Return Nothing
+        Return Jobs(Jobs.Count)
+    End Function
+
+    Private Function IaCaptureModel_ClientBounds() As IaRect
+        Return ClientRect
+    End Function
+
+    Private Sub IaCaptureModel_Raster(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Vector(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Text(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Window(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Function IaElementTree_Root() As Long
+        Dim t As IaElementTree = Tree
+        Return t.Root()
+    End Function
+
+    Private Function IaElementTree_Node(ByVal h As Long) As IaNode
+        Dim t As IaElementTree = Tree
+        Return t.Node(h)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal h As Long) As Collection
+        Dim t As IaElementTree = Tree
+        Return t.Children(h)
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal h As Long) As Long
+        Dim t As IaElementTree = Tree
+        Return t.Parent(h)
+    End Function
+
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        Dim t As IaElementTree = Tree
+        Return t.HitTest(atX, atY)
+    End Function
+
+    Private Function IaElementTree_Items(ByVal h As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        Dim t As IaElementTree = Tree
+        Return t.Items(h, first, limit, total)
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

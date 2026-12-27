@@ -186,6 +186,8 @@ Class IaServer
     Private mEditors As IaEditors
     ' The problems and compiler views, when the backend implements IaCompilerModel.
     Private mCompilerViews As IaCompilerViews
+    ' The capture domain, when the backend implements IaCaptureModel.
+    Private mCaptures As IaCaptures
     ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
     Private mDialogs As IaDialogs
     ' What a native call takes the client's lines through: the output, when it is an
@@ -409,6 +411,18 @@ Class IaServer
             Set mCompilerViews = New IaCompilerViews
             mCompilerViews.Init compilerModel, mBackend, Me, mClock, mLink
             AddServed caps, mCompilerViews.Methods()
+        End If
+        ' the capture domain (IaCapture.twin); capture.vector and capture.window when the backend
+        ' lists them, and a transparent background when it lists capture.alpha
+        Set mCaptures = Nothing
+        If TypeOf mBackend Is IaCaptureModel Then
+            Dim captureModel As IaCaptureModel = mBackend
+            Dim captureTree As IaElementTree
+            If TypeOf mBackend Is IaElementTree Then Set captureTree = mBackend
+            Set mCaptures = New IaCaptures
+            mCaptures.Init captureModel, mBackend, captureTree, Me, Listed(theirs, "capture.vector"), _
+                Listed(theirs, "capture.window"), Listed(theirs, "capture.alpha")
+            AddServed caps, mCaptures.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -1500,6 +1514,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mCaptures Is Nothing Then
+            If mCaptures.Serves(c.Method) Then
+                mCaptures.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1715,6 +1735,16 @@ Class IaServer
     End Sub
 
     ' Lists a domain's names in hello's capabilities and as served.
+    ' Whether the backend's capabilities list the name.
+    Private Function Listed(ByVal theirs As IaValue, ByVal name As String) As Boolean
+        If theirs Is Nothing Then Return False
+        Dim i As Long
+        For i = 0 To theirs.Count - 1
+            If theirs.ItemAt(i).StrValue = name Then Return True
+        Next
+        Return False
+    End Function
+
     Private Sub AddServed(ByVal caps As IaValue, ByVal names As Variant)
         Dim own As Variant
         For Each own In names

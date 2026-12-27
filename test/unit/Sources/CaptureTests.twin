@@ -1,0 +1,306 @@
+' The capture domain (SPEC.md section 5.16) over FakeCapture: the params' checks, the target
+' snapped outward at the scale, the checks of the backend's PNG and SVG (section 8), forbidden
+' (section 9), and IaPng.
+
+[TestFixture]
+Module CaptureTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' Gives the job a PNG of w by h transparent pixels.
+    Private Sub GivePng(ByVal job As IaCaptureJob, ByVal w As Long, ByVal h As Long)
+        Dim px() As Byte
+        ReDim px(0 To w * h * 4 - 1)
+        Dim n As Long
+        Dim png() As Byte = IaPng.Encode(px, w, h, n)
+        job.SetPng png, n
+    End Sub
+
+    Private Function Run(ByVal text As String) As IaTextRun
+        Dim r As New IaTextRun
+        r.Text = text
+        r.Bounds.SetTo 1, 2, 30, 12
+        r.Family = "Segoe UI"
+        r.Size = 12
+        r.Node = 7
+        Return r
+    End Function
+
+    Private Function Runs(ParamArray texts() As Variant) As Collection
+        Dim c As New Collection
+        Dim t As Variant
+        For Each t In texts
+            c.Add Run(CStr(t))
+        Next
+        Return c
+    End Function
+
+    [TestCase]
+    Public Sub Capabilities_RasterAndTextAlways_VectorAndWindowWhenListed()
+        Kit.BeginCapture
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """capture.raster"",""capture.text""") > 0, caps
+        Assert.Strict.IsFalse InStr(caps, "capture.vector") > 0, caps
+        Assert.Strict.IsFalse InStr(caps, "capture.window") > 0, caps
+        Kit.BeginCapture "capture.vector capture.window"
+        caps = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """capture.raster"",""capture.text"",""capture.vector"",""capture.window""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Raster_SnapsTheRectOutwardAtTheScale()
+        Kit.BeginCapture
+        Request "capture.raster", "{""target"":{""rect"":{""x"":0.3,""y"":1.2,""w"":10.2,""h"":5}},""scale"":2}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Assert.Strict.AreEqual 21&, job.PixelWidth
+        Assert.Strict.AreEqual 11&, job.PixelHeight
+        Assert.Strict.AreEqual "{""x"":0,""y"":1,""w"":10.5,""h"":5.5}", IaJson.Serialize(job.Bounds.ToJson())
+        Assert.Strict.AreEqual "theme", job.Background
+        Assert.Strict.AreEqual 0&, job.Handle
+    End Sub
+
+    [TestCase]
+    Public Sub Raster_AnswersThePngTheBoundsAndTheScale()
+        Kit.BeginCapture
+        Request "capture.raster", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":3,""h"":2}}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        GivePng job, 3, 2
+        Set job.Runs = New Collection
+        job.AddSubstituted "BETA", 2
+        job.Complete
+        Dim line As String = Kit.Sink.LastLine
+        Assert.Strict.AreEqual """iVBORw0KGgo", Left$(Kit.Field(line, "result.png"), 12)
+        Assert.Strict.AreEqual "{""x"":0,""y"":0,""w"":3,""h"":2}", Kit.Field(line, "result.bounds")
+        Assert.Strict.AreEqual "1", Kit.Field(line, "result.scale")
+        Assert.Strict.AreEqual "[{""pattern"":""BETA"",""count"":2}]", Kit.Field(line, "result.substituted")
+    End Sub
+
+    [TestCase]
+    Public Sub Raster_APictureOfTheWrongSizeIsRefused()
+        Kit.BeginCapture
+        Request "capture.raster", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":3,""h"":2}},""scale"":2}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        GivePng job, 3, 2
+        job.Complete
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.IsTrue InStr(Kit.Sink.LastLine, "3 by 2 pixels, not 6 by 4") > 0, Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Raster_BytesThatAreNotAPngAreRefused()
+        Kit.BeginCapture
+        Request "capture.raster", "{""target"":{""window"":true}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Assert.Strict.AreEqual "{""x"":0,""y"":0,""w"":800,""h"":600}", IaJson.Serialize(job.Bounds.ToJson())
+        Dim b(0 To 63) As Byte
+        job.SetPng b, 64
+        job.Complete
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.IsTrue InStr(Kit.Sink.LastLine, "no PNG signature") > 0, Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Target_ExactlyOneMember()
+        Kit.BeginCapture
+        Request "capture.raster", "{""target"":{}}"
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual """target""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "capture.raster", "{""target"":{""window"":true,""rect"":{""x"":0,""y"":0,""w"":1,""h"":1}}}", 2
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "capture.raster", "{}", 3
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "capture.raster", "{""target"":{""window"":false}}", 4
+        Assert.Strict.AreEqual """target.window""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "capture.raster", "{""target"":{""window"":true},""scale"":0}", 5
+        Assert.Strict.AreEqual """scale""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "capture.raster", "{""target"":{""window"":true},""scale"":30}", 6
+        Assert.Strict.AreEqual """scale""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual 0&, Kit.CaptureFake.Jobs.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Target_AHandleIsTheElementsBounds_OrStale_NotVisible_ZeroSize()
+        Kit.BeginCapture
+        Dim root As IaNode = Kit.TreeFake.AddNode(0, "window", "window", "", True, 0, 0, 800, 600)
+        Dim btn As IaNode = Kit.TreeFake.AddNode(root.Handle, "toolbar.build", "button", "", True, 10, 20, 24, 24)
+        Dim hid As IaNode = Kit.TreeFake.AddNode(root.Handle, "panel.hidden", "panel", "", False, 0, 0, 10, 10)
+        Dim flat As IaNode = Kit.TreeFake.AddNode(root.Handle, "panel.flat", "panel", "", True, 0, 0, 10, 0)
+        Request "capture.raster", "{""target"":{""handle"":" & btn.Handle & "}}"
+        Assert.Strict.AreEqual btn.Handle, Kit.CaptureFake.LastJob().Handle
+        Assert.Strict.AreEqual "{""x"":10,""y"":20,""w"":24,""h"":24}", IaJson.Serialize(Kit.CaptureFake.LastJob().Bounds.ToJson())
+        Kit.CaptureFake.LastJob().Fail "refused", "the test ends it"
+        Request "capture.raster", "{""target"":{""handle"":999}}", 2
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Request "capture.raster", "{""target"":{""handle"":" & hid.Handle & "}}", 3
+        Assert.Strict.AreEqual "notVisible", Kit.LastCode()
+        Request "capture.raster", "{""target"":{""handle"":" & flat.Handle & "}}", 4
+        Assert.Strict.AreEqual "zeroSize", Kit.LastCode()
+        Request "capture.raster", "{""target"":{""window"":true},""exclude"":[999]}", 5
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Background_KeepNeedsTransparent_TransparentNeedsAlpha()
+        Kit.BeginCapture
+        Dim root As IaNode = Kit.TreeFake.AddNode(0, "window", "window", "", True, 0, 0, 800, 600)
+        Request "capture.raster", "{""target"":{""window"":true},""keep"":[" & root.Handle & "]}"
+        Assert.Strict.AreEqual """keep""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""transparent""}", 2
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """capture.alpha""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""#11223380""}", 3
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""red""}", 4
+        Assert.Strict.AreEqual """background""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""#ABC""}", 5
+        Assert.Strict.AreEqual "#aabbcc", Kit.CaptureFake.LastJob().Background
+        Kit.CaptureFake.LastJob().Fail "refused", "the test ends it"
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""#112233FF""}", 6
+        Assert.Strict.AreEqual "#112233", Kit.CaptureFake.LastJob().Background
+        Kit.CaptureFake.LastJob().Fail "refused", "the test ends it"
+
+        Kit.BeginCapture "capture.alpha"
+        Set root = Kit.TreeFake.AddNode(0, "window", "window", "", True, 0, 0, 800, 600)
+        Request "capture.raster", "{""target"":{""window"":true},""background"":""transparent"",""keep"":[" & root.Handle & "],""theme"":""dark""}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Assert.Strict.AreEqual "transparent", job.Background
+        Assert.Strict.AreEqual root.Handle, CLng(job.Keep(1))
+        Assert.Strict.AreEqual "dark", job.Theme
+    End Sub
+
+    [TestCase]
+    Public Sub RequireIdle_IsNotIdleWhileTheUiMoves()
+        Kit.BeginCapture
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Request "capture.raster", "{""target"":{""window"":true},""requireIdle"":true}"
+        Assert.Strict.AreEqual "notIdle", Kit.LastCode()
+        Assert.Strict.AreEqual "[""ui""]", Kit.Field(Kit.Sink.LastLine, "error.data.pending")
+        Assert.Strict.AreEqual 0&, Kit.CaptureFake.Jobs.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Forbidden_ADrawnPatternFailsTheCapture()
+        Kit.BeginCapture "", "{""forbidden"":[""someone-secret""]}"
+        Request "capture.raster", "{""target"":{""window"":true}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        GivePng job, 800, 600
+        Set job.Runs = Runs("Project", "C:\Users\someone-secret\x.twin")
+        job.Complete
+        Assert.Strict.AreEqual "forbidden", Kit.LastCode()
+        Assert.Strict.AreEqual """someone-secret""", Kit.Field(Kit.Sink.LastLine, "error.data.pattern")
+        Assert.Strict.AreEqual """C:\\Users\\someone-secret\\x.twin""", Kit.Field(Kit.Sink.LastLine, "error.data.text")
+        Assert.Strict.IsFalse InStr(Kit.Sink.LastLine, "png") > 0, Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Forbidden_NoRunsIsRefused_ARegexIsUnsupported()
+        Kit.BeginCapture "", "{""forbidden"":[""secret""]}"
+        Request "capture.raster", "{""target"":{""window"":true}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        GivePng job, 800, 600
+        job.Complete
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Kit.BeginCapture "", "{""forbidden"":[""/sec.et/""]}"
+        Request "capture.raster", "{""target"":{""window"":true}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual 0&, Kit.CaptureFake.Jobs.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Text_AnswersTheRuns()
+        Kit.BeginCapture
+        Request "capture.text", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":100,""h"":20}}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Set job.Runs = Runs("Build")
+        job.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""runs"":[{""text"":""Build"",""bounds"":{""x"":1,""y"":2,""w"":30,""h"":12}," & _
+            """font"":{""family"":""Segoe UI"",""size"":12,""weight"":400,""style"":""normal""},""clipped"":false,""node"":7}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Vector_AnswersAnSvgThatPassesTheChecks()
+        Kit.BeginCapture "capture.vector"
+        Request "capture.vector", "{""target"":{""rect"":{""x"":5,""y"":5,""w"":40,""h"":20}}}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        job.Svg = "<svg xmlns=""http://www.w3.org/2000/svg"" width=""40"" height=""20px"" viewBox=""5 5 40 20"">" & _
+            "<defs><clipPath id=""c""><rect width=""4"" height=""4""/></clipPath></defs>" & _
+            "<image href=""data:image/png;base64,AAAA"" clip-path=""url(#c)""/><text x=""1"">A</text></svg>"
+        Set job.Runs = Runs("A")
+        Dim f As New IaFontUse
+        f.Family = "Segoe UI"
+        f.File = "segoeui.ttf"
+        f.Glyphs.Add 36
+        job.Fonts.Add f
+        job.Images = 1
+        job.Complete
+        Dim line As String = Kit.Sink.LastLine
+        Assert.Strict.AreEqual "", Kit.ErrorCode(line), line
+        Assert.Strict.AreEqual "{""x"":5,""y"":5,""w"":40,""h"":20}", Kit.Field(line, "result.bounds")
+        Assert.Strict.AreEqual "[{""family"":""Segoe UI"",""weight"":400,""style"":""normal"",""file"":""segoeui.ttf"",""glyphs"":[36]}]", _
+            Kit.Field(line, "result.fonts")
+        Assert.Strict.AreEqual "1", Kit.Field(line, "result.images")
+        Assert.Strict.AreEqual "[]", Kit.Field(line, "result.unsupported")
+    End Sub
+
+    [TestCase]
+    Public Sub Vector_TheChecksOfSection8_2()
+        Dim r As New IaRect
+        r.SetTo 0, 0, 40, 20
+        Dim cap As New IaCaptures
+        Dim problem As String
+        Const HEAD As String = "<svg width=""40"" height=""20"" viewBox=""0 0 40 20"">"
+        Assert.Strict.IsTrue cap.CheckSvg(HEAD & "</svg>", r, problem), problem
+        Assert.Strict.IsFalse cap.CheckSvg(HEAD & "<script>x()</script></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg(HEAD & "<foreignObject/></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg(HEAD & "<image href=""http://x/y.png""/></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg(HEAD & "<rect fill=""url(file.svg#g)""/></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg(HEAD & "<use xlink:href='other.svg#a'/></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg("<svg width=""41"" height=""20"" viewBox=""0 0 40 20""></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg("<svg width=""40"" height=""20""></svg>", r, problem)
+        Assert.Strict.IsFalse cap.CheckSvg("", r, problem)
+    End Sub
+
+    [TestCase]
+    Public Sub Window_AnswersThePngAndBothBounds()
+        Kit.BeginCapture "capture.window"
+        Request "capture.window", "{""frame"":true}"
+        Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
+        Assert.Strict.IsTrue job.WithFrame
+        GivePng job, 4, 3
+        Set job.Runs = New Collection
+        Set job.WindowBounds = New IaRect
+        job.WindowBounds.SetTo 108, 131, 4, 2
+        Set job.FrameBounds = New IaRect
+        job.FrameBounds.SetTo 100, 100, 4, 3
+        job.Complete
+        Dim line As String = Kit.Sink.LastLine
+        Assert.Strict.AreEqual "{""x"":108,""y"":131,""w"":4,""h"":2}", Kit.Field(line, "result.bounds")
+        Assert.Strict.AreEqual "{""x"":100,""y"":100,""w"":4,""h"":3}", Kit.Field(line, "result.frameBounds")
+    End Sub
+
+    [TestCase]
+    Public Sub Png_EncodeGivesWhatCheckTakes()
+        Dim px() As Byte
+        ReDim px(0 To 300& * 300& * 4& - 1)
+        px(0) = 255
+        Dim n As Long
+        Dim png() As Byte = IaPng.Encode(px, 300, 300, n)
+        Dim w As Long
+        Dim h As Long
+        Dim problem As String
+        Assert.Strict.IsTrue IaPng.Check(png, n, w, h, problem), problem
+        Assert.Strict.AreEqual 300&, w
+        Assert.Strict.AreEqual 300&, h
+        ' "IEND"'s CRC, as every PNG ends
+        Assert.Strict.AreEqual &HAE&, CLng(png(n - 4))
+        Assert.Strict.AreEqual &H82&, CLng(png(n - 1))
+        Assert.Strict.IsFalse IaPng.Check(png, n - 1, w, h, problem)
+    End Sub
+
+    [TestCase]
+    Public Sub Png_Crc32OfTheCheckString()
+        Dim b() As Byte = StrConv("123456789", vbFromUnicode)
+        Assert.Strict.AreEqual 3421780262^, IaPng.Crc32(b, 0, 9)
+    End Sub
+End Module

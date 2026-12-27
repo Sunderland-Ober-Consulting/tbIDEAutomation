@@ -1,7 +1,8 @@
 ' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
 ' that serves the lifecycle of section 3, the registry tree (section 3.3, through the library's
 ' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
-' compiler views over a compiler of its own (section 5.9, Compiler.twin). It has no window. The
+' compiler views over a compiler of its own (section 5.9, Compiler.twin), and captures of a window
+' it draws for itself (section 5.16, Capture.twin). It has no real window. The
 ' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -30,6 +31,7 @@ Module Standin
         Set backend.Compiler.Server = server
         Set backend.Work.Compiler = backend.Compiler
         Set backend.Compiler.Work = backend.Work
+        Set backend.Capture.Work = backend.Work
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -106,6 +108,7 @@ Class StandinBackend
     Implements IaProjectModel
     Implements IaEditorModel
     Implements IaCompilerModel
+    Implements IaCaptureModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -117,6 +120,7 @@ Class StandinBackend
     Public Registry As New IaRegistry
     Public Work As New StandinWork
     Public Compiler As New StandinCompiler
+    Public Capture As New StandinCapture
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -161,6 +165,9 @@ Class StandinBackend
         ' its compiler raises the compile events itself, with no compiler link
         a.AddItem IaJson.NewString("compile.started")
         a.AddItem IaJson.NewString("compile.ended")
+        ' it writes an SVG of its drawing, and draws on a transparent background
+        a.AddItem IaJson.NewString("capture.vector")
+        a.AddItem IaJson.NewString("capture.alpha")
         Return a
     End Function
 
@@ -189,7 +196,31 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor and the compiler alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler and capture alone"
+    End Sub
+
+    ' ---- IaCaptureModel, by Capture ----
+
+    Private Function IaCaptureModel_ClientBounds() As IaRect
+        Dim r As New IaRect
+        r.SetTo 0, 0, 800, 600
+        Return r
+    End Function
+
+    Private Sub IaCaptureModel_Raster(ByVal job As IaCaptureJob)
+        Capture.Raster job
+    End Sub
+
+    Private Sub IaCaptureModel_Vector(ByVal job As IaCaptureJob)
+        Capture.Vector job
+    End Sub
+
+    Private Sub IaCaptureModel_Text(ByVal job As IaCaptureJob)
+        Capture.Text job
+    End Sub
+
+    Private Sub IaCaptureModel_Window(ByVal job As IaCaptureJob)
+        job.Fail IaWire.ErrUnsupported, "the stand-in has no window of its own"
     End Sub
 
     ' ---- IaProjectModel, by Work ----
