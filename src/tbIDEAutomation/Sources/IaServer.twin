@@ -180,6 +180,10 @@ Class IaServer
     Private mMenus As IaMenus
     ' The layout domain, when the backend implements IaLayoutModel; Nothing otherwise.
     Private mLayouts As IaLayouts
+    ' The project and explorer domains, when the backend implements IaProjectModel; the editor
+    ' and language domains, when it implements IaEditorModel; Nothing otherwise.
+    Private mProjects As IaProjects
+    Private mEditors As IaEditors
     ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
     Private mDialogs As IaDialogs
     ' What a native call takes the client's lines through: the output, when it is an
@@ -235,6 +239,18 @@ Class IaServer
     ' request, the old ones come back.
     Public Property Get Config() As IaConfig
         Return mConfig
+    End Property
+
+    ' The project domain, through which the backend says what happened to its project
+    ' (IaProject.twin); Nothing until Start, and when the backend has no IaProjectModel.
+    Public Property Get Projects() As IaProjects
+        Return mProjects
+    End Property
+
+    ' The editor domain, through which the backend says what happened in its editor
+    ' (IaEditor.twin); Nothing until Start, and when the backend has no IaEditorModel.
+    Public Property Get Editors() As IaEditors
+        Return mEditors
     End Property
 
     ' The private clipboard, which the IDE's copy and paste use under clipboard "private".
@@ -352,6 +368,29 @@ Class IaServer
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
             Next
+        End If
+        ' the project and explorer domains (IaProject.twin), with the hold of opens
+        Set mProjects = Nothing
+        If TypeOf mBackend Is IaProjectModel Then
+            Dim projectModel As IaProjectModel = mBackend
+            Set mProjects = New IaProjects
+            mProjects.Init projectModel, mBackend, Me, mClock
+            AddServed caps, mProjects.Methods()
+        End If
+        ' the editor and language domains (IaEditor.twin); editor.setHiddenRanges when the backend
+        ' lists its token
+        Set mEditors = Nothing
+        If TypeOf mBackend Is IaEditorModel Then
+            Dim editorModel As IaEditorModel = mBackend
+            Dim hidden As Boolean
+            If Not theirs Is Nothing Then
+                For i = 0 To theirs.Count - 1
+                    If theirs.ItemAt(i).StrValue = "editor.hiddenRanges" Then hidden = True
+                Next
+            End If
+            Set mEditors = New IaEditors
+            mEditors.Init editorModel, Me, hidden
+            AddServed caps, mEditors.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -677,6 +716,10 @@ Class IaServer
             If mLayouts.Running Then mLayouts.Tick
             If mEnded Then Exit Sub
         End If
+        If Not mProjects Is Nothing And Not inNative Then
+            If mProjects.Running Then mProjects.Tick
+            If mEnded Then Exit Sub
+        End If
         Dim now As Double = mClock.NowMs()
         ' a wait answers its own result at its timeout (SPEC.md section 2, "Time limits")
         Dim w As IaWait
@@ -792,6 +835,9 @@ Class IaServer
                 End If
                 If m = "ide.setClipboard" Then
                     If PrivateRefused(req, req.Params.Member("clipboard")) Then Exit Sub
+                End If
+                If m = "ide.setProjectOpens" Then
+                    If HoldRefused(req, req.Params.Member("projectOpens")) Then Exit Sub
                 End If
             Case "clipboard.get", "clipboard.set"
                 ' the library's under "private", the backend's under "system": decided when it runs
@@ -1414,6 +1460,18 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mProjects Is Nothing Then
+            If mProjects.Serves(c.Method) Then
+                mProjects.Begin c
+                Exit Sub
+            End If
+        End If
+        If Not mEditors Is Nothing Then
+            If mEditors.Serves(c.Method) Then
+                mEditors.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1460,6 +1518,7 @@ Class IaServer
             Return False
         End If
         If PrivateRefused(req, req.Params.Member("clipboard")) Then Return False
+        If HoldRefused(req, req.Params.Member("projectOpens")) Then Return False
         ' an IDE that does not serve compiler.client refuses it, and takes nothing
         Dim cv As IaValue = req.Params.Member("compiler")
         If Not cv Is Nothing Then
@@ -1481,6 +1540,17 @@ Class IaServer
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "capability", IaJson.NewString("clipboard.private")
         Reply req, IaWire.ErrUnsupported, "this IDE's copy and paste use the system clipboard: it does not serve clipboard.private", d
+        Return True
+    End Function
+
+    ' projectOpens "hold" asked of an IDE that does not list projectOpens.hold: answered
+    ' unsupported, and true.
+    Private Function HoldRefused(ByVal req As IaRequest, ByVal v As IaValue) As Boolean
+        If v Is Nothing Then Return False
+        If v.StrValue <> "hold" Or Contains(mServed, "projectOpens.hold") Then Return False
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "capability", IaJson.NewString("projectOpens.hold")
+        Reply req, IaWire.ErrUnsupported, "this IDE does not hold opens: it does not serve projectOpens.hold", d
         Return True
     End Function
 
@@ -1561,6 +1631,7 @@ Class IaServer
         mEnded = True
         mDialogs.Abandon
         If Not mLayouts Is Nothing Then mLayouts.Abandon
+        If Not mProjects Is Nothing Then mProjects.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
@@ -1612,6 +1683,17 @@ Class IaServer
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "member", IaJson.NewString(member)
         Reply req, IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    ' Lists a domain's names in hello's capabilities and as served.
+    Private Sub AddServed(ByVal caps As IaValue, ByVal names As Variant)
+        Dim own As Variant
+        For Each own In names
+            If Not Contains(mServed, CStr(own)) Then
+                caps.AddItem IaJson.NewString(CStr(own))
+                mServed.Add CStr(own), CStr(own)
+            End If
+        Next
     End Sub
 
     ' Whether the collection holds an item under exactly this name.

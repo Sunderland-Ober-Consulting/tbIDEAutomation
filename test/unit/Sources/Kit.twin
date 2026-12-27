@@ -17,6 +17,8 @@ Module Kit
     Public Pump As FakePump
     ' The backend of BeginLayout.
     Public LayoutFake As FakeLayout
+    ' The backend of BeginProject.
+    Public ProjectFake As FakeProject
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -122,6 +124,25 @@ Module Kit
         Set Server = New IaServer(LayoutFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured (with the params given) and ready server whose backend has a
+    ' project, an explorer and an editor, and serves the names in served.
+    Public Sub BeginProject(Optional ByVal served As String = "", Optional ByVal configureParams As String = "{}")
+        Set ProjectFake = New FakeProject
+        Set Backend = ProjectFake.Inner
+        Dim n As Variant
+        If Len(served) > 0 Then
+            For Each n In Split(served, " ")
+                Backend.Serve n
+            Next
+        End If
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(ProjectFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
         Server.SignalReady
     End Sub
 

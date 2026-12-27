@@ -1,0 +1,280 @@
+' The project and explorer domains (SPEC.md section 5.7) over FakeProject: the reads, the
+' actions' operations, noProject, the hold of opens, the events, and the explorer's actions
+' answered once their change shows and the UI has been still for 100 ms.
+
+[TestFixture]
+Module ProjectTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheProjectMethodsAndTheHold()
+        Kit.BeginProject
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """project.get"",""project.settings"",""project.setSettings"",""project.files""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """explorer.setFilter"",""ide.setProjectOpens"",""project.opening""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """projectOpens.hold""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Get_AnswersTheProjectAndItsVersion()
+        Kit.BeginProject
+        Request "project.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""path"":""C:\\p\\Demo.twinproj"",""id"":""{ID}"",""loaded"":true," & _
+            """dirty"":false,""closing"":false,""traceMode"":false,""target"":""win32"",""unsavedTransactions"":0,""version"":0}}", Kit.Sink.LastLine
+        Kit.ProjectFake.St.Path = ""
+        Kit.ProjectFake.St.Id = ""
+        Kit.Server.Projects.DirtyChanged False
+        Request "project.get", "{}", 2
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.path")
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.id")
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_SettingsFilesAndReadFile()
+        Kit.BeginProject
+        Request "project.settings"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""settings"":{""project.name"":""Demo""}}}", Kit.Sink.LastLine
+        Request "project.files", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""items"":[{""path"":""/Demo/Packages"",""name"":""Packages"",""type"":""folder""," & _
+            """packagesFolder"":true},{""path"":""/Demo/Sources/Main.twin"",""name"":""Main.twin"",""type"":""twin""}]}}", Kit.Sink.LastLine
+        Request "project.files", "{""folder"":""/Demo/Sources""}", 3
+        Assert.Strict.AreEqual "1", CStr(IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("items").Count)
+        Request "project.files", "{""folder"":""/Demo/Nope""}", 4
+        Assert.Strict.AreEqual "{""folder"":""/Demo/Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "project.readFile", "{""path"":""/Demo/Sources/Main.twin""}", 5
+        Assert.Strict.AreEqual "{""text"":""Module Main\nEnd Module\n""}", Kit.Field(Kit.Sink.LastLine, "result")
+        Request "project.readFile", "{""path"":""/Demo/Resources/icon.ico""}", 6
+        Assert.Strict.AreEqual "{""data"":""AAEC""}", Kit.Field(Kit.Sink.LastLine, "result")
+        Request "project.readFile", "{""path"":""/Demo/Nope.twin""}", 7
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":""/Demo/Nope.twin""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
+    Public Sub NoProject_ForWhatNeedsOne()
+        Kit.BeginProject
+        Kit.ProjectFake.St.Path = ""
+        Dim m As Variant
+        Dim id As Long
+        For Each m In Array("project.settings", "project.files", "project.saveAll", "project.close")
+            id = id + 1
+            Request CStr(m), "{}", id
+            Assert.Strict.AreEqual "noProject", Kit.LastCode(), CStr(m)
+        Next
+        Request "project.setTraceMode", "{""on"":true}", 10
+        Assert.Strict.AreEqual "noProject", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+        ' open, new and import need none
+        Request "project.open", "{""path"":""C:\\p\\Other.twinproj""}", 11
+        Assert.Strict.AreEqual "open C:\p\Other.twinproj", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Actions_AreAnsweredOnceTheBackendCompletesThem()
+        Kit.BeginProject
+        Dim n As Long = Kit.Sink.Count
+        Request "project.saveAll"
+        Assert.Strict.AreEqual "saveAll", Kit.ProjectFake.TakeLog()
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Request "project.close", "{}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Kit.ProjectFake.Op("project.saveAll").Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "project.new", "{""template"":""Standard EXE"",""name"":""Hello"",""folder"":""C:\\p""}", 3
+        Kit.ProjectFake.Op("project.new").Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""path"":""C:\\p\\Hello.twinproj""}}", Kit.Sink.LastLine
+        Request "project.export", "{""dir"":""C:\\out""}", 4
+        Kit.ProjectFake.Op("project.export").Complete
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""files"":[""C:\\out\\Main.twin""]}}", Kit.Sink.LastLine
+        Request "project.setSettings", "{""settings"":{""a"":1}}", 5
+        Kit.ProjectFake.Op("project.setSettings").Fail IaWire.ErrRefused, "the dialog refused it"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "id")
+        Request "project.close", "{""discard"":true}", 6
+        Request "project.saveAs", "{""path"":""C:\\p\\Copy.twinproj""}", 7
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "new Standard EXE Hello C:\p" & vbLf & "export C:\out" & vbLf & "settings {""a"":1}" & vbLf & "close True", _
+            Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Actions_AnOperationAfterTheTimeoutWritesNothingAndFreesTheAction()
+        Kit.BeginProject
+        Request "project.saveAll", "{""timeout"":500}"
+        Later 500
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Assert.Strict.IsTrue Kit.ProjectFake.Op("project.saveAll").TimedOut
+        Kit.ProjectFake.Op("project.saveAll").Complete
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ProjectFake.TakeLog
+        Request "project.import", "{""path"":""C:\\vb\\Old.vbp""}", 2
+        Assert.Strict.AreEqual "import C:\vb\Old.vbp", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Actions_BadParams()
+        Kit.BeginProject
+        Request "project.open"
+        Assert.Strict.AreEqual """path""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "project.open", "{""path"":""""}"
+        Assert.Strict.AreEqual """path""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "project.close", "{""discard"":""yes""}"
+        Assert.Strict.AreEqual """discard""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "project.setSettings", "{""settings"":[]}"
+        Assert.Strict.AreEqual """settings""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "project.new", "{""template"":""t"",""name"":""n""}"
+        Assert.Strict.AreEqual """folder""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "project.setTraceMode"
+        Assert.Strict.AreEqual """on""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_AnOpenWaitsForProceedOrCancel()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}"
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""project.*""]}}"
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\A.twinproj", "recent")
+        Assert.Strict.AreEqual "{""path"":""C:\\p\\A.twinproj"",""source"":""recent""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\B.twinproj", "dragDrop")
+        Assert.Strict.AreEqual 2&, Kit.Server.Projects.HeldCount
+        Request "project.proceed"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "project.cancel", "{}", 2
+        Assert.Strict.AreEqual "decided C:\p\A.twinproj True" & vbLf & "decided C:\p\B.twinproj False", Kit.ProjectFake.TakeLog()
+        Request "project.proceed", "{}", 3
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_ProceedAnswersBesideARunningOpen()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}"
+        Request "project.open", "{""path"":""C:\\p\\A.twinproj""}"
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\A.twinproj", "api")
+        Request "project.proceed", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Kit.ProjectFake.Op("project.open").Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_HonourGoesOnAndSetProjectOpensChangesIt()
+        Kit.BeginProject
+        Assert.Strict.IsTrue Kit.Server.Projects.Opening("C:\p\A.twinproj", "menu")
+        Request "ide.setProjectOpens", "{""projectOpens"":""hold""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\A.twinproj", "menu")
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_TheEndOfTheConnectionLetsHeldOpensGoOn()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}"
+        Kit.Server.Projects.Opening "C:\p\A.twinproj", "startPage"
+        Request "quit"
+        Assert.Strict.AreEqual "decided C:\p\A.twinproj True", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_AnIdeWithoutTheModelRefusesIt()
+        Kit.Begin "", False
+        Kit.Send "{""id"":1,""method"":""configure"",""params"":{""projectOpens"":""hold""}}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual "{""capability"":""projectOpens.hold""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
+    Public Sub Events_OpenedClosedSavedAndDirty()
+        Kit.BeginProject
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""project.*""]}}"
+        Kit.Server.Projects.Opened "C:\p\Demo.twinproj"
+        Assert.Strict.AreEqual "{""event"":""project.opened"",""params"":{""path"":""C:\\p\\Demo.twinproj""}}", _
+            "{""event"":" & Kit.Field(Kit.Sink.LastLine, "event") & ",""params"":" & Kit.Field(Kit.Sink.LastLine, "params") & "}"
+        Dim files As New Collection
+        files.Add "C:\p\Demo.twinproj"
+        Kit.Server.Projects.Saved files
+        Assert.Strict.AreEqual "{""files"":[""C:\\p\\Demo.twinproj""]}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Projects.DirtyChanged True
+        Assert.Strict.AreEqual "{""dirty"":true}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Projects.Closed "C:\p\Demo.twinproj"
+        Assert.Strict.AreEqual """project.closed""", Kit.Field(Kit.Sink.LastLine, "event")
+        Request "project.get"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Explorer_GetAnswersTheRowsAndTheirState()
+        Kit.BeginProject
+        Request "explorer.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""rows"":[" & _
+            "{""index"":0,""text"":""Sources"",""visible"":true,""selected"":false,""bounds"":{""x"":0,""y"":40,""w"":200,""h"":20}," & _
+            """data"":{""path"":""/Demo/Sources"",""type"":""folder""},""children"":[" & _
+            "{""index"":0,""text"":""Main.twin"",""visible"":false,""selected"":false,""bounds"":null," & _
+            """data"":{""path"":""/Demo/Sources/Main.twin"",""type"":""twin""}}],""expanded"":false}," & _
+            "{""index"":1,""text"":""Settings"",""visible"":true,""selected"":false,""bounds"":{""x"":0,""y"":60,""w"":200,""h"":20}," & _
+            """data"":{""path"":""/Demo/Settings"",""type"":""json""}}]," & _
+            """mode"":""object"",""filter"":"""",""selected"":[],""version"":0}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Explorer_ExpandIsAnsweredOnceItShowsAndTheUiIsStill()
+        Kit.BeginProject
+        Kit.ProjectFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "explorer.expand", "{""path"":""/Demo/Sources""}"
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ProjectFake.ApplyPending
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":{""x"":0,""y"":40,""w"":200,""h"":20}}}", Kit.Sink.LastLine
+        Request "explorer.collapse", "{""path"":""/Demo/Sources""}", 2
+        Kit.ProjectFake.ApplyPending
+        Later 100
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "id")
+        Assert.Strict.IsFalse Kit.ProjectFake.Row("/Demo/Sources").Expanded
+    End Sub
+
+    [TestCase]
+    Public Sub Explorer_RevealSelectModeAndFilter()
+        Kit.BeginProject
+        Request "explorer.reveal", "{""path"":""/Demo/Sources/Main.twin""}"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""bounds"":{""x"":0,""y"":60,""w"":200,""h"":20}}}", Kit.Sink.LastLine
+        Request "explorer.select", "{""paths"":[""/Demo/Settings"",""/Demo/Sources""]}", 2
+        Later 100
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""bounds"":{""x"":0,""y"":60,""w"":200,""h"":20}}}", Kit.Sink.LastLine
+        Request "explorer.setMode", "{""mode"":""file""}", 3
+        Later 100
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Request "explorer.setFilter", "{""text"":""Ma""}", 4
+        Later 100
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "reveal /Demo/Sources/Main.twin" & vbLf & "select /Demo/Settings|/Demo/Sources" & vbLf & _
+            "mode file" & vbLf & "filter =Ma", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Explorer_Errors()
+        Kit.BeginProject
+        Request "explorer.expand", "{""path"":""/Demo/Nope""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":""/Demo/Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "explorer.select", "{""paths"":[""/Demo/Settings"",""/Demo/Nope""]}"
+        Assert.Strict.AreEqual "{""path"":""/Demo/Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "explorer.select", "{""paths"":[1]}"
+        Assert.Strict.AreEqual """paths.0""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "explorer.setMode", "{""mode"":""tree""}"
+        Assert.Strict.AreEqual """mode""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+    End Sub
+End Module

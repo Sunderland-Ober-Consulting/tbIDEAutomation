@@ -1288,3 +1288,498 @@ Class FakeLayout
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with a project, its explorer and an editor (IaProject.twin, IaEditor.twin). Each
+' action's operation is kept in Ops, by method, for the test to complete or fail; with
+' AutoComplete, the fake applies it and completes it at once.
+Class FakeProject
+    Implements IaIdeBackend
+    Implements IaProjectModel
+    Implements IaEditorModel
+
+    Public Inner As New FakeBackend
+    Public St As New IaProjectState
+    Public Log As New Collection
+    Public AutoComplete As Boolean
+    ' The explorer: its rows, mode, filter and selection; DelayChanges holds its changes back.
+    Public Rows As New Collection
+    Public Mode As String
+    Public Filter As String
+    Public Selected As New Collection
+    Public DelayChanges As Boolean
+    ' The editor.
+    Public Ed As New IaEditorState
+    Public TextVersion As LongLong
+    Public Content As String
+    Public TabList As New Collection
+    Public Wid As New IaEditorWidgets
+    Public Pending As Long
+
+    Private mOps As New Collection
+    Private mDelayed As New Collection
+
+    Private Sub Class_Initialize()
+        St.Path = "C:\p\Demo.twinproj"
+        St.Id = "{ID}"
+        St.Loaded = True
+        St.Target = "win32"
+        Mode = "object"
+        Dim folder As IaItem = MakeRow(0, "Sources", "/Demo/Sources", "folder", True)
+        folder.Expandable = True
+        Set folder.Children = New Collection
+        Dim child As IaItem = MakeRow(0, "Main.twin", "/Demo/Sources/Main.twin", "twin", False)
+        child.Visible = False
+        folder.Children.Add child
+        Rows.Add folder
+        Rows.Add MakeRow(1, "Settings", "/Demo/Settings", "json", True)
+        Ed.File = "/Demo/Sources/Main.twin"
+        Ed.Kind = "code"
+        Ed.Line = 1
+        Ed.Column = 1
+        Ed.LineText = "Module Main"
+        Ed.LineCount = 3
+        Ed.Focused = True
+        Ed.FirstVisibleLine = 1
+        Ed.LastVisibleLine = 3
+        Content = "Module Main" & vbLf & "End Module" & vbLf
+        TextVersion = 7
+        Dim t As New IaTab
+        t.Handle = 50
+        t.Name = "Main.twin"
+        t.File = "/Demo/Sources/Main.twin"
+        t.Selected = True
+        Set t.Bounds = MakeRect(200, 20, 80, 24)
+        Set t.CloseBounds = MakeRect(264, 24, 12, 12)
+        TabList.Add t
+        Wid.HoverOpen = True
+        Wid.HoverText = "Sub Main()"
+        Set Wid.HoverLinks = New Collection
+        Wid.HoverLinks.Add "https://docs/Main"
+        Set Wid.HoverBounds = MakeRect(40, 40, 100, 20)
+        Pending = 2
+    End Sub
+
+    Private Function MakeRect(ByVal x As Double, ByVal y As Double, ByVal w As Double, ByVal h As Double) As IaRect
+        Dim r As New IaRect
+        r.SetTo x, y, w, h
+        Return r
+    End Function
+
+    Private Function MakeRow(ByVal i As Long, ByVal t As String, ByVal path As String, ByVal kind As String, ByVal drawn As Boolean) As IaItem
+        Dim it As New IaItem
+        it.Index = i
+        it.Text = t
+        it.Visible = drawn
+        If drawn Then Set it.Bounds = MakeRect(0, 40 + i * 20, 200, 20)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "path", IaJson.NewString(path)
+        d.SetMember "type", IaJson.NewString(kind)
+        Set it.Data = d
+        Return it
+    End Function
+
+    ' The operation of the last call of the method, or Nothing.
+    Public Function Op(ByVal method As String) As IaOperation
+        On Error Resume Next
+        Set Op = mOps(method)
+        Err.Clear
+    End Function
+
+    Private Sub Keep(ByVal entry As String, ByVal o As IaOperation)
+        Log.Add entry
+        On Error Resume Next
+        mOps.Remove o.Method
+        On Error GoTo 0
+        mOps.Add o, o.Method
+        If AutoComplete Then o.Complete
+    End Sub
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Public Function Row(ByVal path As String) As IaItem
+        Return Find(Rows, path)
+    End Function
+
+    Private Function Find(ByVal list As Collection, ByVal path As String) As IaItem
+        If list Is Nothing Then Return Nothing
+        Dim it As IaItem
+        Dim f As IaItem
+        For Each it In list
+            If it.Data.Member("path").StrValue = path Then Return it
+            Set f = Find(it.Children, path)
+            If Not f Is Nothing Then Return f
+        Next
+        Return Nothing
+    End Function
+
+    ' The explorer changes held back by DelayChanges take effect.
+    Public Sub ApplyPending()
+        Dim e As Variant
+        For Each e In mDelayed
+            Apply CStr(e)
+        Next
+        Set mDelayed = New Collection
+    End Sub
+
+    Private Sub Change(ByVal entry As String)
+        Log.Add entry
+        If DelayChanges Then mDelayed.Add entry Else Apply entry
+    End Sub
+
+    Private Sub Apply(ByVal entry As String)
+        Dim sp As Long = InStr(entry, " ")
+        Dim verb As String = Left$(entry, sp - 1)
+        Dim arg As String = Mid$(entry, sp + 1)
+        Select Case verb
+            Case "expand": Row(arg).Expanded = True
+            Case "collapse": Row(arg).Expanded = False
+            Case "reveal"
+                Row("/Demo/Sources").Expanded = True
+                Row(arg).Visible = True
+                Set Row(arg).Bounds = MakeRect(0, 60, 200, 20)
+            Case "select"
+                Set Selected = New Collection
+                Dim p As Variant
+                For Each p In Split(arg, "|")
+                    Selected.Add CStr(p)
+                Next
+            Case "mode": Mode = arg
+            Case "filter": Filter = Mid$(arg, 2)
+        End Select
+    End Sub
+
+    ' ---- IaProjectModel ----
+
+    Private Function IaProjectModel_State() As IaProjectState
+        Return St
+    End Function
+
+    Private Function IaProjectModel_Settings() As IaValue
+        Return IaJson.Parse("{""project.name"":""Demo""}")
+    End Function
+
+    Private Function IaProjectModel_Files(ByVal folder As String) As Collection
+        Dim c As New Collection
+        Dim f As IaProjectFile
+        If folder = "" Then
+            Set f = New IaProjectFile
+            f.Path = "/Demo/Packages"
+            f.Name = "Packages"
+            f.FileType = "folder"
+            f.PackagesFolder = True
+            c.Add f
+        ElseIf folder <> "/Demo/Sources" Then
+            Return Nothing
+        End If
+        Set f = New IaProjectFile
+        f.Path = "/Demo/Sources/Main.twin"
+        f.Name = "Main.twin"
+        f.FileType = "twin"
+        c.Add f
+        Return c
+    End Function
+
+    Private Function IaProjectModel_ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
+            ByRef data() As Byte, ByRef count As Long) As Boolean
+        Select Case path
+            Case "/Demo/Sources/Main.twin"
+                text = Content
+                Return True
+            Case "/Demo/Resources/icon.ico"
+                binary = True
+                ReDim data(0 To 2)
+                data(0) = 0
+                data(1) = 1
+                data(2) = 2
+                count = 3
+                Return True
+        End Select
+        Return False
+    End Function
+
+    Private Sub IaProjectModel_SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
+        Keep "settings " & IaJson.Serialize(settings), op
+    End Sub
+
+    Private Sub IaProjectModel_OpenProject(ByVal path As String, ByVal op As IaOperation)
+        Keep "open " & path, op
+    End Sub
+
+    Private Sub IaProjectModel_CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+        Keep "close " & discard, op
+    End Sub
+
+    Private Sub IaProjectModel_NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
+        op.Path = folder & "\" & projectName & ".twinproj"
+        Keep "new " & template & " " & projectName & " " & folder, op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAll(ByVal op As IaOperation)
+        Keep "saveAll", op
+    End Sub
+
+    Private Sub IaProjectModel_SaveAs(ByVal path As String, ByVal op As IaOperation)
+        Keep "saveAs " & path, op
+    End Sub
+
+    Private Sub IaProjectModel_ImportProject(ByVal path As String, ByVal op As IaOperation)
+        Keep "import " & path, op
+    End Sub
+
+    Private Sub IaProjectModel_ExportProject(ByVal folder As String, ByVal op As IaOperation)
+        Set op.Strings = New Collection
+        op.Strings.Add folder & "\Main.twin"
+        Keep "export " & folder, op
+    End Sub
+
+    Private Sub IaProjectModel_SetTraceMode(ByVal turnOn As Boolean, ByVal op As IaOperation)
+        Keep "trace " & turnOn, op
+    End Sub
+
+    Private Sub IaProjectModel_OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+        Log.Add "decided " & path & " " & proceed
+    End Sub
+
+    Private Function IaProjectModel_ExplorerRows() As Collection
+        Return Rows
+    End Function
+
+    Private Function IaProjectModel_ExplorerMode() As String
+        Return Mode
+    End Function
+
+    Private Function IaProjectModel_ExplorerFilter() As String
+        Return Filter
+    End Function
+
+    Private Function IaProjectModel_ExplorerSelected() As Collection
+        Return Selected
+    End Function
+
+    Private Sub IaProjectModel_ExpandRow(ByVal path As String)
+        Change "expand " & path
+    End Sub
+
+    Private Sub IaProjectModel_CollapseRow(ByVal path As String)
+        Change "collapse " & path
+    End Sub
+
+    Private Sub IaProjectModel_SelectRows(ByVal paths As Collection)
+        Dim s As String
+        Dim p As Variant
+        For Each p In paths
+            If Len(s) > 0 Then s = s & "|"
+            s = s & p
+        Next
+        Change "select " & s
+    End Sub
+
+    Private Sub IaProjectModel_RevealRow(ByVal path As String)
+        Change "reveal " & path
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerMode(ByVal mode As String)
+        Change "mode " & mode
+    End Sub
+
+    Private Sub IaProjectModel_SetExplorerFilter(ByVal text As String)
+        Change "filter =" & text
+    End Sub
+
+    ' ---- IaEditorModel ----
+
+    Private Function IaEditorModel_State() As IaEditorState
+        Return Ed
+    End Function
+
+    Private Function IaEditorModel_Text(ByVal file As String, ByRef text As String, ByRef version As LongLong) As Boolean
+        If file <> "" And file <> Ed.File Then Return False
+        If Ed.File = "" Then Return False
+        text = Content
+        version = TextVersion
+        Return True
+    End Function
+
+    Private Function IaEditorModel_Tabs() As Collection
+        Return TabList
+    End Function
+
+    Private Function IaEditorModel_RecentlyClosed() As Collection
+        Dim c As New Collection
+        c.Add "/Demo/Sources/Old.twin"
+        Return c
+    End Function
+
+    Private Function IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
+        If line > Ed.LineCount Then Return False
+        Set r = MakeRect(40 + (column - 1) * 8, 20 + (line - 1) * 16, 8, 16)
+        visible = line <= Ed.LastVisibleLine
+        Return True
+    End Function
+
+    Private Function IaEditorModel_Find(ByVal what As String) As Collection
+        Dim c As New Collection
+        If what <> "Module" Then Return c
+        Dim p As New IaPlace
+        p.SetTo Ed.File, 1, 1
+        c.Add p
+        Set p = New IaPlace
+        p.SetTo Ed.File, 2, 5
+        c.Add p
+        Return c
+    End Function
+
+    Private Function IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
+        Log.Add "decorations " & firstLine & " " & lastLine
+        Dim c As New Collection
+        Dim i As Long
+        Dim d As IaLineDecoration
+        For i = firstLine To lastLine
+            Set d = New IaLineDecoration
+            d.Line = i
+            d.Breakpoint = i = 2
+            If i = 1 Then
+                d.MarkerSeverity = 2
+                d.MarkerMessage = "unused"
+            End If
+            c.Add d
+        Next
+        Return c
+    End Function
+
+    Private Function IaEditorModel_Widgets() As IaEditorWidgets
+        Return Wid
+    End Function
+
+    Private Function IaEditorModel_PendingRequests() As Long
+        Return Pending
+    End Function
+
+    Private Sub IaEditorModel_OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Ed.File = file
+        If line > 0 Then Ed.Line = line
+        If column > 0 Then Ed.Column = column
+        Keep "open " & file & " " & line & " " & column, op
+    End Sub
+
+    Private Sub IaEditorModel_SetCursor(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Ed.Line = line
+        Ed.Column = column
+        Keep "cursor " & line & " " & column, op
+    End Sub
+
+    Private Sub IaEditorModel_SetSelection(ByVal range As IaRange, ByVal op As IaOperation)
+        Set Ed.Selection = range
+        Keep "select " & IaJson.Serialize(range.ToJson()), op
+    End Sub
+
+    Private Sub IaEditorModel_Replace(ByVal range As IaRange, ByVal text As String, ByVal op As IaOperation)
+        TextVersion = TextVersion + 1
+        op.Version = TextVersion
+        Keep "replace " & range.StartPlace.Line & ":" & range.StartPlace.Column & "-" & range.EndPlace.Line & ":" & range.EndPlace.Column & " " & text, op
+    End Sub
+
+    Private Sub IaEditorModel_SetText(ByVal text As String, ByVal op As IaOperation)
+        Content = text
+        TextVersion = TextVersion + 1
+        op.Version = TextVersion
+        Keep "setText " & text, op
+    End Sub
+
+    Private Sub IaEditorModel_UndoTo(ByVal version As LongLong, ByVal op As IaOperation)
+        TextVersion = version
+        op.Version = version
+        Keep "undoTo " & version, op
+    End Sub
+
+    Private Sub IaEditorModel_CloseTab(ByVal handle As Long, ByVal op As IaOperation)
+        Keep "closeTab " & handle, op
+    End Sub
+
+    Private Sub IaEditorModel_SelectTab(ByVal handle As Long, ByVal op As IaOperation)
+        Keep "selectTab " & handle, op
+    End Sub
+
+    Private Sub IaEditorModel_RevealLine(ByVal line As Long, ByVal at As String, ByVal op As IaOperation)
+        Keep "reveal " & line & " " & at, op
+    End Sub
+
+    Private Sub IaEditorModel_SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
+        Dim s As String
+        If ranges Is Nothing Then
+            s = "none"
+        Else
+            Dim sp As IaLineSpan
+            For Each sp In ranges
+                s = s & sp.FirstLine & "-" & sp.LastLine & " "
+            Next
+        End If
+        Keep "hide " & Trim$(s), op
+    End Sub
+
+    Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
+        If args Is Nothing Then Keep "command " & commandId, op Else Keep "command " & commandId & " " & IaJson.Serialize(args), op
+    End Sub
+
+    Private Sub IaEditorModel_Hover(ByVal place As IaPlace, ByVal op As IaOperation)
+        Keep "hover " & IaJson.Serialize(place.ToJson()), op
+    End Sub
+
+    Private Sub IaEditorModel_Definition(ByVal place As IaPlace, ByVal op As IaOperation)
+        Keep "definition " & IaJson.Serialize(place.ToJson()), op
+    End Sub
+
+    Private Sub IaEditorModel_Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
+        Keep "completion " & IaJson.Serialize(place.ToJson()) & " " & lazy, op
+    End Sub
+
+    Private Sub IaEditorModel_SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
+        Keep "signatureHelp " & IaJson.Serialize(place.ToJson()), op
+    End Sub
+
+    ' ---- IaIdeBackend ----
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

@@ -75,6 +75,14 @@
     [
       "../../src/tbIDEAutomation/Sources/IaLayout.twin",
       "Sources/Library/IaLayout.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaProject.twin",
+      "Sources/Library/IaProject.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaEditor.twin",
+      "Sources/Library/IaEditor.twin"
     ]
   ]
 }

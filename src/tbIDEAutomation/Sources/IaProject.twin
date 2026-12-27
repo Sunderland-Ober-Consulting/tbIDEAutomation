@@ -1,0 +1,851 @@
+' IaProject.twin: the project and explorer domains (SPEC.md section 5.7), and what the domains
+' of sections 5.7 and 5.8 share.
+'
+'   IaOperation        an action the backend finishes when it has: Complete or Fail, once
+'   IaOperationOwner   the library's side of an IaOperation; a backend never implements it
+'   IaParams           reading a request's params, answering invalidParams and noSuchElement
+'   IaProjectState     project.get, as the backend describes it
+'   IaProjectFile      an item of project.files
+'   IaProjectModel     what a backend gives of its project and its Project Explorer: it
+'                      implements this beside IaIdeBackend
+'   IaProjects         every request of section 5.7, the hold of projectOpens "hold", and the
+'                      project.* events
+'
+' The library reads the params, writes the JSON and gives the errors; the backend answers what
+' its project is, and does what is asked. A backend that implements IaProjectModel has the
+' server serve every request and event of section 5.7, ide.setProjectOpens and the token
+' projectOpens.hold.
+'
+' The project's actions (project.setSettings, open, close, new, saveAll, saveAs, import,
+' export, setTraceMode) take a long time and can fail on the IDE's own grounds, so each is
+' handed to the backend with an IaOperation, which the backend completes once the action has
+' ended as SPEC.md says (project.open once project.opened, project.saveAll once every file is
+' on disk), or fails with a code of SPEC.md section 2.1. The library answers noProject itself
+' for those that need a project, before the backend sees them.
+'
+' The explorer's actions change what the explorer shows, as the layout's do (IaLayout.twin): the
+' library applies the change through the model, and answers once it shows in explorer.get (the
+' row expanded or collapsed, the rows selected, the row drawn, the mode or the filter in place)
+' and the ui condition of wait.idle has held for 100 ms, counted from when the change was
+' applied. Until then it is looked at on each of the server's ticks; at its timeout the server
+' answers timeout.
+'
+' The backend tells the library what happened through IaServer.Projects: Opening, before every
+' open, from any source; Opened, Closed, Saved and DirtyChanged. Each raises its event, and
+' Opened, Closed and DirtyChanged count a change of project.get. The backend calls
+' IaServer.Changed for project.get's other members, and for explorer.get.
+
+' An action handed to the backend, which it finishes exactly once: Complete, with the members its
+' model's method names set first, or Fail. The library answers the request then. An operation
+' may finish after the request's timeout, or after the connection ended: nothing is written then.
+[COMCreatable(False)]
+Class IaOperation
+    ' project.new: the new project's path.
+    Public Path As String
+    ' language.hover: the markdown, when HasText.
+    Public Text As String
+    Public HasText As Boolean
+    ' project.export: the files written; language.signatureHelp: the signatures. As strings.
+    Public Strings As Collection
+    ' language.definition: IaPlace.
+    Public Places As Collection
+    ' language.completion: IaCompletionItem, and whether the list is incomplete.
+    Public Items As Collection
+    Public Incomplete As Boolean
+    ' editor.replace, editor.setText, editor.undoTo: the text's version after the edit.
+    Public Version As LongLong
+    ' language.signatureHelp: the active signature and parameter, from 0.
+    Public Active As Long
+    Public Parameter As Long
+
+    Private mOwner As IaOperationOwner
+    Private mCall As IaCall
+    Private mDone As Boolean
+
+    Friend Sub Init(ByVal owner As IaOperationOwner, ByVal c As IaCall)
+        Set mOwner = owner
+        Set mCall = c
+    End Sub
+
+    ' The request's method.
+    Public Property Get Method() As String
+        Return mCall.Method
+    End Property
+
+    ' Whether the request's time has run out: the client has its answer, timeout.
+    Public Property Get TimedOut() As Boolean
+        Return mCall.TimedOut
+    End Property
+
+    ' Whether Complete or Fail was called.
+    Public Property Get Finished() As Boolean
+        Return mDone
+    End Property
+
+    ' The action has ended as SPEC.md says.
+    Public Sub Complete()
+        Ends
+        Dim owner As IaOperationOwner = mOwner
+        Set mOwner = Nothing
+        owner.Completed Me, mCall
+    End Sub
+
+    ' The action failed, with a code of SPEC.md section 2.1 and its data.
+    Public Sub Fail(ByVal code As String, ByVal message As String, Optional ByVal data As IaValue = Nothing)
+        Ends
+        Set mOwner = Nothing
+        If Not mCall.Finished Then mCall.Fail code, message, data
+    End Sub
+
+    Private Sub Ends()
+        If mDone Then Err.Raise 5, "IaOperation", "the operation " & mCall.Method & " was finished already"
+        mDone = True
+    End Sub
+End Class
+
+' The library's side of an IaOperation: what answers the request once the backend completes it.
+Class IaOperationOwner
+    Public Sub Completed(ByVal op As IaOperation, ByVal c As IaCall)
+    End Sub
+End Class
+
+' Reading a request's params. Each Read* answers the call and returns false when the member is
+' wrong; when it is absent and not required, it returns true and leaves the value as it was.
+' obj is the object holding the member, key its name there, and member its dotted name from the
+' params, which an error's data names.
+Module IaParams
+    Private Const MaxInt As Double = 2147483647#
+
+    [MustBeQualified]
+    Public Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    ' noSuchElement, with data {<key>: value}.
+    [MustBeQualified]
+    Public Sub NotFound(ByVal c As IaCall, ByVal key As String, ByVal value As IaValue, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember key, value
+        c.Fail IaWire.ErrNoSuchElement, message, d
+    End Sub
+
+    [MustBeQualified]
+    Public Sub NoProject(ByVal c As IaCall)
+        c.Fail IaWire.ErrNoProject, c.Method & " needs a project, and none is open"
+    End Sub
+
+    ' A string; nonEmpty refuses "".
+    [MustBeQualified]
+    Public Function ReadString(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByVal nonEmpty As Boolean, ByRef s As String) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        If v.Kind <> iaString Then
+            Invalid c, member, member & " must be a string"
+            Return False
+        End If
+        If nonEmpty And Len(v.StrValue) = 0 Then
+            Invalid c, member, member & " must not be empty"
+            Return False
+        End If
+        s = v.StrValue
+        Return True
+    End Function
+
+    ' An integer from least up.
+    [MustBeQualified]
+    Public Function ReadInt(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByVal least As Long, ByRef n As Long) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        If v.Kind <> iaNumber Or Not v.IsInteger Then
+            Invalid c, member, member & " must be an integer"
+            Return False
+        End If
+        If v.DblValue < least Or v.DblValue > MaxInt Then
+            Invalid c, member, member & " must be an integer from " & least
+            Return False
+        End If
+        n = CLng(v.IntValue)
+        Return True
+    End Function
+
+    [MustBeQualified]
+    Public Function ReadBool(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByRef b As Boolean) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        If v.Kind <> iaBool Then
+            Invalid c, member, member & " must be a boolean"
+            Return False
+        End If
+        b = v.BoolValue
+        Return True
+    End Function
+
+    ' An object.
+    [MustBeQualified]
+    Public Function ReadObject(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByRef o As IaValue) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        If v.Kind <> iaObject Then
+            Invalid c, member, member & " must be an object"
+            Return False
+        End If
+        Set o = v
+        Return True
+    End Function
+
+    ' One of the strings of choices.
+    [MustBeQualified]
+    Public Function ReadChoice(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByVal choices As Variant, ByRef s As String) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        Dim names As String
+        Dim ch As Variant
+        For Each ch In choices
+            If v.Kind = iaString Then
+                If StrComp(v.StrValue, CStr(ch), vbBinaryCompare) = 0 Then
+                    s = v.StrValue
+                    Return True
+                End If
+            End If
+            If Len(names) > 0 Then names = names & ", "
+            names = names & """" & ch & """"
+        Next
+        Invalid c, member, member & " must be one of " & names
+        Return False
+    End Function
+
+    ' An array of strings, as a Collection; nonEmpty refuses an empty array.
+    [MustBeQualified]
+    Public Function ReadStrings(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByVal required As Boolean, ByVal nonEmpty As Boolean, ByRef list As Collection) As Boolean
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then
+            If required Then Invalid c, member, member & " is required"
+            Return Not required
+        End If
+        If v.Kind <> iaArray Then
+            Invalid c, member, member & " must be an array of strings"
+            Return False
+        End If
+        If nonEmpty And v.Count = 0 Then
+            Invalid c, member, member & " must not be empty"
+            Return False
+        End If
+        Dim r As New Collection
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.ItemAt(i).Kind <> iaString Then
+                Invalid c, member & "." & i, member & "." & i & " must be a string"
+                Return False
+            End If
+            r.Add v.ItemAt(i).StrValue
+        Next
+        Set list = r
+        Return True
+    End Function
+
+    ' A Collection of strings as a JSON array.
+    [MustBeQualified]
+    Public Function StringsJson(ByVal list As Collection) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        If list Is Nothing Then Return a
+        Dim s As Variant
+        For Each s In list
+            a.AddItem IaJson.NewString(CStr(s))
+        Next
+        Return a
+    End Function
+
+    ' A string, or null for "".
+    [MustBeQualified]
+    Public Function StringOrNull(ByVal s As String) As IaValue
+        If Len(s) = 0 Then Return IaJson.NewNull()
+        Return IaJson.NewString(s)
+    End Function
+
+    ' A rectangle, or null for Nothing.
+    [MustBeQualified]
+    Public Function RectOrNull(ByVal r As IaRect) As IaValue
+        If r Is Nothing Then Return IaJson.NewNull()
+        Return r.ToJson()
+    End Function
+
+    ' Whether the list holds the name (StrComp binary).
+    [MustBeQualified]
+    Public Function Lists(ByVal names As Variant, ByVal name As String) As Boolean
+        Dim n As Variant
+        For Each n In names
+            If StrComp(CStr(n), name, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+End Module
+
+' The project as project.get gives it (SPEC.md section 5.7). The library adds version.
+[COMCreatable(False)]
+Class IaProjectState
+    ' The project's file on disk; "" (null) when no project is open.
+    Public Path As String
+    ' The project's id; "" (null) when it has none or none is open.
+    Public Id As String
+    Public Loaded As Boolean
+    Public Dirty As Boolean
+    Public Closing As Boolean
+    Public TraceMode As Boolean
+    ' "win32", "win64" or "nocompile".
+    Public Target As String
+    Public UnsavedTransactions As Long
+
+    ' Whether a project is open: it has a path, loaded or still loading.
+    Public Function IsOpen() As Boolean
+        Return Len(Path) > 0
+    End Function
+
+    Public Function ToJson(ByVal version As LongLong) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "path", IaParams.StringOrNull(Path)
+        v.SetMember "id", IaParams.StringOrNull(Id)
+        v.SetMember "loaded", IaJson.NewBool(Loaded)
+        v.SetMember "dirty", IaJson.NewBool(Dirty)
+        v.SetMember "closing", IaJson.NewBool(Closing)
+        v.SetMember "traceMode", IaJson.NewBool(TraceMode)
+        v.SetMember "target", IaJson.NewString(Target)
+        v.SetMember "unsavedTransactions", IaJson.NewInt(UnsavedTransactions)
+        v.SetMember "version", IaJson.NewInt(version)
+        Return v
+    End Function
+End Class
+
+' An item of project.files (SPEC.md section 5.7).
+[COMCreatable(False)]
+Class IaProjectFile
+    ' The IDE's own path of the file or folder.
+    Public Path As String
+    Public Name As String
+    ' "folder", "twin", "bas", "cls", "frm", "designer", "json", "resource", "package",
+    ' "reference" or "other".
+    Public FileType As String
+    ' Whether it is the Packages folder; written only when true.
+    Public PackagesFolder As Boolean
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "path", IaJson.NewString(Path)
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "type", IaJson.NewString(FileType)
+        If PackagesFolder Then v.SetMember "packagesFolder", IaJson.NewBool(True)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its project and its Project Explorer.
+Class IaProjectModel
+    ' The project as it stands; Path "" when none is open.
+    Public Function State() As IaProjectState
+    End Function
+
+    ' The project's Settings as JSON, an object. Called only while a project is open.
+    Public Function Settings() As IaValue
+    End Function
+
+    ' The files and folders of the project as IaProjectFile, under folder (the IDE's own path),
+    ' or all of them for "". Nothing when there is no such folder. Called only while a project
+    ' is open.
+    Public Function Files(ByVal folder As String) As Collection
+    End Function
+
+    ' A file of the project as the IDE holds it, saved or not: its text, or its bytes, binary
+    ' true, in data(0 To count - 1). False when the project has no such file. Called only while
+    ' a project is open.
+    Public Function ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
+            ByRef data() As Byte, ByRef count As Long) As Boolean
+    End Function
+
+    ' The actions. Each completes op once the action has ended as SPEC.md section 5.7 says, or
+    ' fails it with a code of section 2.1. The library has checked the params, and that a
+    ' project is open for those that need one.
+    Public Sub SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
+    End Sub
+
+    ' The whole File > Open path with no dialog, through IaProjects.Opening with source "api".
+    Public Sub OpenProject(ByVal path As String, ByVal op As IaOperation)
+    End Sub
+
+    ' discard answers the save prompt: true discards the changes, false saves them.
+    Public Sub CloseProject(ByVal discard As Boolean, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Path, the new project's file.
+    Public Sub NewProject(ByVal template As String, ByVal projectName As String, ByVal folder As String, ByVal op As IaOperation)
+    End Sub
+
+    Public Sub SaveAll(ByVal op As IaOperation)
+    End Sub
+
+    Public Sub SaveAs(ByVal path As String, ByVal op As IaOperation)
+    End Sub
+
+    ' A .vbp or files; the dialogs the IDE shows go to the client.
+    Public Sub ImportProject(ByVal path As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Strings, the files written.
+    Public Sub ExportProject(ByVal folder As String, ByVal op As IaOperation)
+    End Sub
+
+    Public Sub SetTraceMode(ByVal turnOn As Boolean, ByVal op As IaOperation)
+    End Sub
+
+    ' The client's answer to an open that IaProjects.Opening held: go on with it, or drop it.
+    Public Sub OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
+    End Sub
+
+    ' The explorer's rows as IaItem, each with data {path, type}, children under their folder.
+    Public Function ExplorerRows() As Collection
+    End Function
+
+    ' "object" or "file".
+    Public Function ExplorerMode() As String
+    End Function
+
+    Public Function ExplorerFilter() As String
+    End Function
+
+    ' The paths of the selected rows, as strings.
+    Public Function ExplorerSelected() As Collection
+    End Function
+
+    ' Each applies a change, as the IDE's own click would; the library has checked that the rows
+    ' exist, and waits for the change itself.
+    Public Sub ExpandRow(ByVal path As String)
+    End Sub
+
+    Public Sub CollapseRow(ByVal path As String)
+    End Sub
+
+    ' Selects exactly these rows, as strings.
+    Public Sub SelectRows(ByVal paths As Collection)
+    End Sub
+
+    ' Expands the row's folders and scrolls it into view.
+    Public Sub RevealRow(ByVal path As String)
+    End Sub
+
+    Public Sub SetExplorerMode(ByVal mode As String)
+    End Sub
+
+    Public Sub SetExplorerFilter(ByVal text As String)
+    End Sub
+End Class
+
+' The requests of section 5.7, and the hold of opens.
+[COMCreatable(False)]
+Class IaProjects
+    Implements IaOperationOwner
+
+    ' How long the ui condition must hold after an explorer change before it is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaProjectModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The explorer action waiting for its change: its call, its rows, its mode or filter, and
+    ' when the change was applied.
+    Private mCall As IaCall
+    Private mPaths As Collection
+    Private mWord As String
+    Private mAppliedMs As Double
+
+    ' The opens held under projectOpens "hold", oldest first: their paths.
+    Private mHeld As New Collection
+
+    Friend Sub Init(ByVal model As IaProjectModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("project.get", "project.settings", "project.setSettings", "project.files", "project.readFile", _
+            "project.open", "project.close", "project.new", "project.saveAll", "project.saveAs", "project.import", _
+            "project.export", "project.setTraceMode", "project.proceed", "project.cancel", "explorer.get", _
+            "explorer.expand", "explorer.collapse", "explorer.select", "explorer.reveal", "explorer.setMode", _
+            "explorer.setFilter", "ide.setProjectOpens", "project.opening", "project.opened", "project.closed", _
+            "project.saved", "project.dirtyChanged", "projectOpens.hold")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' An open is about to start, from any source: "commandLine", "menu", "recent", "startPage",
+    ' "dragDrop" or "api". Raises project.opening. True: go on now. False: the open is held
+    ' under projectOpens "hold", and the library calls IaProjectModel.OpeningDecided with the
+    ' client's answer.
+    Public Function Opening(ByVal path As String, ByVal source As String) As Boolean
+        If Not IaParams.Lists(Array("commandLine", "menu", "recent", "startPage", "dragDrop", "api"), source) Then
+            Err.Raise 5, "IaProjects.Opening", "not a source of an open: " & source
+        End If
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "path", IaJson.NewString(path)
+        p.SetMember "source", IaJson.NewString(source)
+        mServer.Emit "project.opening", p
+        If mServer.Ended Or mServer.Config.Text("projectOpens") <> "hold" Then Return True
+        mHeld.Add path
+        Return False
+    End Function
+
+    ' The project is loaded and its file tree complete.
+    Public Sub Opened(ByVal path As String)
+        mServer.Changed "project.get"
+        EmitPath "project.opened", path
+    End Sub
+
+    Public Sub Closed(ByVal path As String)
+        mServer.Changed "project.get"
+        EmitPath "project.closed", path
+    End Sub
+
+    ' These files are on disk, as strings.
+    Public Sub Saved(ByVal files As Collection)
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "files", IaParams.StringsJson(files)
+        mServer.Emit "project.saved", p
+    End Sub
+
+    Public Sub DirtyChanged(ByVal dirty As Boolean)
+        mServer.Changed "project.get"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "dirty", IaJson.NewBool(dirty)
+        mServer.Emit "project.dirtyChanged", p
+    End Sub
+
+    ' The number of opens held.
+    Public Property Get HeldCount() As Long
+        Return mHeld.Count
+    End Property
+
+    Private Sub EmitPath(ByVal name As String, ByVal path As String)
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "path", IaJson.NewString(path)
+        mServer.Emit name, p
+    End Sub
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Dim st As IaProjectState
+        Dim r As IaValue
+        Dim s As String
+        Dim b As Boolean
+        Select Case c.Method
+            Case "ide.setProjectOpens"
+                ' the library holds the opens: the setting is in Config already
+                c.Respond
+            Case "project.get"
+                c.Respond mModel.State().ToJson(mServer.Version("project.get"))
+            Case "project.settings"
+                If Not NeedsProject(c) Then Exit Sub
+                Set r = IaJson.NewObject()
+                r.SetMember "settings", mModel.Settings()
+                c.Respond r
+            Case "project.files"
+                Dim folder As String
+                If Not IaParams.ReadString(c, pr, "folder", "folder", False, False, folder) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                Dim files As Collection = mModel.Files(folder)
+                If files Is Nothing Then
+                    IaParams.NotFound c, "folder", IaJson.NewString(folder), "the project has no folder " & folder
+                    Exit Sub
+                End If
+                Dim items As IaValue = IaJson.NewArray()
+                Dim f As IaProjectFile
+                For Each f In files
+                    items.AddItem f.ToJson()
+                Next
+                Set r = IaJson.NewObject()
+                r.SetMember "items", items
+                c.Respond r
+            Case "project.readFile"
+                If Not IaParams.ReadString(c, pr, "path", "path", True, True, s) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                Dim text As String
+                Dim data() As Byte
+                Dim count As Long
+                If Not mModel.ReadFile(s, text, b, data, count) Then
+                    IaParams.NotFound c, "path", IaJson.NewString(s), "the project has no file " & s
+                    Exit Sub
+                End If
+                Set r = IaJson.NewObject()
+                If b Then
+                    r.SetMember "data", IaJson.NewString(IaBase64.Encode(data, count))
+                Else
+                    r.SetMember "text", IaJson.NewString(text)
+                End If
+                c.Respond r
+            Case "project.setSettings"
+                Dim settings As IaValue
+                If Not IaParams.ReadObject(c, pr, "settings", "settings", True, settings) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.SetSettings settings, NewOp(c)
+            Case "project.open"
+                If Not IaParams.ReadString(c, pr, "path", "path", True, True, s) Then Exit Sub
+                mModel.OpenProject s, NewOp(c)
+            Case "project.close"
+                If Not IaParams.ReadBool(c, pr, "discard", "discard", False, b) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.CloseProject b, NewOp(c)
+            Case "project.new"
+                Dim template As String
+                Dim projectName As String
+                Dim into As String
+                If Not IaParams.ReadString(c, pr, "template", "template", True, True, template) Then Exit Sub
+                If Not IaParams.ReadString(c, pr, "name", "name", True, True, projectName) Then Exit Sub
+                If Not IaParams.ReadString(c, pr, "folder", "folder", True, True, into) Then Exit Sub
+                mModel.NewProject template, projectName, into, NewOp(c)
+            Case "project.saveAll"
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.SaveAll NewOp(c)
+            Case "project.saveAs"
+                If Not IaParams.ReadString(c, pr, "path", "path", True, True, s) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.SaveAs s, NewOp(c)
+            Case "project.import"
+                If Not IaParams.ReadString(c, pr, "path", "path", True, True, s) Then Exit Sub
+                mModel.ImportProject s, NewOp(c)
+            Case "project.export"
+                If Not IaParams.ReadString(c, pr, "dir", "dir", True, True, s) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.ExportProject s, NewOp(c)
+            Case "project.setTraceMode"
+                If Not IaParams.ReadBool(c, pr, "on", "on", True, b) Then Exit Sub
+                If Not NeedsProject(c) Then Exit Sub
+                mModel.SetTraceMode b, NewOp(c)
+            Case "project.proceed", "project.cancel"
+                If mHeld.Count = 0 Then
+                    c.Fail IaWire.ErrRefused, "no open is held"
+                    Exit Sub
+                End If
+                s = mHeld(1)
+                mHeld.Remove 1
+                mModel.OpeningDecided s, c.Method = "project.proceed"
+                c.Respond
+            Case "explorer.get"
+                Dim rows As IaValue = IaJson.NewArray()
+                Dim it As IaItem
+                For Each it In mModel.ExplorerRows()
+                    rows.AddItem it.ToJson()
+                Next
+                Set r = IaJson.NewObject()
+                r.SetMember "rows", rows
+                r.SetMember "mode", IaJson.NewString(mModel.ExplorerMode())
+                r.SetMember "filter", IaJson.NewString(mModel.ExplorerFilter())
+                r.SetMember "selected", IaParams.StringsJson(mModel.ExplorerSelected())
+                r.SetMember "version", IaJson.NewInt(mServer.Version("explorer.get"))
+                c.Respond r
+            Case Else
+                BeginExplorer c
+        End Select
+    End Sub
+
+    ' The explorer's actions: applied, then answered once they show and the UI is still.
+    Private Sub BeginExplorer(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Dim paths As New Collection
+        Dim word As String
+        Select Case c.Method
+            Case "explorer.expand", "explorer.collapse", "explorer.reveal"
+                If Not IaParams.ReadString(c, pr, "path", "path", True, True, word) Then Exit Sub
+                If Not RowsExist(c, ListOf(word)) Then Exit Sub
+                paths.Add word
+                Select Case c.Method
+                    Case "explorer.expand": mModel.ExpandRow word
+                    Case "explorer.collapse": mModel.CollapseRow word
+                    Case Else: mModel.RevealRow word
+                End Select
+            Case "explorer.select"
+                If Not IaParams.ReadStrings(c, pr, "paths", "paths", True, False, paths) Then Exit Sub
+                If Not RowsExist(c, paths) Then Exit Sub
+                mModel.SelectRows paths
+            Case "explorer.setMode"
+                If Not IaParams.ReadChoice(c, pr, "mode", "mode", True, Array("object", "file"), word) Then Exit Sub
+                mModel.SetExplorerMode word
+            Case "explorer.setFilter"
+                If Not IaParams.ReadString(c, pr, "text", "text", True, False, word) Then Exit Sub
+                mModel.SetExplorerFilter word
+            Case Else
+                Err.Raise 5, "IaProjects", "not a request of section 5.7: " & c.Method
+        End Select
+        Set mCall = c
+        Set mPaths = paths
+        mWord = word
+        mAppliedMs = mClock.NowMs()
+        Look
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended: the explorer's action is dropped, and the held opens go on, as
+    ' under projectOpens "honour".
+    Friend Sub Abandon()
+        Set mCall = Nothing
+        Dim held As Collection = mHeld
+        Set mHeld = New Collection
+        Dim p As Variant
+        For Each p In held
+            mModel.OpeningDecided CStr(p), True
+        Next
+    End Sub
+
+    ' Answers the explorer's action once its change shows and the UI is still.
+    Private Sub Look()
+        Dim result As IaValue = IaJson.NewObject()
+        Dim row As IaItem
+        Dim p As Variant
+        Select Case mCall.Method
+            Case "explorer.expand", "explorer.collapse"
+                Set row = RowOf(mModel.ExplorerRows(), mWord)
+                If row Is Nothing Then Exit Sub
+                If row.Expanded <> (mCall.Method = "explorer.expand") Then Exit Sub
+            Case "explorer.reveal"
+                Set row = RowOf(mModel.ExplorerRows(), mWord)
+                If row Is Nothing Then Exit Sub
+                If row.Bounds Is Nothing Or Not row.Visible Then Exit Sub
+            Case "explorer.select"
+                Dim sel As Collection = mModel.ExplorerSelected()
+                If sel.Count <> mPaths.Count Then Exit Sub
+                For Each p In mPaths
+                    If Not InList(sel, CStr(p)) Then Exit Sub
+                Next
+                If mPaths.Count > 0 Then Set row = RowOf(mModel.ExplorerRows(), CStr(mPaths(1)))
+            Case "explorer.setMode"
+                If StrComp(mModel.ExplorerMode(), mWord, vbBinaryCompare) <> 0 Then Exit Sub
+            Case "explorer.setFilter"
+                If StrComp(mModel.ExplorerFilter(), mWord, vbBinaryCompare) <> 0 Then Exit Sub
+        End Select
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Select Case mCall.Method
+            Case "explorer.setMode", "explorer.setFilter"
+            Case Else
+                If row Is Nothing Then
+                    result.SetMember "bounds", IaJson.NewNull()
+                Else
+                    result.SetMember "bounds", IaParams.RectOrNull(row.Bounds)
+                End If
+        End Select
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond result
+    End Sub
+
+    Private Function NeedsProject(ByVal c As IaCall) As Boolean
+        If mModel.State().IsOpen() Then Return True
+        IaParams.NoProject c
+        Return False
+    End Function
+
+    Private Function NewOp(ByVal c As IaCall) As IaOperation
+        Dim op As New IaOperation
+        op.Init Me, c
+        Return op
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        Select Case c.Method
+            Case "project.new"
+                r.SetMember "path", IaJson.NewString(op.Path)
+            Case "project.export"
+                r.SetMember "files", IaParams.StringsJson(op.Strings)
+        End Select
+        c.Respond r
+    End Sub
+
+    ' Whether every path is a row's; false, with the request answered noSuchElement, when not.
+    Private Function RowsExist(ByVal c As IaCall, ByVal paths As Collection) As Boolean
+        Dim rows As Collection = mModel.ExplorerRows()
+        Dim p As Variant
+        For Each p In paths
+            If RowOf(rows, CStr(p)) Is Nothing Then
+                IaParams.NotFound c, "path", IaJson.NewString(CStr(p)), "the explorer has no row " & p
+                Return False
+            End If
+        Next
+        Return True
+    End Function
+
+    ' The row whose data.path is path, searched through the children too; Nothing when none is.
+    Private Function RowOf(ByVal rows As Collection, ByVal path As String) As IaItem
+        If rows Is Nothing Then Return Nothing
+        Dim it As IaItem
+        Dim found As IaItem
+        Dim pv As IaValue
+        For Each it In rows
+            If Not it.Data Is Nothing Then
+                If it.Data.Kind = iaObject Then
+                    Set pv = it.Data.Member("path")
+                    If Not pv Is Nothing Then
+                        If StrComp(pv.StrValue, path, vbBinaryCompare) = 0 Then Return it
+                    End If
+                End If
+            End If
+            Set found = RowOf(it.Children, path)
+            If Not found Is Nothing Then Return found
+        Next
+        Return Nothing
+    End Function
+
+    Private Function ListOf(ByVal s As String) As Collection
+        Dim l As New Collection
+        l.Add s
+        Return l
+    End Function
+
+    Private Function InList(ByVal list As Collection, ByVal s As String) As Boolean
+        Dim v As Variant
+        For Each v In list
+            If StrComp(CStr(v), s, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+End Class

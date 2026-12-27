@@ -1,0 +1,773 @@
+' IaEditor.twin: the editor and language domains (SPEC.md section 5.8).
+'
+'   IaPlace, IaRange     places in code (SPEC.md, Conventions)
+'   IaLineSpan           {firstLine, lastLine}
+'   IaEditorState        editor.get, as the backend describes it
+'   IaTab                an editor tab
+'   IaLineDecoration     a line of editor.decorations
+'   IaCompletionItem     a completion: language.completion's items, the completion widget's rows
+'   IaAddinWidget        an add-in's widget in the editor
+'   IaEditorWidgets      editor.widgets
+'   IaEditorModel        what a backend gives of its editor and of the compiler's language
+'                        service: it implements this beside IaIdeBackend
+'   IaEditors            every request of section 5.8, and the editor.* events
+'
+' The library reads the params, writes the JSON and gives the errors; the backend answers what
+' its editor shows, and does what is asked. A backend that implements IaEditorModel has the
+' server serve every request and event of section 5.8; editor.setHiddenRanges, and its token,
+' only when the backend lists the token editor.hiddenRanges in its Capabilities.
+'
+' The editor's actions and the language requests are handed to the backend with an IaOperation
+' (IaProject.twin), which the backend completes once the action has ended as SPEC.md says
+' (editor.open once the cursor is final, editor.replace once the compiler has acknowledged the
+' edit, a language request once the compiler has answered), or fails with a code of SPEC.md
+' section 2.1. The library then answers with the editor's state, the text's version, or what the
+' operation carries. The language requests are reads: several may be pending at once.
+'
+' The text's version (editor.text, editor.changed, editor.replace's answer, editor.undoTo's
+' param) is the backend's own for each file, the one editor.undoTo goes back to. The version of
+' editor.get, and wait.change's views editor.get and editor.text, are the server's
+' (IaServer.Changed): the backend calls IaServer.Changed "editor.get" when the cursor, the
+' selection, the focus, the scroll position or the file changes, and IaServer.Editors.Changed
+' when a file's text changes, which counts a change of editor.text.
+
+' A place in code (SPEC.md, Conventions): line and column from 1.
+[COMCreatable(False)]
+Class IaPlace
+    ' The IDE's own path of the file; "" when a request gave none.
+    Public File As String
+    Public Line As Long
+    Public Column As Long
+
+    Public Sub SetTo(ByVal path As String, ByVal atLine As Long, ByVal atColumn As Long)
+        File = path
+        Line = atLine
+        Column = atColumn
+    End Sub
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "line", IaJson.NewInt(Line)
+        v.SetMember "column", IaJson.NewInt(Column)
+        Return v
+    End Function
+End Class
+
+' A range in one file (SPEC.md, Conventions).
+[COMCreatable(False)]
+Class IaRange
+    Public StartPlace As IaPlace
+    Public EndPlace As IaPlace
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "start", StartPlace.ToJson()
+        v.SetMember "end", EndPlace.ToJson()
+        Return v
+    End Function
+End Class
+
+' Lines firstLine to lastLine, from 1.
+[COMCreatable(False)]
+Class IaLineSpan
+    Public FirstLine As Long
+    Public LastLine As Long
+End Class
+
+' The editor as editor.get gives it (SPEC.md section 5.8, EditorState). The library adds version.
+[COMCreatable(False)]
+Class IaEditorState
+    ' The active editor's file; "" (null) when no editor is active.
+    Public File As String
+    ' "code", "designer" or "other"; "" (null) when no editor is active.
+    Public Kind As String
+    Public Line As Long
+    Public Column As Long
+    ' Nothing (null) when nothing is selected.
+    Public Selection As IaRange
+    Public SelectedText As String
+    Public LineText As String
+    Public LineCount As Long
+    Public Focused As Boolean
+    Public ScrollTop As Long
+    Public FirstVisibleLine As Long
+    Public LastVisibleLine As Long
+
+    Public Function ToJson(ByVal version As LongLong) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "file", IaParams.StringOrNull(File)
+        v.SetMember "kind", IaParams.StringOrNull(Kind)
+        v.SetMember "line", IaJson.NewInt(Line)
+        v.SetMember "column", IaJson.NewInt(Column)
+        If Selection Is Nothing Then
+            v.SetMember "selection", IaJson.NewNull()
+        Else
+            v.SetMember "selection", Selection.ToJson()
+        End If
+        v.SetMember "selectedText", IaJson.NewString(SelectedText)
+        v.SetMember "lineText", IaJson.NewString(LineText)
+        v.SetMember "lineCount", IaJson.NewInt(LineCount)
+        v.SetMember "focused", IaJson.NewBool(Focused)
+        v.SetMember "scrollTop", IaJson.NewInt(ScrollTop)
+        Dim vr As IaValue = IaJson.NewObject()
+        vr.SetMember "firstLine", IaJson.NewInt(FirstVisibleLine)
+        vr.SetMember "lastLine", IaJson.NewInt(LastVisibleLine)
+        v.SetMember "visibleRange", vr
+        v.SetMember "version", IaJson.NewInt(version)
+        Return v
+    End Function
+End Class
+
+' An editor tab (SPEC.md section 5.8, Tab).
+[COMCreatable(False)]
+Class IaTab
+    ' The tab's element.
+    Public Handle As Long
+    Public Name As String
+    Public File As String
+    Public Selected As Boolean
+    Public Dirty As Boolean
+    Public Loading As Boolean
+    Public Bounds As IaRect
+    ' Its close box; Nothing (null) when it has none drawn.
+    Public CloseBounds As IaRect
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "handle", IaJson.NewInt(Handle)
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "selected", IaJson.NewBool(Selected)
+        v.SetMember "dirty", IaJson.NewBool(Dirty)
+        v.SetMember "loading", IaJson.NewBool(Loading)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        v.SetMember "closeBounds", IaParams.RectOrNull(CloseBounds)
+        Return v
+    End Function
+End Class
+
+' A line of editor.decorations.
+[COMCreatable(False)]
+Class IaLineDecoration
+    Public Line As Long
+    Public Breakpoint As Boolean
+    ' The marker's severity, 1 to 4 (SPEC.md, Conventions); 0 for no marker.
+    Public MarkerSeverity As Long
+    Public MarkerMessage As String
+    Public Excluded As Boolean
+    Public Folded As Boolean
+    Public Bookmark As Boolean
+    ' The line's own classes, as strings; Nothing is none.
+    Public Classes As Collection
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "line", IaJson.NewInt(Line)
+        v.SetMember "breakpoint", IaJson.NewBool(Breakpoint)
+        If MarkerSeverity > 0 Then
+            Dim m As IaValue = IaJson.NewObject()
+            m.SetMember "severity", IaJson.NewInt(MarkerSeverity)
+            m.SetMember "message", IaJson.NewString(MarkerMessage)
+            v.SetMember "marker", m
+        End If
+        v.SetMember "excluded", IaJson.NewBool(Excluded)
+        v.SetMember "folded", IaJson.NewBool(Folded)
+        v.SetMember "bookmark", IaJson.NewBool(Bookmark)
+        v.SetMember "classes", IaParams.StringsJson(Classes)
+        Return v
+    End Function
+End Class
+
+' A completion: an item of language.completion, or a row of the completion widget.
+[COMCreatable(False)]
+Class IaCompletionItem
+    Public Label As String
+    Public Kind As String
+    Public Detail As String
+    ' language.completion's only.
+    Public InsertText As String
+
+    ' The item, with insertText when withInsert.
+    Public Function ToJson(ByVal withInsert As Boolean) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "label", IaJson.NewString(Label)
+        v.SetMember "kind", IaJson.NewString(Kind)
+        v.SetMember "detail", IaJson.NewString(Detail)
+        If withInsert Then v.SetMember "insertText", IaJson.NewString(InsertText)
+        Return v
+    End Function
+End Class
+
+' An add-in's widget in the editor.
+[COMCreatable(False)]
+Class IaAddinWidget
+    Public Id As String
+    Public Bounds As IaRect
+    ' The element its content is under.
+    Public Root As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewString(Id)
+        v.SetMember "bounds", IaParams.RectOrNull(Bounds)
+        v.SetMember "root", IaJson.NewInt(Root)
+        Return v
+    End Function
+End Class
+
+' The editor's open widgets (editor.widgets). A widget that is not open is left out.
+[COMCreatable(False)]
+Class IaEditorWidgets
+    Public HoverOpen As Boolean
+    Public HoverText As String
+    ' The hover's links, as strings.
+    Public HoverLinks As Collection
+    Public HoverBounds As IaRect
+
+    Public SignatureOpen As Boolean
+    ' The signatures, as strings.
+    Public Signatures As Collection
+    Public ActiveSignature As Long
+    Public ActiveParameter As Long
+
+    Public CompletionOpen As Boolean
+    ' The rows, as IaCompletionItem.
+    Public CompletionRows As Collection
+    Public CompletionSelected As Long
+    Public CompletionBounds As IaRect
+
+    ' The add-ins' widgets, as IaAddinWidget; Nothing is none.
+    Public Addin As Collection
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        Dim w As IaValue
+        If HoverOpen Then
+            Set w = IaJson.NewObject()
+            w.SetMember "text", IaJson.NewString(HoverText)
+            w.SetMember "links", IaParams.StringsJson(HoverLinks)
+            w.SetMember "bounds", IaParams.RectOrNull(HoverBounds)
+            v.SetMember "hover", w
+        End If
+        If SignatureOpen Then
+            Set w = IaJson.NewObject()
+            w.SetMember "signatures", IaParams.StringsJson(Signatures)
+            w.SetMember "active", IaJson.NewInt(ActiveSignature)
+            w.SetMember "parameter", IaJson.NewInt(ActiveParameter)
+            v.SetMember "signatureHelp", w
+        End If
+        If CompletionOpen Then
+            Set w = IaJson.NewObject()
+            Dim rows As IaValue = IaJson.NewArray()
+            Dim it As IaCompletionItem
+            If Not CompletionRows Is Nothing Then
+                For Each it In CompletionRows
+                    rows.AddItem it.ToJson(False)
+                Next
+            End If
+            w.SetMember "rows", rows
+            w.SetMember "selected", IaJson.NewInt(CompletionSelected)
+            w.SetMember "bounds", IaParams.RectOrNull(CompletionBounds)
+            v.SetMember "completion", w
+        End If
+        Dim a As IaValue = IaJson.NewArray()
+        Dim aw As IaAddinWidget
+        If Not Addin Is Nothing Then
+            For Each aw In Addin
+                a.AddItem aw.ToJson()
+            Next
+        End If
+        v.SetMember "addin", a
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its editor, and of the compiler's language service as the IDE asks it.
+Class IaEditorModel
+    ' The active editor as it stands.
+    Public Function State() As IaEditorState
+    End Function
+
+    ' A file's text as the editor holds it, and its version; file "" is the active editor's.
+    ' False when the IDE holds no such file, or no editor is active for "".
+    Public Function Text(ByVal file As String, ByRef content As String, ByRef version As LongLong) As Boolean
+    End Function
+
+    ' The tabs, as IaTab, in the order drawn.
+    Public Function Tabs() As Collection
+    End Function
+
+    ' The files of the tabs closed lately, as strings, the latest first.
+    Public Function RecentlyClosed() As Collection
+    End Function
+
+    ' Where the place in the active editor is drawn, in client pixels at 1x, and whether it is in
+    ' view. False when no editor is active or the place is outside its text.
+    Public Function PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
+    End Function
+
+    ' The places of the text in the active editor's file, as IaPlace, in the order of the file;
+    ' an empty Collection when there is none or no editor is active.
+    Public Function Find(ByVal what As String) As Collection
+    End Function
+
+    ' The lines firstLine to lastLine of the active editor, as IaLineDecoration; an empty
+    ' Collection when no editor is active.
+    Public Function Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
+    End Function
+
+    Public Function Widgets() As IaEditorWidgets
+    End Function
+
+    ' The requests sent to the compiler's language service and not answered yet.
+    Public Function PendingRequests() As Long
+    End Function
+
+    ' The actions. Each completes op once the action has ended as SPEC.md section 5.8 says, or
+    ' fails it with a code of section 2.1. The library has checked the params, and that a tab's
+    ' handle is one of Tabs'.
+
+    ' line and column are 0 when the request gave none.
+    Public Sub OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+    End Sub
+
+    Public Sub SetCursor(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+    End Sub
+
+    ' The places' files are "" where the request gave none: the active editor's.
+    Public Sub SetSelection(ByVal range As IaRange, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Version, once the compiler has acknowledged the edit.
+    Public Sub Replace(ByVal range As IaRange, ByVal text As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Version, once the compiler has acknowledged the edit.
+    Public Sub SetText(ByVal text As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Version.
+    Public Sub UndoTo(ByVal version As LongLong, ByVal op As IaOperation)
+    End Sub
+
+    Public Sub CloseTab(ByVal handle As Long, ByVal op As IaOperation)
+    End Sub
+
+    Public Sub SelectTab(ByVal handle As Long, ByVal op As IaOperation)
+    End Sub
+
+    ' at is "top" or "center"; "" when the request gave none.
+    Public Sub RevealLine(ByVal line As Long, ByVal at As String, ByVal op As IaOperation)
+    End Sub
+
+    ' The lines left out of the editor's layout, as IaLineSpan; Nothing shows every line. Called
+    ' only when the backend lists editor.hiddenRanges.
+    Public Sub SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
+    End Sub
+
+    ' An editor command by its own id; args Nothing when the request gave none.
+    Public Sub Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
+    End Sub
+
+    ' The language requests, at a place. Each completes op once the compiler has answered.
+
+    ' Completes op with op.Text, HasText false for none.
+    Public Sub Hover(ByVal place As IaPlace, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Places.
+    Public Sub Definition(ByVal place As IaPlace, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Items and op.Incomplete.
+    Public Sub Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
+    End Sub
+
+    ' Completes op with op.Strings, the signatures, op.Active and op.Parameter.
+    Public Sub SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
+    End Sub
+End Class
+
+' The requests of section 5.8.
+[COMCreatable(False)]
+Class IaEditors
+    Implements IaOperationOwner
+
+    Private mModel As IaEditorModel
+    Private mServer As IaServer
+    Private mHidden As Boolean
+
+    ' hiddenRanges: whether the backend lists editor.hiddenRanges.
+    Friend Sub Init(ByVal model As IaEditorModel, ByVal server As IaServer, ByVal hiddenRanges As Boolean)
+        Set mModel = model
+        Set mServer = server
+        mHidden = hiddenRanges
+    End Sub
+
+    Friend Function Methods() As Variant
+        Dim m As Variant = Array("editor.get", "editor.text", "editor.tabs", "editor.open", "editor.setCursor", _
+            "editor.setSelection", "editor.replace", "editor.setText", "editor.undoTo", "editor.closeTab", _
+            "editor.selectTab", "editor.revealLine", "editor.positionRect", "editor.find", "editor.decorations", _
+            "editor.widgets", "editor.command", "language.hover", "language.definition", "language.completion", _
+            "language.signatureHelp", "language.pending", "editor.changed", "editor.editAcknowledged", _
+            "editor.revealed", "editor.tabsChanged")
+        If mHidden Then
+            ReDim Preserve m(UBound(m) + 2)
+            m(UBound(m) - 1) = "editor.setHiddenRanges"
+            m(UBound(m)) = "editor.hiddenRanges"
+        End If
+        Return m
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' A file's text has changed: its version now. Counts a change of editor.text.
+    Public Sub Changed(ByVal file As String, ByVal version As LongLong)
+        mServer.Changed "editor.text"
+        mServer.Emit "editor.changed", FileVersion(file, version)
+    End Sub
+
+    ' The compiler has taken the edit that made the version.
+    Public Sub Acknowledged(ByVal file As String, ByVal version As LongLong)
+        mServer.Emit "editor.editAcknowledged", FileVersion(file, version)
+    End Sub
+
+    ' An open's reveal has ended.
+    Public Sub Revealed(ByVal file As String, ByVal line As Long)
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "file", IaJson.NewString(file)
+        p.SetMember "line", IaJson.NewInt(line)
+        mServer.Emit "editor.revealed", p
+    End Sub
+
+    ' A tab opened, closed, moved or changed its state.
+    Public Sub TabsChanged()
+        mServer.Emit "editor.tabsChanged", IaJson.NewObject()
+    End Sub
+
+    Private Function FileVersion(ByVal file As String, ByVal version As LongLong) As IaValue
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "file", IaJson.NewString(file)
+        p.SetMember "version", IaJson.NewInt(version)
+        Return p
+    End Function
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Dim r As IaValue
+        Dim s As String
+        Dim line As Long
+        Dim column As Long
+        Dim rg As IaRange
+        Dim place As IaPlace
+        Select Case c.Method
+            Case "editor.get"
+                c.Respond EditorView()
+            Case "editor.text"
+                If Not IaParams.ReadString(c, pr, "file", "file", False, True, s) Then Exit Sub
+                Dim content As String
+                Dim version As LongLong
+                If Not mModel.Text(s, content, version) Then
+                    If Len(s) = 0 Then
+                        IaParams.NotFound c, "file", IaJson.NewNull(), "no editor is active"
+                    Else
+                        IaParams.NotFound c, "file", IaJson.NewString(s), "the IDE holds no file " & s
+                    End If
+                    Exit Sub
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "text", IaJson.NewString(content)
+                r.SetMember "version", IaJson.NewInt(version)
+                c.Respond r
+            Case "editor.tabs"
+                Dim tabs As IaValue = IaJson.NewArray()
+                Dim t As IaTab
+                For Each t In mModel.Tabs()
+                    tabs.AddItem t.ToJson()
+                Next
+                Set r = IaJson.NewObject()
+                r.SetMember "tabs", tabs
+                r.SetMember "recentlyClosed", IaParams.StringsJson(mModel.RecentlyClosed())
+                c.Respond r
+            Case "editor.positionRect"
+                If Not ReadLineColumn(c, pr, True, line, column) Then Exit Sub
+                Dim box As IaRect
+                Dim visible As Boolean
+                If Not mModel.PositionRect(line, column, box, visible) Then
+                    IaParams.Invalid c, "line", "the place is outside the active editor's text, or no editor is active"
+                    Exit Sub
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "rect", IaParams.RectOrNull(box)
+                r.SetMember "visible", IaJson.NewBool(visible)
+                c.Respond r
+            Case "editor.find"
+                Dim nth As Long = -1
+                If Not IaParams.ReadString(c, pr, "text", "text", True, True, s) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "nth", "nth", False, 0, nth) Then Exit Sub
+                Dim places As Collection = mModel.Find(s)
+                Dim pa As IaValue = IaJson.NewArray()
+                Dim i As Long
+                For i = 1 To places.Count
+                    If nth < 0 Or i = nth + 1 Then
+                        Set place = places(i)
+                        pa.AddItem place.ToJson()
+                    End If
+                Next
+                Set r = IaJson.NewObject()
+                r.SetMember "places", pa
+                c.Respond r
+            Case "editor.decorations"
+                Dim firstLine As Long = 1
+                Dim lastLine As Long = mModel.State().LineCount
+                If Not IaParams.ReadInt(c, pr, "firstLine", "firstLine", False, 1, firstLine) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "lastLine", "lastLine", False, 1, lastLine) Then Exit Sub
+                If pr.Has("firstLine") And pr.Has("lastLine") And lastLine < firstLine Then
+                    IaParams.Invalid c, "lastLine", "lastLine must not be before firstLine"
+                    Exit Sub
+                End If
+                Dim lines As IaValue = IaJson.NewArray()
+                Dim d As IaLineDecoration
+                If lastLine >= firstLine Then
+                    For Each d In mModel.Decorations(firstLine, lastLine)
+                        lines.AddItem d.ToJson()
+                    Next
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "lines", lines
+                c.Respond r
+            Case "editor.widgets"
+                c.Respond mModel.Widgets().ToJson()
+            Case "language.pending"
+                Set r = IaJson.NewObject()
+                r.SetMember "count", IaJson.NewInt(mModel.PendingRequests())
+                c.Respond r
+            Case "editor.open"
+                If Not IaParams.ReadString(c, pr, "file", "file", True, True, s) Then Exit Sub
+                If Not ReadLineColumn(c, pr, False, line, column) Then Exit Sub
+                If column > 0 And line = 0 Then
+                    IaParams.Invalid c, "line", "line is required with column"
+                    Exit Sub
+                End If
+                mModel.OpenFile s, line, column, NewOp(c)
+            Case "editor.setCursor"
+                If Not ReadLineColumn(c, pr, True, line, column) Then Exit Sub
+                mModel.SetCursor line, column, NewOp(c)
+            Case "editor.setSelection"
+                If Not ReadRange(c, pr, rg) Then Exit Sub
+                mModel.SetSelection rg, NewOp(c)
+            Case "editor.replace"
+                If Not ReadRange(c, pr, rg) Then Exit Sub
+                If Not IaParams.ReadString(c, pr, "text", "text", True, False, s) Then Exit Sub
+                mModel.Replace rg, s, NewOp(c)
+            Case "editor.setText"
+                If Not IaParams.ReadString(c, pr, "text", "text", True, False, s) Then Exit Sub
+                mModel.SetText s, NewOp(c)
+            Case "editor.undoTo"
+                Dim vv As IaValue = pr.Member("version")
+                If vv Is Nothing Then
+                    IaParams.Invalid c, "version", "version is required"
+                    Exit Sub
+                End If
+                If vv.Kind <> iaNumber Or Not vv.IsInteger Then
+                    IaParams.Invalid c, "version", "version must be an integer"
+                    Exit Sub
+                End If
+                If vv.IntValue < 0 Then
+                    IaParams.Invalid c, "version", "version must be an integer from 0"
+                    Exit Sub
+                End If
+                mModel.UndoTo vv.IntValue, NewOp(c)
+            Case "editor.closeTab", "editor.selectTab"
+                Dim handle As Long
+                If Not IaParams.ReadInt(c, pr, "handle", "handle", True, 1, handle) Then Exit Sub
+                If Not HasTab(handle) Then
+                    IaParams.NotFound c, "handle", IaJson.NewInt(handle), "no tab has the handle " & handle
+                    Exit Sub
+                End If
+                If c.Method = "editor.closeTab" Then mModel.CloseTab handle, NewOp(c) Else mModel.SelectTab handle, NewOp(c)
+            Case "editor.revealLine"
+                If Not IaParams.ReadInt(c, pr, "line", "line", True, 1, line) Then Exit Sub
+                If Not IaParams.ReadChoice(c, pr, "at", "at", False, Array("top", "center"), s) Then Exit Sub
+                mModel.RevealLine line, s, NewOp(c)
+            Case "editor.setHiddenRanges"
+                Dim spans As Collection
+                If Not ReadSpans(c, pr, spans) Then Exit Sub
+                mModel.SetHiddenRanges spans, NewOp(c)
+            Case "editor.command"
+                If Not IaParams.ReadString(c, pr, "id", "id", True, True, s) Then Exit Sub
+                mModel.Command s, pr.Member("args"), NewOp(c)
+            Case "language.hover", "language.definition", "language.completion", "language.signatureHelp"
+                Set place = New IaPlace
+                If Not IaParams.ReadString(c, pr, "file", "file", True, True, s) Then Exit Sub
+                If Not ReadLineColumn(c, pr, True, line, column) Then Exit Sub
+                place.SetTo s, line, column
+                Select Case c.Method
+                    Case "language.hover": mModel.Hover place, NewOp(c)
+                    Case "language.definition": mModel.Definition place, NewOp(c)
+                    Case "language.signatureHelp": mModel.SignatureHelp place, NewOp(c)
+                    Case Else
+                        Dim lazy As Boolean
+                        If Not IaParams.ReadBool(c, pr, "lazy", "lazy", False, lazy) Then Exit Sub
+                        mModel.Completion place, lazy, NewOp(c)
+                End Select
+            Case Else
+                Err.Raise 5, "IaEditors", "not a request of section 5.8: " & c.Method
+        End Select
+    End Sub
+
+    Private Function EditorView() As IaValue
+        Return mModel.State().ToJson(mServer.Version("editor.get"))
+    End Function
+
+    Private Function NewOp(ByVal c As IaCall) As IaOperation
+        Dim op As New IaOperation
+        op.Init Me, c
+        Return op
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        Select Case c.Method
+            Case "editor.open", "editor.setCursor", "editor.setSelection"
+                Set r = EditorView()
+            Case "editor.replace", "editor.setText", "editor.undoTo"
+                r.SetMember "version", IaJson.NewInt(op.Version)
+            Case "language.hover"
+                If op.HasText Then
+                    r.SetMember "markdown", IaJson.NewString(op.Text)
+                Else
+                    r.SetMember "markdown", IaJson.NewNull()
+                End If
+            Case "language.definition"
+                Dim pa As IaValue = IaJson.NewArray()
+                Dim p As IaPlace
+                If Not op.Places Is Nothing Then
+                    For Each p In op.Places
+                        pa.AddItem p.ToJson()
+                    Next
+                End If
+                r.SetMember "places", pa
+            Case "language.completion"
+                Dim ia As IaValue = IaJson.NewArray()
+                Dim it As IaCompletionItem
+                If Not op.Items Is Nothing Then
+                    For Each it In op.Items
+                        ia.AddItem it.ToJson(True)
+                    Next
+                End If
+                r.SetMember "items", ia
+                r.SetMember "incomplete", IaJson.NewBool(op.Incomplete)
+            Case "language.signatureHelp"
+                r.SetMember "signatures", IaParams.StringsJson(op.Strings)
+                r.SetMember "active", IaJson.NewInt(op.Active)
+                r.SetMember "parameter", IaJson.NewInt(op.Parameter)
+        End Select
+        c.Respond r
+    End Sub
+
+    Private Function HasTab(ByVal handle As Long) As Boolean
+        Dim t As IaTab
+        For Each t In mModel.Tabs()
+            If t.Handle = handle Then Return True
+        Next
+        Return False
+    End Function
+
+    ' line and column at the top of the params, from 1; when not required, absent ones are 0.
+    Private Function ReadLineColumn(ByVal c As IaCall, ByVal pr As IaValue, ByVal required As Boolean, _
+            ByRef line As Long, ByRef column As Long) As Boolean
+        line = 0
+        column = 0
+        If Not IaParams.ReadInt(c, pr, "line", "line", required, 1, line) Then Return False
+        Return IaParams.ReadInt(c, pr, "column", "column", required, 1, column)
+    End Function
+
+    ' range {start: Place, end: Place}; each place's file may be left out, and where both are
+    ' given they are the same.
+    Private Function ReadRange(ByVal c As IaCall, ByVal pr As IaValue, ByRef rg As IaRange) As Boolean
+        Dim o As IaValue
+        If Not IaParams.ReadObject(c, pr, "range", "range", True, o) Then Return False
+        Dim a As IaPlace
+        Dim b As IaPlace
+        If Not ReadPlace(c, o, "start", "range.start", a) Then Return False
+        If Not ReadPlace(c, o, "end", "range.end", b) Then Return False
+        Dim r As New IaRange
+        Set r.StartPlace = a
+        Set r.EndPlace = b
+        If Len(r.StartPlace.File) > 0 And Len(r.EndPlace.File) > 0 Then
+            If StrComp(r.StartPlace.File, r.EndPlace.File, vbBinaryCompare) <> 0 Then
+                IaParams.Invalid c, "range.end.file", "a range lies in one file"
+                Return False
+            End If
+        End If
+        Set rg = r
+        Return True
+    End Function
+
+    Private Function ReadPlace(ByVal c As IaCall, ByVal obj As IaValue, ByVal key As String, ByVal member As String, _
+            ByRef place As IaPlace) As Boolean
+        Dim o As IaValue
+        If Not IaParams.ReadObject(c, obj, key, member, True, o) Then Return False
+        Dim file As String
+        Dim line As Long
+        Dim column As Long
+        If Not IaParams.ReadString(c, o, "file", member & ".file", False, True, file) Then Return False
+        If Not IaParams.ReadInt(c, o, "line", member & ".line", True, 1, line) Then Return False
+        If Not IaParams.ReadInt(c, o, "column", member & ".column", True, 1, column) Then Return False
+        Set place = New IaPlace
+        place.SetTo file, line, column
+        Return True
+    End Function
+
+    ' ranges: null, or an array of {firstLine, lastLine}, each from 1, lastLine not before firstLine.
+    Private Function ReadSpans(ByVal c As IaCall, ByVal pr As IaValue, ByRef spans As Collection) As Boolean
+        Dim v As IaValue = pr.Member("ranges")
+        If v Is Nothing Then
+            IaParams.Invalid c, "ranges", "ranges is required"
+            Return False
+        End If
+        If v.Kind = iaNull Then
+            Set spans = Nothing
+            Return True
+        End If
+        If v.Kind <> iaArray Then
+            IaParams.Invalid c, "ranges", "ranges must be an array of {firstLine, lastLine}, or null"
+            Return False
+        End If
+        Dim list As New Collection
+        Dim i As Long
+        Dim member As String
+        Dim sp As IaLineSpan
+        Dim first As Long
+        Dim last As Long
+        For i = 0 To v.Count - 1
+            member = "ranges." & i
+            If v.ItemAt(i).Kind <> iaObject Then
+                IaParams.Invalid c, member, member & " must be {firstLine, lastLine}"
+                Return False
+            End If
+            If Not IaParams.ReadInt(c, v.ItemAt(i), "firstLine", member & ".firstLine", True, 1, first) Then Return False
+            If Not IaParams.ReadInt(c, v.ItemAt(i), "lastLine", member & ".lastLine", True, 1, last) Then Return False
+            If last < first Then
+                IaParams.Invalid c, member & ".lastLine", member & ".lastLine must not be before its firstLine"
+                Return False
+            End If
+            Set sp = New IaLineSpan
+            sp.FirstLine = first
+            sp.LastLine = last
+            list.Add sp
+        Next
+        Set spans = list
+        Return True
+    End Function
+End Class

@@ -1,0 +1,253 @@
+' The editor and language domains (SPEC.md section 5.8) over FakeProject: the reads, the
+' actions and language requests answered once the backend completes their operations, the
+' params' checks, the events, and editor.setHiddenRanges only behind its token.
+
+[TestFixture]
+Module EditorTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_HiddenRangesOnlyBehindTheToken()
+        Kit.BeginProject
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """editor.get"",""editor.text"",""editor.tabs"",""editor.open""") > 0, caps
+        Assert.Strict.IsTrue InStr(caps, """language.pending"",""editor.changed""") > 0, caps
+        Assert.Strict.IsFalse InStr(caps, "editor.setHiddenRanges") > 0, caps
+        Request "editor.setHiddenRanges", "{""ranges"":null}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Kit.BeginProject "editor.hiddenRanges"
+        caps = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """editor.setHiddenRanges"",""editor.hiddenRanges""") > 0, caps
+        Kit.ProjectFake.AutoComplete = True
+        Request "editor.setHiddenRanges", "{""ranges"":[{""firstLine"":2,""lastLine"":5},{""firstLine"":9,""lastLine"":9}]}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "editor.setHiddenRanges", "{""ranges"":null}", 2
+        Request "editor.setHiddenRanges", "{""ranges"":[{""firstLine"":5,""lastLine"":2}]}", 3
+        Assert.Strict.AreEqual """ranges.0.lastLine""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "hide 2-5 9-9" & vbLf & "hide none", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Get_AnswersTheEditorState()
+        Kit.BeginProject
+        Request "editor.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""file"":""/Demo/Sources/Main.twin"",""kind"":""code"",""line"":1,""column"":1," & _
+            """selection"":null,""selectedText"":"""",""lineText"":""Module Main"",""lineCount"":3,""focused"":true,""scrollTop"":0," & _
+            """visibleRange"":{""firstLine"":1,""lastLine"":3},""version"":0}}", Kit.Sink.LastLine
+        Kit.ProjectFake.Ed.File = ""
+        Kit.ProjectFake.Ed.Kind = ""
+        Kit.Server.Changed "editor.get"
+        Request "editor.get", "{}", 2
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.file")
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.kind")
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_TextTabsAndPositionRect()
+        Kit.BeginProject
+        Request "editor.text"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":""Module Main\nEnd Module\n"",""version"":7}}", Kit.Sink.LastLine
+        Request "editor.text", "{""file"":""/Demo/Sources/Other.twin""}", 2
+        Assert.Strict.AreEqual "{""file"":""/Demo/Sources/Other.twin""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "editor.tabs", "{}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""tabs"":[{""handle"":50,""name"":""Main.twin"",""file"":""/Demo/Sources/Main.twin""," & _
+            """selected"":true,""dirty"":false,""loading"":false,""bounds"":{""x"":200,""y"":20,""w"":80,""h"":24}," & _
+            """closeBounds"":{""x"":264,""y"":24,""w"":12,""h"":12}}],""recentlyClosed"":[""/Demo/Sources/Old.twin""]}}", Kit.Sink.LastLine
+        Request "editor.positionRect", "{""line"":2,""column"":3}", 4
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""rect"":{""x"":56,""y"":36,""w"":8,""h"":16},""visible"":true}}", Kit.Sink.LastLine
+        Request "editor.positionRect", "{""line"":9,""column"":1}", 5
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Request "editor.positionRect", "{""line"":0,""column"":1}", 6
+        Assert.Strict.AreEqual """line""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Kit.ProjectFake.Ed.File = ""
+        Request "editor.text", "{}", 7
+        Assert.Strict.AreEqual "{""file"":null}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_FindDecorationsWidgetsAndPending()
+        Kit.BeginProject
+        Request "editor.find", "{""text"":""Module""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""places"":[{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1}," & _
+            "{""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":5}]}}", Kit.Sink.LastLine
+        Request "editor.find", "{""text"":""Module"",""nth"":1}", 2
+        Assert.Strict.AreEqual "{""places"":[{""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":5}]}", Kit.Field(Kit.Sink.LastLine, "result")
+        Request "editor.find", "{""text"":""Module"",""nth"":5}", 3
+        Assert.Strict.AreEqual "{""places"":[]}", Kit.Field(Kit.Sink.LastLine, "result")
+        Request "editor.decorations", "{}", 4
+        Assert.Strict.AreEqual "decorations 1 3", Kit.ProjectFake.TakeLog()
+        Assert.Strict.AreEqual "{""line"":1,""breakpoint"":false,""marker"":{""severity"":2,""message"":""unused""},""excluded"":false," & _
+            """folded"":false,""bookmark"":false,""classes"":[]}", Kit.Field(Kit.Sink.LastLine, "result.lines.0")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.lines.1.breakpoint")
+        Request "editor.decorations", "{""firstLine"":2,""lastLine"":2}", 5
+        Assert.Strict.AreEqual "decorations 2 2", Kit.ProjectFake.TakeLog()
+        Request "editor.decorations", "{""firstLine"":3,""lastLine"":2}", 6
+        Assert.Strict.AreEqual """lastLine""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.widgets", "{}", 7
+        Assert.Strict.AreEqual "{""id"":7,""result"":{""hover"":{""text"":""Sub Main()"",""links"":[""https://docs/Main""]," & _
+            """bounds"":{""x"":40,""y"":40,""w"":100,""h"":20}},""addin"":[]}}", Kit.Sink.LastLine
+        Request "language.pending", "{}", 8
+        Assert.Strict.AreEqual "{""id"":8,""result"":{""count"":2}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Open_IsAnsweredWithTheStateOnceCompleted()
+        Kit.BeginProject
+        Dim n As Long = Kit.Sink.Count
+        Request "editor.open", "{""file"":""/Demo/Sources/B.twin"",""line"":2,""column"":4}"
+        Assert.Strict.AreEqual "open /Demo/Sources/B.twin 2 4", Kit.ProjectFake.TakeLog()
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ProjectFake.Op("editor.open").Complete
+        Assert.Strict.AreEqual """/Demo/Sources/B.twin""", Kit.Field(Kit.Sink.LastLine, "result.file")
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "result.column")
+        Request "editor.open", "{""file"":""/Demo/Sources/C.twin""}", 2
+        Assert.Strict.AreEqual "open /Demo/Sources/C.twin 0 0", Kit.ProjectFake.TakeLog()
+        Kit.ProjectFake.Op("editor.open").Fail IaWire.ErrNoSuchElement, "no such file"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Request "editor.open", "{""file"":""/Demo/Sources/C.twin"",""column"":3}", 3
+        Assert.Strict.AreEqual """line""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Edits_AnswerTheTextVersion()
+        Kit.BeginProject
+        Kit.ProjectFake.AutoComplete = True
+        Request "editor.replace", "{""range"":{""start"":{""line"":1,""column"":8},""end"":{""line"":1,""column"":12}},""text"":""Start""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":8}}", Kit.Sink.LastLine
+        Request "editor.setText", "{""text"":""""}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""version"":9}}", Kit.Sink.LastLine
+        Request "editor.undoTo", "{""version"":7}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""version"":7}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "replace 1:8-1:12 Start" & vbLf & "setText " & vbLf & "undoTo 7", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Cursor_SelectionTabsRevealAndCommand()
+        Kit.BeginProject
+        Kit.ProjectFake.AutoComplete = True
+        Request "editor.setCursor", "{""line"":3,""column"":2}"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.line")
+        Request "editor.setSelection", "{""range"":{""start"":{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1},""end"":{""line"":2,""column"":1}}}", 2
+        Assert.Strict.AreEqual "{""start"":{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1},""end"":{""file"":"""",""line"":2,""column"":1}}", _
+            Kit.Field(Kit.Sink.LastLine, "result.selection")
+        Request "editor.selectTab", "{""handle"":50}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Request "editor.closeTab", "{""handle"":51}", 4
+        Assert.Strict.AreEqual "{""handle"":51}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "editor.revealLine", "{""line"":3,""at"":""center""}", 5
+        Request "editor.revealLine", "{""line"":3,""at"":""bottom""}", 6
+        Assert.Strict.AreEqual """at""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.command", "{""id"":""editor.action.formatDocument""}", 7
+        Request "editor.command", "{""id"":""cursorMove"",""args"":{""to"":""down""}}", 8
+        Assert.Strict.AreEqual "{""id"":8,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "cursor 3 2" & vbLf & "select {""start"":{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1}," & _
+            """end"":{""file"":"""",""line"":2,""column"":1}}" & vbLf & "selectTab 50" & vbLf & "reveal 3 center" & vbLf & _
+            "command editor.action.formatDocument" & vbLf & "command cursorMove {""to"":""down""}", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Range_BadParams()
+        Kit.BeginProject
+        Request "editor.setSelection", "{}"
+        Assert.Strict.AreEqual """range""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.setSelection", "{""range"":{""start"":{""line"":1,""column"":1}}}"
+        Assert.Strict.AreEqual """range.end""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.setSelection", "{""range"":{""start"":{""line"":1,""column"":0},""end"":{""line"":1,""column"":1}}}"
+        Assert.Strict.AreEqual """range.start.column""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.replace", "{""range"":{""start"":{""file"":""/a"",""line"":1,""column"":1},""end"":{""file"":""/b"",""line"":1,""column"":1}},""text"":""""}"
+        Assert.Strict.AreEqual """range.end.file""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.replace", "{""range"":{""start"":{""line"":1,""column"":1},""end"":{""line"":1,""column"":1}}}"
+        Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "editor.undoTo", "{""version"":-1}"
+        Assert.Strict.AreEqual """version""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Language_RequestsAreReadsAnsweredOnceTheCompilerAnswers()
+        Kit.BeginProject
+        Dim n As Long = Kit.Sink.Count
+        Request "language.hover", "{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":9}", 1
+        Request "language.completion", "{""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":1,""lazy"":true}", 2
+        Request "language.definition", "{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":9}", 3
+        Request "language.signatureHelp", "{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":9}", 4
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Dim op As IaOperation = Kit.ProjectFake.Op("language.completion")
+        Set op.Items = New Collection
+        Dim it As New IaCompletionItem
+        it.Label = "Main"
+        it.Kind = "module"
+        it.Detail = "Module Main"
+        it.InsertText = "Main"
+        op.Items.Add it
+        op.Incomplete = True
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""items"":[{""label"":""Main"",""kind"":""module"",""detail"":""Module Main""," & _
+            """insertText"":""Main""}],""incomplete"":true}}", Kit.Sink.LastLine
+        Kit.ProjectFake.Op("language.hover").Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""markdown"":null}}", Kit.Sink.LastLine
+        Set op = Kit.ProjectFake.Op("language.definition")
+        Set op.Places = New Collection
+        Dim p As New IaPlace
+        p.SetTo "/Demo/Sources/Main.twin", 1, 8
+        op.Places.Add p
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""places"":[{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":8}]}}", Kit.Sink.LastLine
+        Set op = Kit.ProjectFake.Op("language.signatureHelp")
+        Set op.Strings = New Collection
+        op.Strings.Add "Sub Main(a As Long)"
+        op.Parameter = 0
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""signatures"":[""Sub Main(a As Long)""],""active"":0,""parameter"":0}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "completion {""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":1} True", _
+            Split(Kit.ProjectFake.TakeLog(), vbLf)(1)
+    End Sub
+
+    [TestCase]
+    Public Sub Language_HoverMarkdownAndBadParams()
+        Kit.BeginProject
+        Request "language.hover", "{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":9}"
+        Dim op As IaOperation = Kit.ProjectFake.Op("language.hover")
+        op.Text = "**Main**"
+        op.HasText = True
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""markdown"":""**Main**""}}", Kit.Sink.LastLine
+        Request "language.hover", "{""line"":1,""column"":9}", 2
+        Assert.Strict.AreEqual """file""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "language.completion", "{""file"":""/a"",""line"":1,""column"":1,""lazy"":1}", 3
+        Assert.Strict.AreEqual """lazy""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Operation_IsFinishedOnce()
+        Kit.BeginProject
+        Request "editor.setText", "{""text"":""x""}"
+        Dim op As IaOperation = Kit.ProjectFake.Op("editor.setText")
+        op.Complete
+        On Error Resume Next
+        op.Complete
+        Dim e As Long = Err.Number
+        On Error GoTo 0
+        Assert.Strict.AreEqual 5&, e
+        Assert.Strict.IsTrue op.Finished
+    End Sub
+
+    [TestCase]
+    Public Sub Events_ChangedAcknowledgedRevealedTabs()
+        Kit.BeginProject
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""editor.*""]}}"
+        Kit.Server.Editors.Changed "/Demo/Sources/Main.twin", 8
+        Assert.Strict.AreEqual """editor.changed""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "{""file"":""/Demo/Sources/Main.twin"",""version"":8}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Editors.Acknowledged "/Demo/Sources/Main.twin", 8
+        Assert.Strict.AreEqual """editor.editAcknowledged""", Kit.Field(Kit.Sink.LastLine, "event")
+        Kit.Server.Editors.Revealed "/Demo/Sources/Main.twin", 2
+        Assert.Strict.AreEqual "{""file"":""/Demo/Sources/Main.twin"",""line"":2}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Editors.TabsChanged
+        Assert.Strict.AreEqual """editor.tabsChanged""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual CLngLng(1), Kit.Server.Version("editor.text")
+    End Sub
+End Module
