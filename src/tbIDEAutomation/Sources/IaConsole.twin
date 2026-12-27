@@ -1,0 +1,461 @@
+' IaConsole.twin: the console domain (SPEC.md section 5.11).
+'
+'   IaConsoleLine    a line of the console (ConsoleLine)
+'   IaConsoleModel   what a backend gives of its console's controls: it implements this beside
+'                    IaIdeBackend
+'   IaConsole        the console's lines, which the backend adds through it, and every request
+'                    and event of section 5.11
+'
+' A backend that implements IaConsoleModel has the server serve section 5.11. The library keeps
+' the lines: the backend calls IaServer.Console.AddLine for each line the console shows, Append
+' when text continues the last line (Debug.Print x; then more), and Clear when the console is
+' cleared. The library gives each line its id, from 1, growing by one per line and never reused,
+' clears included; raises console.line, console.appended and console.cleared; counts the clears;
+' and counts a change of console.lines for each.
+'
+' console.lines answers the lines held whose id is above since (from the first held when since
+' is not given), the first count of them when count is given. first and last are the ids of the
+' first and the last line held; when none is held, last is the latest id given (0 before any)
+' and first is last + 1, so that last is always a mark for a later since.
+'
+' console.appended's text is the text appended, not the line's whole text, which console.lines
+' gives.
+'
+' console.clear and console.setTimestamps are answered, as problems.setFilters is
+' (IaProblems.twin), once the change shows (a clear counted after the request; the timestamps as
+' asked) and the ui condition has held for 100 ms. console.execute goes to the backend with an
+' IaOperation, which it completes once the run has ended (the IDE's "time taken" line); the answer
+' holds the lines added since the request, those still held.
+'
+' console.wait is the library's: the first held line above since whose text holds pattern (any
+' line when pattern is not given), the line checked again when text is appended to it; or, with
+' quietMs, quiet: true once no line was added or appended to for quietMs, counted from the request
+' at the earliest; or {line: null, quiet: false} at its timeout. A pattern is a literal, case
+' included. regex: true is refused unsupported, with capability "substitutions": the library has
+' no regular expressions until it serves that capability.
+
+' A line of the console (SPEC.md section 5.11, ConsoleLine).
+[COMCreatable(False)]
+Class IaConsoleLine
+    Public Id As Long
+    ' "print", "ide", "error", "link", "input" or "other".
+    Public Kind As String
+    ' The time the console shows for the line, as it shows it.
+    Public Time As String
+    ' Exactly what was printed, white space kept.
+    Public Text As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "id", IaJson.NewInt(Id)
+        v.SetMember "kind", IaJson.NewString(Kind)
+        v.SetMember "time", IaJson.NewString(Time)
+        v.SetMember "text", IaJson.NewString(Text)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its console's controls.
+Class IaConsoleModel
+    ' Clears the console as its Clear command does; the backend then calls
+    ' IaServer.Console.Clear "command", also when the console held no line.
+    Public Sub ClearConsole()
+    End Sub
+
+    ' Types text into the console's input and presses Enter. The backend completes op once the
+    ' run has ended, or fails it with a code of SPEC.md section 2.1.
+    Public Sub Execute(ByVal text As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Whether the console shows its lines' times.
+    Public Function ShowsTimestamps() As Boolean
+    End Function
+
+    ' Shows or hides the times, as the console's own toggle does; the library waits for the change.
+    Public Sub SetTimestamps(ByVal turnOn As Boolean)
+    End Sub
+
+    ' The text in the console's input.
+    Public Function InputText() As String
+    End Function
+
+    ' Whether a completion list is up under the input: its rows as strings, and the selected
+    ' row's index from 0, or -1 (null) for none.
+    Public Function Completion(ByRef rows As Collection, ByRef selected As Long) As Boolean
+    End Function
+End Class
+
+' A console.wait not answered yet.
+[COMCreatable(False)]
+Class IaConsoleWait
+    Public Call_ As IaCall
+    Public Since As Long
+    ' "" for any line.
+    Public Pattern As String
+    Public HasPattern As Boolean
+    ' -1 when not given.
+    Public QuietMs As Double
+    Public StartMs As Double
+End Class
+
+' The console's lines, and the requests and events of section 5.11.
+[COMCreatable(False)]
+Class IaConsole
+    Implements IaOperationOwner
+
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaConsoleModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' The lines held, in order: IaConsoleLine.
+    Private mLines As New Collection
+    ' The latest id given, 0 before any.
+    Private mLastId As Long
+    ' The clears so far.
+    Private mCleared As Long
+    ' When a line was last added or appended to; -1 before any.
+    Private mActivityMs As Double
+
+    ' console.wait's calls not answered yet: IaConsoleWait.
+    Private mWaits As New Collection
+
+    ' console.execute's runs not answered yet: IaConsoleRun.
+    Private mRuns As New Collection
+
+    ' console.clear or console.setTimestamps waiting for its change.
+    Private mCall As IaCall
+    Private mClearsAtStart As Long
+    Private mTimestamps As Boolean
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal model As IaConsoleModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+        mActivityMs = -1
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("console.lines", "console.clear", "console.execute", "console.setTimestamps", "console.input", _
+            "console.wait", "console.line", "console.appended", "console.cleared")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    ' Whether a request waits for the console: Tick is called while one does.
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing Or mWaits.Count > 0
+    End Property
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' A line the console now shows, after the others; its id. kind is "print", "ide", "error",
+    ' "link", "input" or "other"; time as the console shows it.
+    Public Function AddLine(ByVal kind As String, ByVal text As String, Optional ByVal shownTime As String = "") As Long
+        Select Case kind
+            Case "print", "ide", "error", "link", "input", "other"
+            Case Else
+                Err.Raise 5, "IaConsole", "a console line's kind is ""print"", ""ide"", ""error"", ""link"", ""input"" or ""other"", not " & kind
+        End Select
+        mLastId = mLastId + 1
+        Dim l As New IaConsoleLine
+        l.Id = mLastId
+        l.Kind = kind
+        l.Time = shownTime
+        l.Text = text
+        mLines.Add l
+        mActivityMs = mClock.NowMs()
+        mServer.Changed "console.lines"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "line", l.ToJson()
+        mServer.Emit "console.line", p
+        Look l
+        Return l.Id
+    End Function
+
+    ' Text that continues the last line, which keeps its id. Without a line held, the text is a
+    ' new line of kind "print".
+    Public Sub Append(ByVal text As String)
+        If mLines.Count = 0 Then
+            AddLine "print", text
+            Exit Sub
+        End If
+        Dim l As IaConsoleLine = mLines(mLines.Count)
+        l.Text = l.Text & text
+        mActivityMs = mClock.NowMs()
+        mServer.Changed "console.lines"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "id", IaJson.NewInt(l.Id)
+        p.SetMember "text", IaJson.NewString(text)
+        mServer.Emit "console.appended", p
+        Look l
+    End Sub
+
+    ' The console was cleared: by "program" (Debug.Cls), "command" (its Clear command) or
+    ' "projectClose". console.cleared carries the lines erased.
+    Public Sub Clear(ByVal by As String)
+        Select Case by
+            Case "program", "command", "projectClose"
+            Case Else
+                Err.Raise 5, "IaConsole", "a clear is by ""program"", ""command"" or ""projectClose"", not " & by
+        End Select
+        Dim erased As IaValue = LinesJson(0, -1)
+        Set mLines = New Collection
+        mCleared = mCleared + 1
+        mServer.Changed "console.lines"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "lines", erased
+        p.SetMember "by", IaJson.NewString(by)
+        mServer.Emit "console.cleared", p
+        Look Nothing
+    End Sub
+
+    ' The clears so far.
+    Public Property Get ClearCount() As Long
+        Return mCleared
+    End Property
+
+    ' The latest id given, 0 before any.
+    Public Property Get LastId() As Long
+        Return mLastId
+    End Property
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Select Case c.Method
+            Case "console.lines"
+                Dim since As Long
+                Dim count As Long = -1
+                If Not IaParams.ReadInt(c, pr, "since", "since", False, 0, since) Then Exit Sub
+                If Not IaParams.ReadInt(c, pr, "count", "count", False, 0, count) Then Exit Sub
+                c.Respond LinesView(since, count)
+            Case "console.input"
+                Dim r As IaValue = IaJson.NewObject()
+                r.SetMember "text", IaJson.NewString(mModel.InputText())
+                Dim rows As Collection
+                Dim selected As Long = -1
+                If mModel.Completion(rows, selected) Then
+                    Dim cv As IaValue = IaJson.NewObject()
+                    cv.SetMember "rows", IaParams.StringsJson(rows)
+                    If selected < 0 Then cv.SetMember "selected", IaJson.NewNull() Else cv.SetMember "selected", IaJson.NewInt(selected)
+                    r.SetMember "completion", cv
+                Else
+                    r.SetMember "completion", IaJson.NewNull()
+                End If
+                c.Respond r
+            Case "console.clear"
+                Set mCall = c
+                mClearsAtStart = mCleared
+                mAppliedMs = mClock.NowMs()
+                mModel.ClearConsole
+                Look Nothing
+            Case "console.setTimestamps"
+                Dim turnOn As Boolean
+                If Not IaParams.ReadBool(c, pr, "on", "on", True, turnOn) Then Exit Sub
+                Set mCall = c
+                mTimestamps = turnOn
+                mAppliedMs = mClock.NowMs()
+                mModel.SetTimestamps turnOn
+                Look Nothing
+            Case "console.execute"
+                Dim text As String
+                If Not IaParams.ReadString(c, pr, "text", "text", True, False, text) Then Exit Sub
+                Dim rn As New IaConsoleRun
+                rn.Mark = mLastId
+                Set rn.Op = New IaOperation
+                rn.Op.Init Me, c
+                mRuns.Add rn
+                mModel.Execute text, rn.Op
+            Case "console.wait"
+                Dim w As IaConsoleWait = ReadWait(c)
+                If w Is Nothing Then Exit Sub
+                Set w.Call_ = c
+                w.StartMs = mClock.NowMs()
+                mWaits.Add w
+                CheckWait w, Nothing, w.StartMs, True
+            Case Else
+                Err.Raise 5, "IaConsole", "not a request of section 5.11: " & c.Method
+        End Select
+    End Sub
+
+    Private Function ReadWait(ByVal c As IaCall) As IaConsoleWait
+        Dim pr As IaValue = c.Params
+        Dim w As New IaConsoleWait
+        w.QuietMs = -1
+        Dim since As Long
+        If Not IaParams.ReadInt(c, pr, "since", "since", True, 0, since) Then Return Nothing
+        w.Since = since
+        Dim pattern As String
+        If Not pr.Member("pattern") Is Nothing Then
+            If Not IaParams.ReadString(c, pr, "pattern", "pattern", False, False, pattern) Then Return Nothing
+            w.Pattern = pattern
+            w.HasPattern = True
+        End If
+        Dim isRegex As Boolean
+        If Not IaParams.ReadBool(c, pr, "regex", "regex", False, isRegex) Then Return Nothing
+        Dim q As Long = -1
+        If Not IaParams.ReadInt(c, pr, "quietMs", "quietMs", False, 0, q) Then Return Nothing
+        If q >= 0 Then w.QuietMs = q
+        If isRegex Then
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "capability", IaJson.NewString("substitutions")
+            c.Fail IaWire.ErrUnsupported, "this IDE has no regular expressions: it does not serve substitutions", d
+            Return Nothing
+        End If
+        Return w
+    End Function
+
+    Friend Sub Tick()
+        Look Nothing
+    End Sub
+
+    Friend Sub Abandon()
+        Set mCall = Nothing
+        Set mWaits = New Collection
+        Set mRuns = New Collection
+    End Sub
+
+    ' Answers what has come: the waits, for the line added or appended to (Nothing for none), and
+    ' console.clear or console.setTimestamps.
+    Private Sub Look(ByVal changed As IaConsoleLine)
+        Dim now As Double = mClock.NowMs()
+        If mWaits.Count > 0 Then
+            Dim w As IaConsoleWait
+            For Each w In Snapshot(mWaits)
+                CheckWait w, changed, now, False
+            Next
+        End If
+        If mCall Is Nothing Then Exit Sub
+        If mCall.Method = "console.clear" Then
+            If mCleared = mClearsAtStart Then Exit Sub
+        ElseIf mModel.ShowsTimestamps() <> mTimestamps Then
+            Exit Sub
+        End If
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If now - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond
+    End Sub
+
+    ' Answers a wait whose line has come, whose quiet time has passed, or whose time is up.
+    ' changed is the line just added or appended to, or Nothing; at the wait's start, every line
+    ' held is looked at.
+    Private Sub CheckWait(ByVal w As IaConsoleWait, ByVal changed As IaConsoleLine, ByVal now As Double, ByVal atStart As Boolean)
+        Dim hit As IaConsoleLine
+        If changed Is Nothing Then
+            If atStart Then
+                Dim l As IaConsoleLine
+                For Each l In mLines
+                    If Fits(w, l) Then
+                        Set hit = l
+                        Exit For
+                    End If
+                Next
+            End If
+        ElseIf Fits(w, changed) Then
+            Set hit = changed
+        End If
+        Dim quiet As Boolean
+        If hit Is Nothing And w.QuietMs >= 0 Then
+            Dim lastMs As Double = mActivityMs
+            If lastMs < w.StartMs Then lastMs = w.StartMs
+            quiet = now - lastMs >= w.QuietMs
+        End If
+        If hit Is Nothing And Not quiet And now < w.Call_.Deadline Then Exit Sub
+        RemoveWait w
+        Dim r As IaValue = IaJson.NewObject()
+        If hit Is Nothing Then r.SetMember "line", IaJson.NewNull() Else r.SetMember "line", hit.ToJson()
+        r.SetMember "quiet", IaJson.NewBool(quiet)
+        w.Call_.Respond r
+    End Sub
+
+    Private Function Fits(ByVal w As IaConsoleWait, ByVal l As IaConsoleLine) As Boolean
+        If l.Id <= w.Since Then Return False
+        If Not w.HasPattern Then Return True
+        Return InStr(1, l.Text, w.Pattern, vbBinaryCompare) > 0
+    End Function
+
+    Private Sub RemoveWait(ByVal w As IaConsoleWait)
+        Dim i As Long
+        For i = mWaits.Count To 1 Step -1
+            If mWaits(i) Is w Then mWaits.Remove i
+        Next
+    End Sub
+
+    Private Function Snapshot(ByVal col As Collection) As Collection
+        Dim r As New Collection
+        Dim v As Variant
+        For Each v In col
+            r.Add v
+        Next
+        Return r
+    End Function
+
+    Private Function LinesView(ByVal since As Long, ByVal count As Long) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "lines", LinesJson(since, count)
+        Dim first As Long
+        Dim last As Long
+        If mLines.Count = 0 Then
+            last = mLastId
+            first = last + 1
+        Else
+            Dim l As IaConsoleLine = mLines(1)
+            first = l.Id
+            Set l = mLines(mLines.Count)
+            last = l.Id
+        End If
+        v.SetMember "first", IaJson.NewInt(first)
+        v.SetMember "last", IaJson.NewInt(last)
+        v.SetMember "cleared", IaJson.NewInt(mCleared)
+        v.SetMember "version", IaJson.NewInt(mServer.Version("console.lines"))
+        Return v
+    End Function
+
+    ' The lines held above since, at most count of them (-1 for every one).
+    Private Function LinesJson(ByVal since As Long, ByVal count As Long) As IaValue
+        Dim a As IaValue = IaJson.NewArray()
+        Dim l As IaConsoleLine
+        For Each l In mLines
+            If count >= 0 And a.Count >= count Then Exit For
+            If l.Id > since Then a.AddItem l.ToJson()
+        Next
+        Return a
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        Dim mark As Long
+        Dim i As Long
+        Dim run As IaConsoleRun
+        For i = mRuns.Count To 1 Step -1
+            Set run = mRuns(i)
+            If run.Op Is op Then
+                mark = run.Mark
+                mRuns.Remove i
+            End If
+        Next
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "lines", LinesJson(mark, -1)
+        c.Respond r
+    End Sub
+End Class
+
+' A console.execute not answered yet: its operation, and the latest id when it began.
+[COMCreatable(False)]
+Class IaConsoleRun
+    Public Op As IaOperation
+    Public Mark As Long
+End Class

@@ -1,0 +1,214 @@
+' The console domain (SPEC.md section 5.11) over FakeBuildConsole: the lines the library keeps,
+' their ids across appends and clears, console.lines' since and count, console.wait, and the
+' actions clear, setTimestamps and execute.
+
+[TestFixture]
+Module ConsoleTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    Private Function Texts(ByVal line As String, ByVal path As String) As String
+        Dim v As IaValue = IaJson.Parse(line)
+        Dim p As Variant
+        For Each p In Split(path, ".")
+            Set v = v.Member(p)
+        Next
+        Dim r As String
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            r = r & v.ItemAt(i).Member("id").IntValue & ":" & v.ItemAt(i).Member("text").StrValue & " "
+        Next
+        Return r
+    End Function
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheConsoleNames()
+        Kit.BeginBuild
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """console.lines"",""console.clear"",""console.execute"",""console.setTimestamps""," & _
+            """console.input"",""console.wait"",""console.line"",""console.appended"",""console.cleared""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Lines_HaveIdsFromOneAndAnswerSinceAndCount()
+        Kit.BeginBuild
+        Request "console.lines"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""lines"":[],""first"":1,""last"":0,""cleared"":0,""version"":0}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual 1&, Kit.Server.Console.AddLine("ide", "[BUILD] Starting...", "12:00:00")
+        Kit.Server.Console.AddLine "print", "  two  spaces  "
+        Kit.Server.Console.AddLine "error", "three"
+        Request "console.lines", "{}", 2
+        Assert.Strict.AreEqual "{""id"":1,""kind"":""ide"",""time"":""12:00:00"",""text"":""[BUILD] Starting...""}", _
+            Kit.Field(Kit.Sink.LastLine, "result.lines.0")
+        Assert.Strict.AreEqual "1:[BUILD] Starting... 2:  two  spaces   3:three ", Texts(Kit.Sink.LastLine, "result.lines")
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.first")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.last")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Request "console.lines", "{""since"":1}", 3
+        Assert.Strict.AreEqual "2:  two  spaces   3:three ", Texts(Kit.Sink.LastLine, "result.lines")
+        Request "console.lines", "{""since"":1,""count"":1}", 4
+        Assert.Strict.AreEqual "2:  two  spaces   ", Texts(Kit.Sink.LastLine, "result.lines")
+        Request "console.lines", "{""count"":-1}", 5
+        Assert.Strict.AreEqual """count""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        On Error Resume Next
+        Kit.Server.Console.AddLine "warning", "x"
+        Assert.Strict.AreEqual 5, Err.Number
+    End Sub
+
+    [TestCase]
+    Public Sub Append_KeepsTheIdAndRaisesTheTextAppended()
+        Kit.BeginBuild
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""console.*""]}}"
+        Kit.Server.Console.AddLine "print", "a"
+        Assert.Strict.AreEqual "{""line"":{""id"":1,""kind"":""print"",""time"":"""",""text"":""a""}}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Console.Append "b c"
+        Assert.Strict.AreEqual """console.appended""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "{""id"":1,""text"":""b c""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Request "console.lines"
+        Assert.Strict.AreEqual "1:ab c ", Texts(Kit.Sink.LastLine, "result.lines")
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.last")
+    End Sub
+
+    [TestCase]
+    Public Sub Clear_CarriesTheLinesErasedAndIdsGoOn()
+        Kit.BeginBuild
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""console.cleared""]}}"
+        Kit.Server.Console.AddLine "print", "one"
+        Kit.Server.Console.AddLine "print", "two"
+        Kit.Server.Console.Clear "program"
+        Assert.Strict.AreEqual "1:one 2:two ", Texts(Kit.Sink.LastLine, "params.lines")
+        Assert.Strict.AreEqual """program""", Kit.Field(Kit.Sink.LastLine, "params.by")
+        Request "console.lines"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""lines"":[],""first"":3,""last"":2,""cleared"":1,""version"":3}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual 3&, Kit.Server.Console.AddLine("print", "three")
+        Request "console.lines", "{""since"":2}", 2
+        Assert.Strict.AreEqual "3:three ", Texts(Kit.Sink.LastLine, "result.lines")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.first")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_AnswersAHeldLineALaterOneOrAnAppendedOne()
+        Kit.BeginBuild
+        Kit.Server.Console.AddLine "print", "ready"
+        Request "console.wait", "{""since"":0,""pattern"":""read""}"
+        Assert.Strict.AreEqual "{""line"":{""id"":1,""kind"":""print"",""time"":"""",""text"":""ready""},""quiet"":false}", _
+            Kit.Field(Kit.Sink.LastLine, "result")
+        Dim n As Long = Kit.Sink.Count
+        Request "console.wait", "{""since"":1,""pattern"":""done""}", 2
+        Kit.Server.Console.AddLine "print", "Done"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Server.Console.AddLine "print", "do"
+        Kit.Server.Console.Append "ne"
+        Assert.Strict.AreEqual """done""", Kit.Field(Kit.Sink.LastLine, "result.line.text")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.line.id")
+        Request "console.wait", "{""since"":3}", 3
+        Kit.Server.Console.AddLine "ide", "any"
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "result.line.id")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_AnswersQuietOrNothingAtItsTimeout()
+        Kit.BeginBuild
+        Dim n As Long = Kit.Sink.Count
+        Request "console.wait", "{""since"":0,""pattern"":""x"",""quietMs"":200}"
+        Later 150
+        Kit.Server.Console.AddLine "print", "a"
+        Later 199
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""line"":null,""quiet"":true}}", Kit.Sink.LastLine
+        Request "console.wait", "{""since"":1,""pattern"":""x"",""timeout"":500}", 2
+        Later 499
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""line"":null,""quiet"":false}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual n + 2, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_RefusesRegexAndWantsSince()
+        Kit.BeginBuild
+        Request "console.wait", "{""since"":0,""pattern"":""a.b"",""regex"":true}"
+        Assert.Strict.AreEqual "unsupported", Kit.LastCode()
+        Assert.Strict.AreEqual """substitutions""", Kit.Field(Kit.Sink.LastLine, "error.data.capability")
+        Request "console.wait", "{""pattern"":""a""}", 2
+        Assert.Strict.AreEqual """since""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "console.wait", "{""since"":0,""quietMs"":-5}", 3
+        Assert.Strict.AreEqual """quietMs""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Execute_AnswersTheLinesSinceTheRequest()
+        Kit.BeginBuild
+        Kit.Server.Console.AddLine "print", "before"
+        Dim n As Long = Kit.Sink.Count
+        Request "console.execute", "{""text"":""Hello""}"
+        Assert.Strict.AreEqual "execute Hello", Kit.BuildFake.TakeLog()
+        Kit.Server.Console.AddLine "input", "Hello"
+        Kit.Server.Console.AddLine "print", "Hello"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Server.Console.AddLine "ide", "(time taken: 0.0001s)"
+        Kit.BuildFake.LastOp.Complete
+        Assert.Strict.AreEqual "2:Hello 3:Hello 4:(time taken: 0.0001s) ", Texts(Kit.Sink.LastLine, "result.lines")
+        Request "console.execute", "{}", 2
+        Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Clear_IsAnsweredOnceClearedAndTheUiIsStill()
+        Kit.BeginBuild
+        Kit.BuildFake.DelayChanges = True
+        Kit.Server.Console.AddLine "print", "x"
+        Dim n As Long = Kit.Sink.Count
+        Request "console.clear"
+        Assert.Strict.AreEqual "clear", Kit.BuildFake.TakeLog()
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now
+        Kit.BuildFake.ApplyPending
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual 1&, Kit.Server.Console.ClearCount
+    End Sub
+
+    [TestCase]
+    Public Sub SetTimestamps_IsAnsweredOnceTheyShow()
+        Kit.BeginBuild
+        Kit.BuildFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "console.setTimestamps", "{""on"":true}"
+        Assert.Strict.AreEqual "timestamps True", Kit.BuildFake.TakeLog()
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.BuildFake.ApplyPending
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "console.setTimestamps", "{}", 2
+        Assert.Strict.AreEqual """on""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Input_AnswersTheTextAndTheCompletionList()
+        Kit.BeginBuild
+        Kit.BuildFake.InputText = "Hel"
+        Request "console.input"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":""Hel"",""completion"":null}}", Kit.Sink.LastLine
+        Set Kit.BuildFake.CompletionRows = New Collection
+        Kit.BuildFake.CompletionRows.Add "Hello"
+        Kit.BuildFake.CompletionRows.Add "Help"
+        Kit.BuildFake.Selected = 1
+        Request "console.input", "{}", 2
+        Assert.Strict.AreEqual "{""rows"":[""Hello"",""Help""],""selected"":1}", Kit.Field(Kit.Sink.LastLine, "result.completion")
+        Kit.BuildFake.Selected = -1
+        Request "console.input", "{}", 3
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.completion.selected")
+    End Sub
+End Module

@@ -1,0 +1,293 @@
+' The stand-in's build and console (SPEC.md sections 5.10 and 5.11), behind StandinBackend's
+' IaBuildModel and IaConsoleModel. Each step runs on a Pump of the stand-in's main loop, so that
+' build.start and the console's actions are answered after the request, as in an IDE.
+'
+' A build says build.started on one Pump; on a later one, once no compile is due or in flight,
+' it fails when the project has errors, or writes <project>\Build\<name>_<arch>.exe, a small text
+' file and no program, and ends. A clean removes that file. Each step prints its line to the
+' console, of kind "ide" ("error" for a failure), and the build's log holds them.
+'
+' console.execute runs, on the next Pump:
+'
+'   ? <literal>     prints a string literal or a number
+'   <name>          runs the project's Sub <name>: its Debug.Print <literal> and Debug.Cls
+'                   statements, nothing else
+'
+' anything else prints an error line. A print ending in ; leaves the line open, and the next print
+' is appended to it. The input comes first, as a line of kind "input", and the run ends with
+' "(time taken: <seconds>s)", of kind "ide". The console's Clear command clears it on the next
+' Pump; closing the project clears it too (Work.twin). The input is always empty, with no
+' completion list.
+
+[COMCreatable(False)]
+Class StandinBuild
+    Public Server As IaServer
+    Public Work As StandinWork
+    Public Compiler As StandinCompiler
+
+    Private mClock As IaClock
+
+    ' The build in progress: its kind ("" for none), its step (1 to start, 2 started), its
+    ' result, and when it started.
+    Private mKind As String
+    Private mStep As Long
+    Private mResult As IaBuildResult
+    Private mStartedMs As Double
+
+    Private mTimestamps As Boolean
+    ' The last line is open: the next print is appended to it.
+    Private mOpen As Boolean
+    Private mClearDue As Boolean
+    Private mExecText As String
+    Private mExecOp As IaOperation
+
+    Private Sub Class_Initialize()
+        Set mClock = New IaSystemClock
+    End Sub
+
+    ' ---- IaBuildModel ------------------------------------------------------------------------
+
+    Public Sub StartBuild(ByVal kind As String, ByVal op As IaOperation)
+        If Not Work.Loaded Then
+            op.Fail IaWire.ErrNoProject, "build.start needs a project, and none is open"
+            Exit Sub
+        End If
+        If Len(mKind) > 0 Then
+            op.Fail IaWire.ErrRefused, "a build is running"
+            Exit Sub
+        End If
+        mKind = kind
+        mStep = 1
+    End Sub
+
+    ' ---- IaConsoleModel ----------------------------------------------------------------------
+
+    Public Sub ClearConsole()
+        mClearDue = True
+    End Sub
+
+    Public Sub Execute(ByVal text As String, ByVal op As IaOperation)
+        mExecText = text
+        Set mExecOp = op
+    End Sub
+
+    Public Function ShowsTimestamps() As Boolean
+        Return mTimestamps
+    End Function
+
+    Public Sub SetTimestamps(ByVal turnOn As Boolean)
+        mTimestamps = turnOn
+    End Sub
+
+    ' ---- the main loop -----------------------------------------------------------------------
+
+    Public Sub Pump()
+        If mClearDue Then
+            mClearDue = False
+            mOpen = False
+            Server.Console.Clear "command"
+        End If
+        If Not mExecOp Is Nothing Then RunExecute
+        Select Case mStep
+            Case 1
+                mStep = 2
+                mStartedMs = mClock.NowMs()
+                Set mResult = New IaBuildResult
+                mResult.Kind = mKind
+                Server.Builds.Started mKind
+                Say "ide", "[BUILD] Starting..."
+            Case 2
+                If mKind = "clean" Then
+                    CleanNow
+                ElseIf Not Compiler.Busy Then
+                    BuildNow
+                End If
+        End Select
+    End Sub
+
+    Private Property Get OutputPath() As String
+        Return Work.Folder & "\Build\" & Work.ProjectName & "_" & Compiler.CompilerArch() & ".exe"
+    End Property
+
+    Private Sub CleanNow()
+        Dim path As String = OutputPath
+        On Error Resume Next
+        Kill path
+        On Error GoTo 0
+        Say "ide", "[BUILD] Cleaned."
+        mResult.Ok = True
+        Finish
+    End Sub
+
+    Private Sub BuildNow()
+        Dim compileMs As Long = CLng(mClock.NowMs() - mStartedMs)
+        mResult.AddPhase "compile", compileMs
+        Dim errors As Long = Compiler.ProblemCounts().Errors
+        If errors > 0 Then
+            Say "error", "[BUILD] failed: the project has " & errors & " error(s)"
+            mResult.Ok = False
+            Finish
+            Exit Sub
+        End If
+        Dim linkedMs As Double = mClock.NowMs()
+        Dim path As String = OutputPath
+        Dim why As String
+        If Not WriteOutput(path, why) Then
+            Say "error", "[BUILD] failed: " & why
+            mResult.Ok = False
+            Finish
+            Exit Sub
+        End If
+        mResult.AddPhase "link", CLng(mClock.NowMs() - linkedMs)
+        Say "ide", "[LINKER] SUCCESS created output file '" & path & "'"
+        Say "ide", "[BUILD] successful."
+        mResult.Ok = True
+        mResult.Output = path
+        Finish
+    End Sub
+
+    Private Sub Finish()
+        Dim r As IaBuildResult = mResult
+        Set mResult = Nothing
+        mKind = ""
+        mStep = 0
+        Server.Builds.Ended r
+    End Sub
+
+    Private Function WriteOutput(ByVal path As String, ByRef why As String) As Boolean
+        On Error GoTo Failed
+        Dim folder As String = Work.Folder & "\Build"
+        If Len(Dir$(folder, vbDirectory)) = 0 Then MkDir folder
+        Dim n As Integer = FreeFile
+        Open path For Output As #n
+        Print #n, "tbIDEAutomation stand-in: a build of " & Work.ProjectName & ", not a program"
+        Close #n
+        Return True
+    Failed:
+        why = Err.Description
+        Return False
+    End Function
+
+    ' ---- the console -------------------------------------------------------------------------
+
+    ' A line of the console; a build's log holds it too.
+    Private Sub Say(ByVal kind As String, ByVal text As String)
+        mOpen = False
+        Server.Console.AddLine kind, text, Stamp()
+        If Not mResult Is Nothing Then mResult.AddLog text
+    End Sub
+
+    ' Printed text: appended to an open line, or a new line; keepOpen leaves it open.
+    Private Sub PrintOut(ByVal text As String, ByVal keepOpen As Boolean)
+        If mOpen Then
+            Server.Console.Append text
+        Else
+            Server.Console.AddLine "print", text, Stamp()
+        End If
+        mOpen = keepOpen
+    End Sub
+
+    Private Function Stamp() As String
+        Return Format$(Now, "hh:nn:ss")
+    End Function
+
+    Private Sub RunExecute()
+        Dim op As IaOperation = mExecOp
+        Dim text As String = mExecText
+        Set mExecOp = Nothing
+        Dim startMs As Double = mClock.NowMs()
+        Say "input", text
+        Dim t As String = Trim$(text)
+        If Left$(t, 1) = "?" Then
+            PrintStatement VBA.Mid$(t, 2)
+        ElseIf Not RunSub(t) Then
+            Say "error", "'" & t & "' is not defined"
+        End If
+        Dim micro As Long = CLng((mClock.NowMs() - startMs) * 1000)
+        Say "ide", "(time taken: " & (micro \ 1000000) & "." & Format$(micro Mod 1000000, "000000") & "s)"
+        If Not op.Finished Then op.Complete
+    End Sub
+
+    ' Debug.Print's argument: a string literal or a number, with an optional ; at its end.
+    Private Sub PrintStatement(ByVal expr As String)
+        Dim e As String = Trim$(expr)
+        Dim keepOpen As Boolean
+        If Right$(e, 1) = ";" Then
+            keepOpen = True
+            e = Trim$(Left$(e, Len(e) - 1))
+        End If
+        If Len(e) >= 2 And Left$(e, 1) = """" And Right$(e, 1) = """" Then
+            PrintOut Replace$(VBA.Mid$(e, 2, Len(e) - 2), """""", """"), keepOpen
+        ElseIf IsNumeric(e) And Len(e) > 0 Then
+            PrintOut e, keepOpen
+        Else
+            Say "error", "the stand-in prints only literals: " & e
+        End If
+    End Sub
+
+    ' Runs the Sub of the project named name; false when it has none.
+    Private Function RunSub(ByVal name As String) As Boolean
+        If Len(name) = 0 Or Not Work.Loaded Then Return False
+        Dim f As StandinFile
+        Dim lines() As String
+        Dim i As Long
+        Dim j As Long
+        Dim s As String
+        For Each f In Work.SourceFiles()
+            lines = Split(f.Text, vbLf)
+            For i = 0 To UBound(lines)
+                If StrComp(SubName(Statement(lines(i))), name, vbTextCompare) = 0 Then
+                    For j = i + 1 To UBound(lines)
+                        s = Statement(lines(j))
+                        If StrComp(s, "End Sub", vbTextCompare) = 0 Then Exit For
+                        If StrComp(Left$(s, 12), "Debug.Print ", vbTextCompare) = 0 Then
+                            PrintStatement VBA.Mid$(s, 13)
+                        ElseIf StrComp(s, "Debug.Cls", vbTextCompare) = 0 Then
+                            mOpen = False
+                            Server.Console.Clear "program"
+                        End If
+                    Next
+                    Return True
+                End If
+            Next
+        Next
+        Return False
+    End Function
+
+    ' The line trimmed, without its CR and without a comment outside a string.
+    Private Function Statement(ByVal s As String) As String
+        If Right$(s, 1) = vbCr Then s = Left$(s, Len(s) - 1)
+        Dim inString As Boolean
+        Dim i As Long
+        Dim ch As String
+        For i = 1 To Len(s)
+            ch = VBA.Mid$(s, i, 1)
+            If ch = """" Then
+                inString = Not inString
+            ElseIf ch = "'" And Not inString Then
+                s = Left$(s, i - 1)
+                Exit For
+            End If
+        Next
+        Return Trim$(s)
+    End Function
+
+    ' The name of the Sub a statement declares; "" for none.
+    Private Function SubName(ByVal s As String) As String
+        Dim w As String
+        Do
+            w = LCase$(Split(s & " ", " ")(0))
+            Select Case w
+                Case "public", "private", "friend", "static"
+                    s = Trim$(VBA.Mid$(s, Len(w) + 1))
+                Case "sub"
+                    s = Trim$(VBA.Mid$(s, 4))
+                    Dim stop_ As Long = InStr(s, "(")
+                    If stop_ > 0 Then s = Left$(s, stop_ - 1)
+                    Return Trim$(s)
+                Case Else
+                    Return ""
+            End Select
+        Loop
+    End Function
+End Class

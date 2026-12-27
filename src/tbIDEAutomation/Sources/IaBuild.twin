@@ -1,0 +1,225 @@
+' IaBuild.twin: the build and run domains (SPEC.md section 5.10).
+'
+'   IaBuildPhase    a phase of a build and its time
+'   IaBuildResult   what a build ended with: build.get's last, and build.ended's params
+'   IaBuildModel    what a backend gives to start a build: it implements this beside IaIdeBackend
+'   IaBuilds        build.start and build.get, and the events build.started, build.ended,
+'                   run.started and run.ended, which the backend raises through it
+'
+' A backend that implements IaBuildModel has the server serve those requests and list those
+' events. The library refuses build.start before the backend sees it when the UI is locked (the
+' unlocked condition of SPEC.md section 6, the native calls included: uiLocked), when the licence
+' is not validated (the licence condition: licencePending), and, when the backend implements
+' IaCompilerModel, when its compiler is down or in Safe Mode (compilerDown). Otherwise the
+' backend starts the build as its Build button would, with an IaOperation: it fails the operation
+' when the build does not start, and the library completes it, answering {started: true}, once the
+' backend calls IaServer.Builds.Started. A build that ends before it was said to start completes
+' it too.
+'
+' The backend calls Started and Ended for every build, those the IDE starts itself included
+' (a press of the Build button, [RunAfterBuild]); Ended keeps the result for build.get. It calls
+' RunStarted and RunEnded for each run of the program the IDE starts.
+
+' A phase of a build and how long it took.
+[COMCreatable(False)]
+Class IaBuildPhase
+    Public Name As String
+    Public Ms As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "ms", IaJson.NewInt(Ms)
+        Return v
+    End Function
+End Class
+
+' What a build ended with (SPEC.md section 5.10, build.get's last).
+[COMCreatable(False)]
+Class IaBuildResult
+    ' "build" or "clean".
+    Public Kind As String
+    Public Ok As Boolean
+    ' The file the build wrote; "" (null) for none.
+    Public Output As String
+    ' Why the build was refused (an LLVM refusal, the licence); "" (null) for none.
+    Public Refusal As String
+    ' IaBuildPhase, in order.
+    Public Phases As New Collection
+    ' The build's lines of the console, as strings, in order.
+    Public Log As New Collection
+
+    Public Sub AddPhase(ByVal phaseName As String, ByVal phaseMs As Long)
+        Dim p As New IaBuildPhase
+        p.Name = phaseName
+        p.Ms = phaseMs
+        Phases.Add p
+    End Sub
+
+    Public Sub AddLog(ByVal text As String)
+        Log.Add text
+    End Sub
+
+    ' build.get's last with phases; build.ended's params without.
+    Public Function ToJson(ByVal withPhases As Boolean) As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "kind", IaJson.NewString(Kind)
+        v.SetMember "ok", IaJson.NewBool(Ok)
+        v.SetMember "output", IaParams.StringOrNull(Output)
+        v.SetMember "refusal", IaParams.StringOrNull(Refusal)
+        If withPhases Then
+            Dim ph As IaValue = IaJson.NewArray()
+            Dim p As IaBuildPhase
+            For Each p In Phases
+                ph.AddItem p.ToJson()
+            Next
+            v.SetMember "phases", ph
+        End If
+        v.SetMember "log", IaParams.StringsJson(Log)
+        Return v
+    End Function
+End Class
+
+' What a backend gives to start a build.
+Class IaBuildModel
+    ' Starts a build ("build") or a clean ("clean"), as the IDE's own button would. The backend
+    ' fails op with a code of SPEC.md section 2.1 when it does not start (noProject,
+    ' licencePending, uiLocked, compilerDown, refused); the library completes op at Started.
+    Public Sub StartBuild(ByVal kind As String, ByVal op As IaOperation)
+    End Sub
+End Class
+
+' The requests and events of section 5.10.
+[COMCreatable(False)]
+Class IaBuilds
+    Implements IaOperationOwner
+
+    Private mModel As IaBuildModel
+    Private mCompiler As IaCompilerModel
+    Private mServer As IaServer
+    ' build.start's operation, until the build starts or the backend fails it.
+    Private mOp As IaOperation
+    ' The latest build.ended's result; Nothing before any.
+    Private mLast As IaBuildResult
+
+    Friend Sub Init(ByVal model As IaBuildModel, ByVal compiler As IaCompilerModel, ByVal server As IaServer)
+        Set mModel = model
+        Set mCompiler = compiler
+        Set mServer = server
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("build.start", "build.get", "build.started", "build.ended", "run.started", "run.ended")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' A build or a clean has started: build.started, and build.start's answer.
+    Public Sub Started(ByVal kind As String)
+        CheckKind kind
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "kind", IaJson.NewString(kind)
+        mServer.Emit "build.started", p
+        StartedNow
+    End Sub
+
+    ' A build has ended: build.ended, and build.get's last from now on.
+    Public Sub Ended(ByVal result As IaBuildResult)
+        CheckKind result.Kind
+        Set mLast = result
+        StartedNow
+        mServer.Emit "build.ended", result.ToJson(False)
+    End Sub
+
+    ' A run of the program has started: what is "runAfterBuild", "debug" or "preview"; pid 0 for
+    ' none known.
+    Public Sub RunStarted(ByVal what As String, Optional ByVal pid As Long = 0)
+        CheckWhat what
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "what", IaJson.NewString(what)
+        If pid <> 0 Then p.SetMember "pid", IaJson.NewInt(pid)
+        mServer.Emit "run.started", p
+    End Sub
+
+    ' A run has ended, with its exit code when known.
+    Public Sub RunEnded(ByVal what As String, Optional ByVal hasExitCode As Boolean = False, Optional ByVal exitCode As Long = 0)
+        CheckWhat what
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "what", IaJson.NewString(what)
+        If hasExitCode Then p.SetMember "exitCode", IaJson.NewInt(exitCode)
+        mServer.Emit "run.ended", p
+    End Sub
+
+    Private Sub CheckKind(ByVal kind As String)
+        If kind <> "build" And kind <> "clean" Then Err.Raise 5, "IaBuilds", "a build's kind is ""build"" or ""clean"", not " & kind
+    End Sub
+
+    Private Sub CheckWhat(ByVal what As String)
+        Select Case what
+            Case "runAfterBuild", "debug", "preview"
+            Case Else
+                Err.Raise 5, "IaBuilds", "a run is ""runAfterBuild"", ""debug"" or ""preview"", not " & what
+        End Select
+    End Sub
+
+    Private Sub StartedNow()
+        If mOp Is Nothing Then Exit Sub
+        Dim op As IaOperation = mOp
+        Set mOp = Nothing
+        If Not op.Finished Then op.Complete
+    End Sub
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "build.get"
+                Dim v As IaValue = IaJson.NewObject()
+                If mLast Is Nothing Then v.SetMember "last", IaJson.NewNull() Else v.SetMember "last", mLast.ToJson(True)
+                c.Respond v
+            Case "build.start"
+                Dim kind As String = "build"
+                If Not IaParams.ReadChoice(c, c.Params, "kind", "kind", False, Array("build", "clean"), kind) Then Exit Sub
+                If mServer.ConditionSince("unlocked") < 0 Then
+                    c.Fail IaWire.ErrUiLocked, "a modal dialog, a native call or a progress box holds the UI"
+                    Exit Sub
+                End If
+                If mServer.ConditionSince("licence") < 0 Then
+                    c.Fail IaWire.ErrLicencePending, "the licence has not been validated yet"
+                    Exit Sub
+                End If
+                If Not mCompiler Is Nothing Then
+                    Dim state As String = mCompiler.CompilerState()
+                    If state = "down" Or state = "safeMode" Then
+                        Dim d As IaValue = IaJson.NewObject()
+                        d.SetMember "state", IaJson.NewString(state)
+                        c.Fail IaWire.ErrCompilerDown, "the compiler is " & state, d
+                        Exit Sub
+                    End If
+                End If
+                Dim op As New IaOperation
+                op.Init Me, c
+                Set mOp = op
+                mModel.StartBuild kind, op
+                If op.Finished Then Set mOp = Nothing
+            Case Else
+                Err.Raise 5, "IaBuilds", "not a request of section 5.10: " & c.Method
+        End Select
+    End Sub
+
+    Friend Sub Abandon()
+        Set mOp = Nothing
+    End Sub
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "started", IaJson.NewBool(True)
+        c.Respond r
+    End Sub
+End Class

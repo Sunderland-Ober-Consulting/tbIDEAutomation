@@ -59,6 +59,11 @@ Class StandinCompiler
         Return mTarget
     End Property
 
+    ' Whether a compile is due or in flight.
+    Public Property Get Busy() As Boolean
+        Return mCompiling Or mDue
+    End Property
+
     ' The project's sources changed, or it opened: a compile is due.
     Public Sub Due()
         mDue = True

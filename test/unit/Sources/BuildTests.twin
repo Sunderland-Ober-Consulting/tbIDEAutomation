@@ -1,0 +1,132 @@
+' The build and run domains (SPEC.md section 5.10) over FakeBuildConsole: the names listed,
+' build.start refused while the UI is locked, the licence pending or the compiler down, answered
+' once the build starts, build.get's last, and the events.
+
+[TestFixture]
+Module BuildTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub SubscribeAll()
+        Kit.Send "{""id"":90,""method"":""subscribe"",""params"":{""events"":[""build.*"",""run.*""]}}"
+    End Sub
+
+    Private Function Result(ByVal kind As String, ByVal ok As Boolean) As IaBuildResult
+        Dim r As New IaBuildResult
+        r.Kind = kind
+        r.Ok = ok
+        If ok Then r.Output = "C:\P\Build\P_win32.exe" Else r.Refusal = "the licence is not valid"
+        r.AddPhase "compile", 12
+        r.AddPhase "link", 3
+        r.AddLog "[BUILD] Starting..."
+        r.AddLog "[LINKER] SUCCESS created output file 'C:\P\Build\P_win32.exe'"
+        Return r
+    End Function
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheBuildAndRunNames()
+        Kit.BeginBuild
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """build.start"",""build.get"",""build.started"",""build.ended"",""run.started"",""run.ended""") > 0, caps
+        Kit.BeginCompiler
+        caps = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsFalse InStr(caps, "build.start") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Start_IsAnsweredOnceTheBuildStarts()
+        Kit.BeginBuild
+        SubscribeAll
+        Dim n As Long = Kit.Sink.Count
+        Request "build.start"
+        Assert.Strict.AreEqual "build build", Kit.BuildFake.TakeLog()
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Server.Builds.Started "build"
+        Assert.Strict.AreEqual "{""event"":""build.started"",""seq"":3,""params"":{""kind"":""build""}}", Kit.Sink.Line(n + 1)
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""started"":true}}", Kit.Sink.LastLine
+        Request "build.start", "{""kind"":""clean""}", 2
+        Assert.Strict.AreEqual "build clean", Kit.BuildFake.TakeLog()
+        ' a build that ends before it was said to start is answered first, then build.ended
+        Kit.Server.Builds.Ended Result("clean", True)
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""started"":true}}", Kit.Sink.Line(Kit.Sink.Count - 1)
+        Assert.Strict.AreEqual """build.ended""", Kit.Field(Kit.Sink.LastLine, "event")
+    End Sub
+
+    [TestCase]
+    Public Sub Start_TheBackendsFailurePasses()
+        Kit.BeginBuild
+        Request "build.start"
+        Kit.BuildFake.LastOp.Fail IaWire.ErrNoProject, "no project is open"
+        Assert.Strict.AreEqual "noProject", Kit.LastCode()
+        Kit.Server.Builds.Started "build"
+        Assert.Strict.AreEqual "noProject", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Start_RefusedWhileLockedPendingOrDown()
+        Kit.BeginBuild
+        Kit.Backend.SetIdle "unlocked", iaHeldNot
+        Request "build.start"
+        Assert.Strict.AreEqual "uiLocked", Kit.LastCode()
+        Kit.Backend.SetIdle "unlocked", 0
+        Kit.Backend.SetIdle "licence", iaHeldNever
+        Request "build.start", "{}", 2
+        Assert.Strict.AreEqual "licencePending", Kit.LastCode()
+        Kit.Backend.SetIdle "licence", 0
+        Kit.CompilerFake.State = "safeMode"
+        Request "build.start", "{}", 3
+        Assert.Strict.AreEqual "compilerDown", Kit.LastCode()
+        Assert.Strict.AreEqual "{""state"":""safeMode""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Kit.CompilerFake.State = "idle"
+        Request "build.start", "{""kind"":""link""}", 4
+        Assert.Strict.AreEqual """kind""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.BuildFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Start_IsAnActionAndRefusedBusy()
+        Kit.BeginBuild
+        Request "build.start"
+        Request "build.start", "{}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Kit.Server.Builds.Started "build"
+        Request "build.start", "{}", 3
+        Assert.Strict.AreEqual "build build" & vbLf & "build build", Kit.BuildFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Get_AnswersTheLastBuildWithItsPhases()
+        Kit.BeginBuild
+        Request "build.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""last"":null}}", Kit.Sink.LastLine
+        SubscribeAll
+        Kit.Server.Builds.Ended Result("build", False)
+        Assert.Strict.AreEqual "{""kind"":""build"",""ok"":false,""output"":null,""refusal"":""the licence is not valid""," & _
+            """log"":[""[BUILD] Starting..."",""[LINKER] SUCCESS created output file 'C:\\P\\Build\\P_win32.exe'""]}", _
+            Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Builds.Ended Result("build", True)
+        Request "build.get", "{}", 2
+        Assert.Strict.AreEqual "{""kind"":""build"",""ok"":true,""output"":""C:\\P\\Build\\P_win32.exe"",""refusal"":null," & _
+            """phases"":[{""name"":""compile"",""ms"":12},{""name"":""link"",""ms"":3}]," & _
+            """log"":[""[BUILD] Starting..."",""[LINKER] SUCCESS created output file 'C:\\P\\Build\\P_win32.exe'""]}", _
+            Kit.Field(Kit.Sink.LastLine, "result.last")
+    End Sub
+
+    [TestCase]
+    Public Sub Run_EventsCarryThePidAndTheExitCodeWhenKnown()
+        Kit.BeginBuild
+        SubscribeAll
+        Kit.Server.Builds.RunStarted "runAfterBuild", 4321
+        Assert.Strict.AreEqual "{""what"":""runAfterBuild"",""pid"":4321}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Builds.RunEnded "runAfterBuild", True, 3
+        Assert.Strict.AreEqual "{""what"":""runAfterBuild"",""exitCode"":3}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Builds.RunStarted "preview"
+        Assert.Strict.AreEqual "{""what"":""preview""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Builds.RunEnded "preview"
+        Assert.Strict.AreEqual "{""what"":""preview""}", Kit.Field(Kit.Sink.LastLine, "params")
+        On Error Resume Next
+        Kit.Server.Builds.RunStarted "launch"
+        Assert.Strict.AreEqual 5, Err.Number
+    End Sub
+End Module

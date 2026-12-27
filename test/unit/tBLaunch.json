@@ -91,6 +91,14 @@
     [
       "../../src/tbIDEAutomation/Sources/IaCapture.twin",
       "Sources/Library/IaCapture.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaBuild.twin",
+      "Sources/Library/IaBuild.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaConsole.twin",
+      "Sources/Library/IaConsole.twin"
     ]
   ]
 }

@@ -188,6 +188,10 @@ Class IaServer
     Private mCompilerViews As IaCompilerViews
     ' The capture domain, when the backend implements IaCaptureModel.
     Private mCaptures As IaCaptures
+    ' The build and run domains, when the backend implements IaBuildModel; the console domain,
+    ' when it implements IaConsoleModel.
+    Private mBuilds As IaBuilds
+    Private mConsole As IaConsole
     ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
     Private mDialogs As IaDialogs
     ' What a native call takes the client's lines through: the output, when it is an
@@ -262,6 +266,19 @@ Class IaServer
     ' IaCompilerModel.
     Public Property Get Compiler() As IaCompilerViews
         Return mCompilerViews
+    End Property
+
+    ' The build and run domains, through which the backend raises build.started, build.ended,
+    ' run.started and run.ended (IaBuild.twin); Nothing until Start, and when the backend has no
+    ' IaBuildModel.
+    Public Property Get Builds() As IaBuilds
+        Return mBuilds
+    End Property
+
+    ' The console's lines, which the backend adds, appends to and clears (IaConsole.twin); Nothing
+    ' until Start, and when the backend has no IaConsoleModel.
+    Public Property Get Console() As IaConsole
+        Return mConsole
     End Property
 
     ' The private clipboard, which the IDE's copy and paste use under clipboard "private".
@@ -423,6 +440,24 @@ Class IaServer
             mCaptures.Init captureModel, mBackend, captureTree, Me, Listed(theirs, "capture.vector"), _
                 Listed(theirs, "capture.window"), Listed(theirs, "capture.alpha")
             AddServed caps, mCaptures.Methods()
+        End If
+        ' the build and run domains (IaBuild.twin), refusing compilerDown over the compiler model
+        Set mBuilds = Nothing
+        If TypeOf mBackend Is IaBuildModel Then
+            Dim buildModel As IaBuildModel = mBackend
+            Dim buildCompiler As IaCompilerModel
+            If TypeOf mBackend Is IaCompilerModel Then Set buildCompiler = mBackend
+            Set mBuilds = New IaBuilds
+            mBuilds.Init buildModel, buildCompiler, Me
+            AddServed caps, mBuilds.Methods()
+        End If
+        ' the console domain (IaConsole.twin)
+        Set mConsole = Nothing
+        If TypeOf mBackend Is IaConsoleModel Then
+            Dim consoleModel As IaConsoleModel = mBackend
+            Set mConsole = New IaConsole
+            mConsole.Init consoleModel, mBackend, Me, mClock
+            AddServed caps, mConsole.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -754,6 +789,11 @@ Class IaServer
         End If
         If Not mCompilerViews Is Nothing And Not inNative Then
             If mCompilerViews.Running Then mCompilerViews.Tick
+            If mEnded Then Exit Sub
+        End If
+        ' console.wait answers its own result at its timeout, a native call or not
+        If Not mConsole Is Nothing Then
+            If mConsole.Running Then mConsole.Tick
             If mEnded Then Exit Sub
         End If
         Dim now As Double = mClock.NowMs()
@@ -1264,6 +1304,12 @@ Class IaServer
         Return HeldSince(condition)
     End Function
 
+    ' The time since which an idle condition of SPEC.md section 6 has held, or iaHeldNot or
+    ' iaHeldNever, as wait.idle judges it: the backend's half and the library's.
+    Friend Function ConditionSince(ByVal condition As String) As Double
+        Return HeldSince(condition)
+    End Function
+
     ' The time since which a condition has held, or iaHeldNot or iaHeldNever.
     Private Function HeldSince(ByVal condition As String) As Double
         Dim b As Double = mBackend.IdleSince(condition)
@@ -1520,6 +1566,18 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mBuilds Is Nothing Then
+            If mBuilds.Serves(c.Method) Then
+                mBuilds.Begin c
+                Exit Sub
+            End If
+        End If
+        If Not mConsole Is Nothing Then
+            If mConsole.Serves(c.Method) Then
+                mConsole.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1681,6 +1739,8 @@ Class IaServer
         If Not mLayouts Is Nothing Then mLayouts.Abandon
         If Not mProjects Is Nothing Then mProjects.Abandon
         If Not mCompilerViews Is Nothing Then mCompilerViews.Abandon
+        If Not mBuilds Is Nothing Then mBuilds.Abandon
+        If Not mConsole Is Nothing Then mConsole.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon

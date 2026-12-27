@@ -92,6 +92,16 @@ Class StandinWork
         Return Len(mPath) > 0
     End Property
 
+    ' The project's folder, without a trailing separator, and its name; "" when none is open.
+    Public Property Get Folder() As String
+        If Len(mPath) = 0 Then Return ""
+        Return Trailless(mPath)
+    End Property
+
+    Public Property Get ProjectName() As String
+        Return mName
+    End Property
+
     ' The project's sources, as StandinFile, for the compiler.
     Public Function SourceFiles() As Collection
         Return mFiles
@@ -333,6 +343,7 @@ Class StandinWork
         Server.Changed "editor.get"
         If hadTabs Then Server.Editors.TabsChanged
         Compiler.Cleared
+        Server.Console.Clear "projectClose"
         Server.Projects.Closed old
         Return True
     End Function

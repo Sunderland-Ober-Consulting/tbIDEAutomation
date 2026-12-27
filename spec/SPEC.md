@@ -735,6 +735,11 @@ watched by the client.
 | `run.started` | `{what: "runAfterBuild" | "debug" | "preview", pid?: int}` |
 | `run.ended` | `{what, exitCode?: int}` |
 
+`build.start` is answered once the build has started, not once it has ended: `build.ended` tells
+the end. A build that ends before it is said to start is answered first, then `build.ended`
+follows. The IDE raises `build.started` and `build.ended` for every build, those it starts on its
+own included (its Build button, `[RunAfterBuild]`).
+
 ### 5.11 `console`
 
 ```
@@ -751,7 +756,22 @@ ConsoleLine = { id: int, kind: "print" | "ide" | "error" | "link" | "input" | "o
 | `console.wait {since: int, pattern?: string, regex?: boolean, quietMs?: int, timeout?}` | `{ line: ConsoleLine | null, quiet: boolean }`: the first line after `since` matching `pattern`, or `quiet: true` once no line came for `quietMs` |
 
 `text` is exactly what was printed, white space kept. A line continued (`Debug.Print x;` then
-more) keeps its id and raises `console.appended`.
+more) keeps its id and raises `console.appended`, whose `text` is the text appended, not the
+line's whole text.
+
+Line ids start at 1 and grow by one per line. A clear does not reset them, and no id is used
+twice. `console.lines` answers the lines held whose id is above `since` (every line held when
+`since` is not given), and with `count`, the first `count` of them. `first` and `last` are the
+ids of the first and the last line held. When no line is held, `last` is the latest id given (0
+before any) and `first` is `last + 1`, so that `last` is always a mark for a later `since`.
+
+`console.wait` looks at the lines held above `since` when it starts, and at each line added or
+appended to after that. Without `pattern` any such line fits. A `pattern` is a literal unless
+`regex` is true, and matches a line whose text holds it, case included. A line is checked
+again when text is appended to it, against its whole text. `quiet` counts from the latest line
+added or appended to, and from the request at the earliest. An IDE that cannot check a regular
+expression (one that does not list `substitutions`) refuses `regex: true` with `unsupported` and
+`capability: "substitutions"`.
 
 | event | params |
 |---|---|

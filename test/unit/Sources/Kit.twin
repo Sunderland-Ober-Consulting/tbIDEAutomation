@@ -23,6 +23,8 @@ Module Kit
     Public CompilerFake As FakeCompiler
     ' The backend of BeginCapture, whose Tree is TreeFake.
     Public CaptureFake As FakeCapture
+    ' The backend of BeginBuild, whose Compiler is CompilerFake.
+    Public BuildFake As FakeBuildConsole
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -184,6 +186,19 @@ Module Kit
         Set Server = New IaServer(CaptureFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has a build, a console and a compiler.
+    Public Sub BeginBuild()
+        Set BuildFake = New FakeBuildConsole
+        Set CompilerFake = BuildFake.Compiler
+        Set Backend = BuildFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(BuildFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady
     End Sub
 

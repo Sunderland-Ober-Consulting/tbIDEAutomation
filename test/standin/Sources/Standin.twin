@@ -1,8 +1,9 @@
 ' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
 ' that serves the lifecycle of section 3, the registry tree (section 3.3, through the library's
 ' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
-' compiler views over a compiler of its own (section 5.9, Compiler.twin), and captures of a window
-' it draws for itself (section 5.16, Capture.twin). It has no real window. The
+' compiler views over a compiler of its own (section 5.9, Compiler.twin), a build and a console
+' (sections 5.10 and 5.11, Build.twin), and captures of a window it draws for itself (section
+' 5.16, Capture.twin). It has no real window. The
 ' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -32,6 +33,9 @@ Module Standin
         Set backend.Work.Compiler = backend.Compiler
         Set backend.Compiler.Work = backend.Work
         Set backend.Capture.Work = backend.Work
+        Set backend.Build.Server = server
+        Set backend.Build.Work = backend.Work
+        Set backend.Build.Compiler = backend.Compiler
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -44,6 +48,7 @@ Module Standin
                 backend.Work.StartOpen project
             End If
             backend.Compiler.Pump
+            backend.Build.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -102,13 +107,16 @@ Module Standin
 End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
-' connection; the project, the editor and the compiler, by Work and Compiler.
+' connection; the project, the editor, the compiler, the build and the console, by Work, Compiler
+' and Build.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
     Implements IaEditorModel
     Implements IaCompilerModel
     Implements IaCaptureModel
+    Implements IaBuildModel
+    Implements IaConsoleModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -121,6 +129,7 @@ Class StandinBackend
     Public Work As New StandinWork
     Public Compiler As New StandinCompiler
     Public Capture As New StandinCapture
+    Public Build As New StandinBuild
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -196,8 +205,38 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler and capture alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console and capture alone"
     End Sub
+
+    ' ---- IaBuildModel and IaConsoleModel, by Build ----
+
+    Private Sub IaBuildModel_StartBuild(ByVal kind As String, ByVal op As IaOperation)
+        Build.StartBuild kind, op
+    End Sub
+
+    Private Sub IaConsoleModel_ClearConsole()
+        Build.ClearConsole
+    End Sub
+
+    Private Sub IaConsoleModel_Execute(ByVal text As String, ByVal op As IaOperation)
+        Build.Execute text, op
+    End Sub
+
+    Private Function IaConsoleModel_ShowsTimestamps() As Boolean
+        Return Build.ShowsTimestamps()
+    End Function
+
+    Private Sub IaConsoleModel_SetTimestamps(ByVal turnOn As Boolean)
+        Build.SetTimestamps turnOn
+    End Sub
+
+    Private Function IaConsoleModel_InputText() As String
+        Return ""
+    End Function
+
+    Private Function IaConsoleModel_Completion(ByRef rows As Collection, ByRef selected As Long) As Boolean
+        Return False
+    End Function
 
     ' ---- IaCaptureModel, by Capture ----
 

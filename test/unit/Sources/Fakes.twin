@@ -2063,3 +2063,194 @@ Class FakeCapture
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with a build, a console, and the compiler of a FakeCompiler (IaBuild.twin,
+' IaConsole.twin). StartBuild and Execute keep their operation for the test to finish; console
+' changes wait for ApplyPending while DelayChanges holds.
+Class FakeBuildConsole
+    Implements IaIdeBackend
+    Implements IaBuildModel
+    Implements IaConsoleModel
+    Implements IaCompilerModel
+
+    Public Compiler As New FakeCompiler
+    Public Inner As FakeBackend
+    Public Log As New Collection
+    Public LastOp As IaOperation
+    Public Timestamps As Boolean
+    Public DelayChanges As Boolean
+    Public InputText As String
+    ' The completion list's rows, or Nothing for none, and its selected row.
+    Public CompletionRows As Collection
+    Public Selected As Long
+    Private mWant As Variant
+
+    Private Sub Class_Initialize()
+        Set Inner = Compiler.Inner
+        Selected = -1
+    End Sub
+
+    Public Sub ApplyPending()
+        If IsEmpty(mWant) Then Exit Sub
+        Dim w As Variant = mWant
+        mWant = Empty
+        If w(0) = "clear" Then
+            Kit.Server.Console.Clear "command"
+        Else
+            Timestamps = w(1)
+        End If
+    End Sub
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Private Sub IaBuildModel_StartBuild(ByVal kind As String, ByVal op As IaOperation)
+        Log.Add "build " & kind
+        Set LastOp = op
+    End Sub
+
+    Private Sub IaConsoleModel_ClearConsole()
+        Log.Add "clear"
+        mWant = Array("clear", False)
+        If Not DelayChanges Then ApplyPending
+    End Sub
+
+    Private Sub IaConsoleModel_Execute(ByVal text As String, ByVal op As IaOperation)
+        Log.Add "execute " & text
+        Set LastOp = op
+    End Sub
+
+    Private Function IaConsoleModel_ShowsTimestamps() As Boolean
+        Return Timestamps
+    End Function
+
+    Private Sub IaConsoleModel_SetTimestamps(ByVal turnOn As Boolean)
+        Log.Add "timestamps " & turnOn
+        mWant = Array("timestamps", turnOn)
+        If Not DelayChanges Then ApplyPending
+    End Sub
+
+    Private Function IaConsoleModel_InputText() As String
+        Return InputText
+    End Function
+
+    Private Function IaConsoleModel_Completion(ByRef rows As Collection, ByRef sel As Long) As Boolean
+        If CompletionRows Is Nothing Then Return False
+        Set rows = CompletionRows
+        sel = Selected
+        Return True
+    End Function
+
+    ' ---- IaCompilerModel, by Compiler ----
+
+    Private Function Cm() As IaCompilerModel
+        Return Compiler
+    End Function
+
+    Private Function IaCompilerModel_Problems() As Collection
+        Return Cm().Problems()
+    End Function
+
+    Private Function IaCompilerModel_ProblemCounts() As IaProblemCounts
+        Return Cm().ProblemCounts()
+    End Function
+
+    Private Function IaCompilerModel_ProblemsSeq() As Long
+        Return Cm().ProblemsSeq()
+    End Function
+
+    Private Function IaCompilerModel_ShowsHints() As Boolean
+        Return Cm().ShowsHints()
+    End Function
+
+    Private Function IaCompilerModel_ShowsInfos() As Boolean
+        Return Cm().ShowsInfos()
+    End Function
+
+    Private Sub IaCompilerModel_SetProblemFilters(ByVal showHints As Boolean, ByVal showInfos As Boolean)
+        Cm().SetProblemFilters showHints, showInfos
+    End Sub
+
+    Private Function IaCompilerModel_CompilerState() As String
+        Return Cm().CompilerState()
+    End Function
+
+    Private Function IaCompilerModel_CompilerPid() As Long
+        Return Cm().CompilerPid()
+    End Function
+
+    Private Function IaCompilerModel_CompilerArch() As String
+        Return Cm().CompilerArch()
+    End Function
+
+    Private Sub IaCompilerModel_Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+        Cm().Services text, state, tooltip
+    End Sub
+
+    Private Function IaCompilerModel_LicenceSet(ByRef edition As String) As Boolean
+        Return Cm().LicenceSet(edition)
+    End Function
+
+    Private Function IaCompilerModel_Addins() As Collection
+        Return Cm().Addins()
+    End Function
+
+    Private Function IaCompilerModel_AddinsRoot() As String
+        Return Cm().AddinsRoot()
+    End Function
+
+    Private Function IaCompilerModel_LastCompile() As IaValue
+        Return Cm().LastCompile()
+    End Function
+
+    Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
+        Cm().RestartCompiler op
+    End Sub
+
+    Private Sub IaCompilerModel_SetTarget(ByVal target As String, ByVal op As IaOperation)
+        Cm().SetTarget target, op
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

@@ -18,7 +18,8 @@
 ' for project.* and explorer.*, with the hold of projectOpens "hold"; IaEditorModel
 ' (IaEditor.twin) for editor.* and language.*; IaCompilerModel (IaProblems.twin) for problems.*,
 ' compiler.get, compiler.restart and compiler.setTarget; IaCaptureModel (IaCapture.twin)
-' for capture.*; and IaIdleExcept, below, for
+' for capture.*; IaBuildModel (IaBuild.twin) for build.* and the run events; IaConsoleModel
+' (IaConsole.twin) for console.*; and IaIdleExcept, below, for
 ' wait.idle's except over the tree.
 '
 ' The server serves the dialog domain over the native calls whatever the backend implements: a
