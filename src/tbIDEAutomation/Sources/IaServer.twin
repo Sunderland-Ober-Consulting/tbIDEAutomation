@@ -259,6 +259,8 @@ Class IaServer
             caps.AddItem IaJson.NewString(own)
             mServed.Add CStr(own), CStr(own)
         Next
+        ' the private clipboard is the library's, so every IDE over it serves the feature
+        caps.AddItem IaJson.NewString("clipboard.private")
         ' the compiler link's: the tap (SPEC.md section 5.9)
         If Not mLink Is Nothing Then
             For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response")

@@ -476,6 +476,50 @@ Module PipeTests
         host.Shutdown
     End Sub
 
+    ' A line that is not one JSON object ends the connection: the worker answers no ide.get
+    ' after it, though the server has not read it yet, and the server ends the connection when
+    ' it does.
+    Public Sub Held_NothingIsAnsweredAfterALineThatIsNotAnObject()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.SendRaw IaUtf8.Encode("[{""id"":1,""method"":""ide.get""}]" & vbLf & "{""id"":2,""method"":""ide.get""}" & vbLf)
+        Check.IsFalse client.ReadLine(Nothing, 500, line), "the worker answered after the line: " & line
+        Check.AreEqual CLng(iaPipeEnded), CLng(PipeKit.PumpUntil(host, iaPipeEnded, 3000))
+        Check.AreEqual 1&, backend.EndedCount
+        Check.AreEqual 1&, backend.EndedCode
+        host.Shutdown
+    End Sub
+
+    ' A wait that answers its own result at its timeout gets that result, not the worker's
+    ' timeout, while the host pumps.
+    Public Sub Held_AWaitAnswersItsOwnResultAtItsTimeout()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":4,""method"":""wait.event"",""params"":{""event"":""ide.internalError"",""timeout"":200}}"
+        Check.IsTrue client.ReadLine(host, 3000, line)
+        Check.AreEqual "{""id"":4,""result"":{""timedOut"":true}}", line
+        host.Shutdown
+    End Sub
+
+    ' While the host is away, such a wait is answered timeout by the worker, once the host has
+    ' been away for a second.
+    Public Sub Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":5,""method"":""wait.event"",""params"":{""event"":""ide.internalError"",""timeout"":100}}"
+        Check.IsTrue client.ReadLine(Nothing, 5000, line)
+        Check.AreEqual "5", Kit.Field(line, "id")
+        Check.AreEqual "timeout", Kit.ErrorCode(line)
+        Check.AreEqual "{""responsive"":false,""ready"":false}", Kit.Field(line, "error.data.state")
+        host.Shutdown
+    End Sub
+
     ' A native call made while the backend handles a request: the host's own nested pump takes
     ' the answer the client sent after the request.
     Public Sub Native_TheHostsPumpTakesTheAnswer()

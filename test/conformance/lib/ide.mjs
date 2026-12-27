@@ -76,6 +76,37 @@ export async function stopIde(ide) {
   }
 }
 
+// The time an IDE has to send ready after configure, and to end after quit.
+export const READY_MS = 60000;
+export const END_MS = 30000;
+
+// An IDE, connected and configured, with ready read: {ide, c, hello, configured}, where
+// `configured` is configure's answer. `configure` is configure's params, or a function of hello
+// that answers them. A configure that fails is thrown, after the IDE is ended.
+export async function readyIde(configure = {}, options = {}) {
+  const { connect } = await import("./client.mjs");
+  const ide = await startIde(options);
+  try {
+    const c = await connect(ide.pipe);
+    const hello = await c.event("hello");
+    const params = typeof configure === "function" ? configure(hello) : configure;
+    const configured = await c.request("configure", params);
+    if (!configured.result) throw new Error(`configure failed: ${JSON.stringify(configured)}`);
+    await c.event("ready", { timeout: READY_MS });
+    return { ide, c, hello, configured };
+  } catch (e) {
+    await stopIde(ide);
+    throw e;
+  }
+}
+
+// The names of `want` that hello's capabilities lack: a case skips when any is missing, since an IDE
+// need not serve them (SPEC.md section 10).
+export function lacks(hello, ...want) {
+  const caps = new Set(hello.params.capabilities);
+  return want.filter((n) => !caps.has(n));
+}
+
 // The IDE's visible top-level windows on its desktop.
 export async function visibleWindows(ide) {
   return (await desktopWindows(ide.desktop)).filter((w) => w.pid === ide.pid && w.visible);

@@ -1,12 +1,14 @@
 ' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
-' that serves the lifecycle of section 3 alone. It has no window. The conformance suite
+' that serves the lifecycle of section 3 and the registry tree (section 3.3, through the library's
+' IaRegistry) alone. It has no window. The conformance suite
 ' (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
 '
 ' Exit codes as section 1 gives them: the code quit asks for; 1 when the client left or never
 ' came; 2 for a bad command line or a pipe that could not be made. configure takes onDisconnect
-' "exit" and nothing else; ready follows its answer.
+' "exit", registry and licence, and the members the library itself takes; ready follows its
+' answer. Without registry the stand-in reads no registry at all, and registry.* is refused.
 
 Module Standin
     Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
@@ -20,6 +22,7 @@ Module Standin
         backend.Project = project
         Dim host As New IaPipeHost
         Dim server As IaServer = New IaServer(backend, host)
+        Set backend.Registry.Server = server
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -87,7 +90,8 @@ Module Standin
     End Function
 End Module
 
-' The lifecycle alone: hello's members, configure, and the end of the connection.
+' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
+' connection.
 Class StandinBackend
     Implements IaIdeBackend
 
@@ -98,6 +102,7 @@ Class StandinBackend
     Public ReadyDue As Boolean
     Public EndedCount As Long
     Public EndedCode As Long
+    Public Registry As New IaRegistry
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -135,23 +140,37 @@ Class StandinBackend
     End Function
 
     Private Function IaIdeBackend_Capabilities() As IaValue
-        Return IaJson.NewArray()
+        Dim a As IaValue = IaJson.NewArray()
+        Registry.AddCapabilities a
+        Return a
     End Function
 
     Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
         If c.Method = "configure" Then
+            ' no passThrough of its own: the stand-in reads the real registry only for keys the
+            ' client names
+            Dim member As String
+            Dim why As String
+            If Not Registry.Configure(c.Params, Empty, Nothing, member, why) Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "member", IaJson.NewString(member)
+                c.Fail IaWire.ErrInvalidParams, why, d
+                Exit Sub
+            End If
             Dim applied As IaValue = IaJson.NewArray()
             Dim od As IaValue = c.Params.Member("onDisconnect")
             If Not od Is Nothing Then
                 If od.StrValue = "exit" Then applied.AddItem IaJson.NewString("onDisconnect")
             End If
+            If Registry.Active Then applied.AddItem IaJson.NewString("registry")
             Dim r As IaValue = IaJson.NewObject()
             r.SetMember "applied", applied
             c.Respond r
             ReadyDue = True
             Exit Sub
         End If
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle alone"
+        If Registry.Serve(c) Then Exit Sub
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle and the registry alone"
     End Sub
 
     Private Function IaIdeBackend_State() As IaValue
@@ -171,5 +190,6 @@ Class StandinBackend
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
         EndedCount = EndedCount + 1
         EndedCode = code
+        Set Registry.Server = Nothing
     End Sub
 End Class

@@ -52,9 +52,13 @@ to the page; none of that survives the move. This repository holds:
   run against any IDE: `node test/conformance/run.mjs <exe> [<args as JSON>]`, the arguments
   holding `{pipe}` and `{profile}` and defaulting to SPEC.md section 1's. It starts each IDE on
   a private desktop leased from `tbbroker`, through the documentation repository's
-  `scripts/lib/tb-ide.mjs` (`TB_DOCS`). It holds the lifecycle and framing cases so far.
+  `scripts/lib/tb-ide.mjs` (`TB_DOCS`). It holds the cases every IDE must pass whatever it
+  shows: lifecycle, framing, subscriptions, waits and time limits, the private clipboard and the
+  registry tree, each skipped when the IDE does not list what it needs. The protocol's names come
+  from `IaCatalogue.twin` and SPEC.md section 10 (`lib/catalogue.mjs`).
 - **`test/standin/`**: a stand-in IDE, a built exe over the library whose backend serves the
-  lifecycle alone, with no window: what the suite runs against to test itself.
+  lifecycle and the registry tree alone, with no window: what the suite runs against to test
+  itself.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.

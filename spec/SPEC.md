@@ -68,8 +68,9 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ## 2. Framing
 
 - **One JSON object per line**, UTF-8, ended by `\n` (a `\r` before it is allowed), each way.
-  A line is at most 64 MB. A line that is not a JSON object ends the connection: what follows
-  it cannot be trusted. An unknown member is ignored.
+  A line is at most 64 MB. A line that is not a JSON object, or a longer line, ends the
+  connection: what follows it cannot be trusted. The IDE then acts as when the client leaves
+  (section 1's exit code 1 under `onDisconnect: "exit"`). An unknown member is ignored.
 - **Request** `{"id": any, "method": string, "params"?: object}`. `id` is any JSON value the
   client chooses and is returned as written.
 - **Answer** `{"id": any, "result": object}` or

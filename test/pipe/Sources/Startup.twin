@@ -21,6 +21,9 @@ Module Startup
             "Held_ATimeoutIsAnsweredWhileTheHostIsAway", _
             "Held_TheBackendsLateAnswerIsDropped", _
             "Held_TwoLinesInOneWriteAreTwoRequests", _
+            "Held_NothingIsAnsweredAfterALineThatIsNotAnObject", _
+            "Held_AWaitAnswersItsOwnResultAtItsTimeout", _
+            "Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway", _
             "Native_TheHostsPumpTakesTheAnswer", _
             "Native_TheClientAnswersTheOpenedEvent", _
             "Visitor_IsNotTheClient", _
@@ -50,6 +53,9 @@ Module Startup
             Case "Held_ATimeoutIsAnsweredWhileTheHostIsAway": PipeTests.Held_ATimeoutIsAnsweredWhileTheHostIsAway
             Case "Held_TheBackendsLateAnswerIsDropped": PipeTests.Held_TheBackendsLateAnswerIsDropped
             Case "Held_TwoLinesInOneWriteAreTwoRequests": PipeTests.Held_TwoLinesInOneWriteAreTwoRequests
+            Case "Held_NothingIsAnsweredAfterALineThatIsNotAnObject": PipeTests.Held_NothingIsAnsweredAfterALineThatIsNotAnObject
+            Case "Held_AWaitAnswersItsOwnResultAtItsTimeout": PipeTests.Held_AWaitAnswersItsOwnResultAtItsTimeout
+            Case "Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway": PipeTests.Held_AWaitIsAnsweredTimeoutWhileTheHostIsAway
             Case "Native_TheHostsPumpTakesTheAnswer": PipeTests.Native_TheHostsPumpTakesTheAnswer
             Case "Native_TheClientAnswersTheOpenedEvent": PipeTests.Native_TheClientAnswersTheOpenedEvent
             Case "Visitor_IsNotTheClient": PipeTests.Visitor_IsNotTheClient

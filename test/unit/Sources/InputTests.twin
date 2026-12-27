@@ -51,7 +51,7 @@ Module InputTests
     [TestCase]
     Public Sub Capabilities_ASinkAddsTheInputMethods()
         Build
-        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting""," & _
+        Assert.Strict.AreEqual "[""configure"",""subscribe"",""unsubscribe"",""quit"",""ide.get"",""wait.idle"",""wait.event"",""wait.frames"",""wait.change"",""clipboard.get"",""clipboard.set"",""hello"",""ready"",""exiting"",""clipboard.private""," & _
             """element.find"",""element.describe"",""element.tree"",""element.items"",""element.bounds"",""element.hitTest"",""element.wait""," & _
             """input.pointer"",""input.drag"",""input.key"",""input.text"",""input.lastPress"",""element.click"",""element.hover"",""element.scrollIntoView""," & _
             """dialog.list"",""dialog.wait"",""dialog.answer"",""dialog.close"",""dialog.queueAnswer"",""dialog.opened"",""dialog.closed""]", _

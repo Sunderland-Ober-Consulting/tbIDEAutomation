@@ -1,27 +1,12 @@
-// The lifecycle (SPEC.md sections 1 and 3): hello first, configure first, ready after it, quit and
-// exiting, the client leaving, no client, a second client, and a pipe name in use. Each case starts
-// an IDE of its own.
+// The lifecycle (SPEC.md sections 1 to 3): hello first, configure first, ready after it, quit and
+// exiting, the client leaving, a line that is not a JSON object, no client, a second client, and a
+// pipe name in use. Each case starts an IDE of its own.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connect, openPipe, pipePath } from "./lib/client.mjs";
-import { startIde, stopIde, exitCode, visibleWindows, freeProfile } from "./lib/ide.mjs";
-
-// The time an IDE has to send ready after configure, and to end after quit.
-const READY_MS = 60000;
-const END_MS = 30000;
-
-// An IDE, connected and configured, with ready read.
-async function readyIde(configure = {}) {
-  const ide = await startIde();
-  const c = await connect(ide.pipe);
-  await c.event("hello");
-  const r = await c.request("configure", configure);
-  assert.ok(r.result, JSON.stringify(r));
-  await c.event("ready", { timeout: READY_MS });
-  return { ide, c };
-}
+import { startIde, stopIde, exitCode, visibleWindows, freeProfile, readyIde, READY_MS, END_MS } from "./lib/ide.mjs";
 
 test("hello is the first line, and names the protocol, the IDE and what it serves", { timeout: 60000 }, async () => {
   const ide = await startIde();
@@ -102,6 +87,28 @@ test("the client leaving ends the IDE with exit code 1 under onDisconnect exit",
     await stopIde(ide);
   }
 });
+
+for (const [what, line] of [
+  ["text that is not JSON", "ide.get please"],
+  ["JSON that is not an object", '[{"id":1,"method":"ide.get"}]'],
+]) {
+  test(`a line of ${what} ends the connection, and the IDE under onDisconnect exit`, { timeout: 120000 }, async () => {
+    const { ide, c } = await readyIde({ onDisconnect: "exit" });
+    try {
+      const before = c.log.length;
+      c.sendLine(line);
+      c.send({ id: "after", method: "ide.get" });
+      assert.ok(await c.closes(END_MS), "the pipe did not close");
+      assert.ok(
+        !c.log.slice(before).some((m) => m.id === "after"),
+        `a request after the line was answered: ${c.raw.slice(before).join(" | ")}`,
+      );
+      assert.equal(await exitCode(ide, END_MS), 1);
+    } finally {
+      await stopIde(ide);
+    }
+  });
+}
 
 test("an IDE no client connects to ends with exit code 1 after 20 s", { timeout: 90000 }, async () => {
   const ide = await startIde();

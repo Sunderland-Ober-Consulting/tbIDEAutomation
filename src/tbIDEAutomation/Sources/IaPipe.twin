@@ -13,10 +13,17 @@
 ' bytes for the request's id, method and params.timeout, without making a string. With them:
 '
 '   - a request whose timeout passes before the server has answered it is answered timeout by
-'     the worker, with the published ide view; the server's answer, when it comes, is dropped;
+'     the worker, with the published ide view; the server's answer, when it comes, is dropped.
+'     A wait that answers its own result at its timeout (SPEC.md section 2: wait.idle,
+'     wait.change, wait.event, element.wait, console.wait) is left to the server for OWN_GRACE_MS
+'     more while the UI thread is in its loop, so that the server's result is the answer;
 '   - ide.get is answered by the worker from the published ide view, once configure has been
 '     taken, with responsive false while the UI thread has not called Pump for a second. The view
-'     is published at each Pump, and before each line the server writes.
+'     is published at each Pump, and before each line the server writes;
+'   - after a line that is not one JSON object, which ends the connection (section 2), the
+'     worker answers nothing more: the server ends the connection when it reads that line. A
+'     line that balances its braces but is not JSON inside is not seen here, and only the server
+'     ends the connection for it.
 '
 ' A client that connects and leaves without sending a byte (a program that only looked at the
 ' pipe) is not the client: the pipe waits for the next, for what is left of the 20 s, and the
@@ -105,6 +112,7 @@ Module IaPipeWorker
     Private Const NODE_HEAD As Long = 24           ' a queued block: next at 0, length at 8, kind at 12, generation at 16, bytes at 24
     Private Const IN_CAP As Long = 134217728       ' bytes read and not yet taken before the worker stops reading: 128 MB
     Private Const RESPONSIVE_MS As Long = 1000
+    Private Const OWN_GRACE_MS As Long = 1000      ' a wait that answers its own result at its timeout
     Private Const TICK_MS As Long = 10
     Private Const DEFAULT_TIMEOUT As Long = 30000
 
@@ -167,6 +175,7 @@ Module IaPipeWorker
     Private rIdLen(0 To SLOTS * RECS - 1) As Long
     Private rMethod(0 To SLOTS * RECS - 1) As LongPtr
     Private rMethodLen(0 To SLOTS * RECS - 1) As Long
+    Private rOwn(0 To SLOTS * RECS - 1) As Long    ' 1 a wait that answers its own result at its timeout
 
     ' ---- written by the UI thread, read by the worker ----------------------------------------
     Private wLastPump(0 To SLOTS - 1) As Long
@@ -176,6 +185,7 @@ Module IaPipeWorker
     Private wBuf(0 To SLOTS * READ_BYTES - 1) As Byte
     Private wGen(0 To SLOTS - 1) As Long
     Private wLineNo(0 To SLOTS - 1) As Long
+    Private wDead(0 To SLOTS - 1) As Long          ' 1 once a line was not one JSON object
     ' The line scanner.
     Private scBad(0 To SLOTS - 1) As Long
     Private scDone(0 To SLOTS - 1) As Long
@@ -217,6 +227,11 @@ Module IaPipeWorker
     Private Const F_COMMA As Long = 7
     Private Const F_END2 As Long = 8        ' }}\n
     Private Const F_END4 As Long = 9        ' }}}}\n
+    ' The methods of the waits that answer their own result at their timeout, ASCII, one after
+    ' another.
+    Private oBytes(0 To 127) As Byte
+    Private oOff(0 To 4) As Long
+    Private oLen(0 To 4) As Long
 
     ' ==== the UI thread ========================================================================
 
@@ -258,6 +273,16 @@ Module IaPipeWorker
         ' Every part is ASCII, so its UTF-8 bytes are its characters.
         For i = 1 To Len(all)
             fBytes(i - 1) = AscW(Mid$(all, i, 1))
+        Next
+        Dim own As Variant = Array("wait.idle", "wait.change", "wait.event", "element.wait", "console.wait")
+        all = ""
+        For i = 0 To 4
+            oOff(i) = Len(all)
+            oLen(i) = Len(own(i))
+            all = all & own(i)
+        Next
+        For i = 1 To Len(all)
+            oBytes(i - 1) = AscW(Mid$(all, i, 1))
         Next
         mResolved = True
     End Sub
@@ -303,6 +328,7 @@ Module IaPipeWorker
         wLastPump(s) = GetTickCount()
         wGen(s) = 0
         wLineNo(s) = 0
+        wDead(s) = 0
         For k = s * RECS To s * RECS + RECS - 1
             rState(k) = REC_FREE
             rId(k) = 0
@@ -1020,6 +1046,23 @@ Module IaPipeWorker
         Return 0
     End Function
 
+    ' 1 when the method is a wait that answers its own result at its timeout.
+    Private Function MethodAnswersOwn(ByVal s As Long) As Long
+        If scMethodHave(s) = 0 Then Return 0
+        Dim i As Long
+        Dim j As Long
+        Dim b As Long = s * METHOD_BYTES
+        For i = 0 To 4
+            If scMethodLen(s) = oLen(i) Then
+                For j = 0 To oLen(i) - 1
+                    If scMethod(b + j) <> oBytes(oOff(i) + j) Then Exit For
+                Next
+                If j = oLen(i) Then Return 1
+            End If
+        Next
+        Return 0
+    End Function
+
     Private Function MethodIsIdeGet(ByVal s As Long) As Long
         If scMethodHave(s) = 0 Or scMethodLen(s) <> 7 Then Return 0
         Dim b As Long = s * METHOD_BYTES
@@ -1028,9 +1071,14 @@ Module IaPipeWorker
     End Function
 
     ' A line has ended: a request with an id the worker could read is recorded, and ide.get
-    ' answered.
+    ' answered; nothing is, from a line that is not one JSON object on.
     Private Sub EndLine(ByVal s As Long)
         wLineNo(s) = wLineNo(s) + 1
+        If scBad(s) <> 0 Or scDone(s) = 0 Then wDead(s) = 1
+        If wDead(s) <> 0 Then
+            ScanReset s
+            Exit Sub
+        End If
         Dim ms As Long = DEFAULT_TIMEOUT
         Dim ok As Long
         If scBad(s) = 0 And scDone(s) <> 0 And scIdHave(s) <> 0 And scIdLen(s) <= ID_BYTES Then ok = 1
@@ -1075,6 +1123,7 @@ Module IaPipeWorker
         End If
         R_Move rId(k), VarPtr(scId(s * ID_BYTES)), idLen
         rIdLen(k) = idLen
+        rOwn(k) = MethodAnswersOwn(s)
         rMethod(k) = 0
         rMethodLen(k) = 0
         If mLen > 0 Then
@@ -1094,15 +1143,18 @@ Module IaPipeWorker
         R_Leave wCs(s)
     End Sub
 
-    ' Answers timeout to every request whose time has passed.
+    ' Answers timeout to every request whose time has passed; for a wait that answers its own
+    ' result, OWN_GRACE_MS later while the UI thread is in its loop.
     Private Sub Deadlines(ByVal s As Long)
         If wPending(s) = 0 Then Exit Sub
         Dim now As Long = R_Tick()
+        Dim grace As Long
+        If now - wLastPump(s) <= RESPONSIVE_MS Then grace = OWN_GRACE_MS
         Dim k As Long
         R_Enter wCs(s)
         For k = s * RECS To s * RECS + RECS - 1
             If rState(k) = REC_PENDING Then
-                If now - rDeadline(k) >= 0 Then
+                If now - rDeadline(k) - grace * rOwn(k) >= 0 Then
                     rState(k) = REC_ANSWERED
                     wPending(s) = wPending(s) - 1
                     Answer s, k, 1

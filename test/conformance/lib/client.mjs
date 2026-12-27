@@ -1,6 +1,8 @@
 // A client of the protocol for the conformance suite: the pipe of SPEC.md section 1, one JSON object
 // per line (section 2). Every line read is kept in `log`, in order; `take` hands each one out once,
-// to the first wait it fits, so that a test reads answers and events in any order it likes.
+// to the first wait it fits, so that a test reads answers and events in any order it likes. `at`
+// holds the time each line was read, and `sent` each line sent with its time, for the messages of
+// the cases that are about time.
 
 import net from "node:net";
 import { isDeepStrictEqual } from "node:util";
@@ -37,6 +39,8 @@ export class Client {
     this.sock = sock;
     this.log = [];
     this.raw = [];
+    this.at = [];
+    this.sent = [];
     this.taken = new Set();
     this.closed = false;
     this.waiters = new Set();
@@ -49,6 +53,7 @@ export class Client {
         const line = buf.slice(0, at);
         buf = buf.slice(at + 1);
         this.raw.push(line);
+        this.at.push(Date.now());
         this.log.push(JSON.parse(line));
       }
       this.wake();
@@ -105,7 +110,20 @@ export class Client {
   }
 
   sendLine(text) {
+    this.sent.push({ at: Date.now(), text });
     this.sock.write(text + "\n");
+  }
+
+  // What was sent and read since `since` (a time), in order, each with its time from `since`.
+  traffic(since) {
+    const out = [
+      ...this.sent.filter((s) => s.at >= since).map((s) => ({ at: s.at, text: `> ${s.text}` })),
+      ...this.raw.map((text, i) => ({ at: this.at[i], text: `< ${text}` })).filter((r) => r.at >= since),
+    ];
+    return out
+      .sort((a, b) => a.at - b.at)
+      .map((r) => `+${r.at - since} ms ${r.text}`)
+      .join("\n");
   }
 
   // Sends a request and answers its answer, {id, result} or {id, error}. `id` defaults to a
