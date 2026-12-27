@@ -16,8 +16,9 @@
 ' IaDialogModel (IaDialog.twin) for its own dialogs and the notification domain; and
 ' IaLayoutModel (IaLayout.twin) for layout.* and toolWindow.*; IaProjectModel (IaProject.twin)
 ' for project.* and explorer.*, with the hold of projectOpens "hold"; IaEditorModel
-' (IaEditor.twin) for editor.* and language.*; and IaIdleExcept, below, for wait.idle's except
-' over the tree.
+' (IaEditor.twin) for editor.* and language.*; IaCompilerModel (IaProblems.twin) for problems.*,
+' compiler.get, compiler.restart and compiler.setTarget; and IaIdleExcept, below, for
+' wait.idle's except over the tree.
 '
 ' The server serves the dialog domain over the native calls whatever the backend implements: a
 ' backend calls IaServer.NativeCall where the IDE would show a picker or a message box of the

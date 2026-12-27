@@ -19,6 +19,8 @@ Module Kit
     Public LayoutFake As FakeLayout
     ' The backend of BeginProject.
     Public ProjectFake As FakeProject
+    ' The backend of BeginCompiler.
+    Public CompilerFake As FakeCompiler
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -143,6 +145,23 @@ Module Kit
         Set Server = New IaServer(ProjectFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has a Problems panel and a compiler,
+    ' over the compiler link given, or none.
+    Public Sub BeginCompiler(Optional ByVal link As IaCompilerLink = Nothing)
+        Set CompilerFake = New FakeCompiler
+        Set Backend = CompilerFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(CompilerFake, Sink, Clock)
+        If Not link Is Nothing Then
+            Set Server.CompilerLink = link
+            Set link.Server = Server
+        End If
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady
     End Sub
 

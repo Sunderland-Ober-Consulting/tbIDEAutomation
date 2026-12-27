@@ -184,6 +184,8 @@ Class IaServer
     ' and language domains, when it implements IaEditorModel; Nothing otherwise.
     Private mProjects As IaProjects
     Private mEditors As IaEditors
+    ' The problems and compiler views, when the backend implements IaCompilerModel.
+    Private mCompilerViews As IaCompilerViews
     ' The dialog domain (IaDialog.twin), always; over the backend's IaDialogModel when it has one.
     Private mDialogs As IaDialogs
     ' What a native call takes the client's lines through: the output, when it is an
@@ -253,6 +255,13 @@ Class IaServer
         Return mEditors
     End Property
 
+    ' The problems and compiler views, through which the backend raises compiler.licence and
+    ' compiler.services (IaProblems.twin); Nothing until Start, and when the backend has no
+    ' IaCompilerModel.
+    Public Property Get Compiler() As IaCompilerViews
+        Return mCompilerViews
+    End Property
+
     ' The private clipboard, which the IDE's copy and paste use under clipboard "private".
     Public Property Get Clipboard() As IaClipboard
         Return mClipboard
@@ -302,7 +311,8 @@ Class IaServer
         End If
         ' the compiler link's: the tap (SPEC.md section 5.9)
         If Not mLink Is Nothing Then
-            For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response")
+            For Each own In Array("compiler.tap", "compiler.tapDetail", "compiler.request", "compiler.response", _
+                    "compile.started", "compile.ended")
                 caps.AddItem IaJson.NewString(own)
                 mServed.Add CStr(own), CStr(own)
             Next
@@ -391,6 +401,14 @@ Class IaServer
             Set mEditors = New IaEditors
             mEditors.Init editorModel, Me, hidden
             AddServed caps, mEditors.Methods()
+        End If
+        ' the problems and compiler views (IaProblems.twin), over the compiler link when there is one
+        Set mCompilerViews = Nothing
+        If TypeOf mBackend Is IaCompilerModel Then
+            Dim compilerModel As IaCompilerModel = mBackend
+            Set mCompilerViews = New IaCompilerViews
+            mCompilerViews.Init compilerModel, mBackend, Me, mClock, mLink
+            AddServed caps, mCompilerViews.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -718,6 +736,10 @@ Class IaServer
         End If
         If Not mProjects Is Nothing And Not inNative Then
             If mProjects.Running Then mProjects.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mCompilerViews Is Nothing And Not inNative Then
+            If mCompilerViews.Running Then mCompilerViews.Tick
             If mEnded Then Exit Sub
         End If
         Dim now As Double = mClock.NowMs()
@@ -1472,6 +1494,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mCompilerViews Is Nothing Then
+            If mCompilerViews.Serves(c.Method) Then
+                mCompilerViews.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1632,6 +1660,7 @@ Class IaServer
         mDialogs.Abandon
         If Not mLayouts Is Nothing Then mLayouts.Abandon
         If Not mProjects Is Nothing Then mProjects.Abandon
+        If Not mCompilerViews Is Nothing Then mCompilerViews.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon

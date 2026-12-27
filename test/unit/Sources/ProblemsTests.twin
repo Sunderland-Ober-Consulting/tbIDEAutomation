@@ -1,0 +1,157 @@
+' The problems and compiler views (SPEC.md section 5.9) over FakeCompiler: problems.get and the
+' order of its rows, problems.setFilters answered once the filters show and the UI is still,
+' compiler.get with and without a compiler link, restart and setTarget, and the events.
+
+[TestFixture]
+Module ProblemsTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_AModelAddsTheViews()
+        Kit.BeginCompiler
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """problems.get"",""problems.setFilters"",""compiler.get"",""compiler.restart""," & _
+            """compiler.setTarget"",""compiler.licence"",""compiler.services""") > 0, caps
+        Assert.Strict.IsFalse InStr(caps, "compile.started") > 0, caps
+        Kit.BeginCompiler New IaCompilerLink(New FakeCompilerFeed)
+        caps = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """compile.started"",""compile.ended""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub Problems_AnswersCountsRowsSeqFiltersAndVersion()
+        Kit.BeginCompiler
+        Kit.CompilerFake.AddRow 1, "/P/Sources/A.twin", 3, "bad"
+        Kit.CompilerFake.Counts.Errors = 1
+        Kit.CompilerFake.Counts.Hints = 2
+        Request "problems.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""counts"":{""errors"":1,""warnings"":0,""infos"":0,""hints"":2}," & _
+            """rows"":[{""severity"":1,""code"":""TB1000"",""message"":""bad"",""file"":""/P/Sources/A.twin"",""line"":3,""column"":1}]," & _
+            """seq"":3,""filters"":{""hints"":true,""infos"":true},""version"":0}}", Kit.Sink.LastLine
+        Kit.Server.Changed "problems.get"
+        Request "problems.get", "{}", 2
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub Problems_RowsOfFilesWithOneBaseNameAreOrderedByFullName()
+        Kit.BeginCompiler
+        With Kit.CompilerFake
+            .AddRow 1, "/P/Sources/A.twin", 1, "a1"
+            .AddRow 2, "/P/Sources/Util.twin", 1, "s1"
+            .AddRow 2, "/P/Packages/X/Util.twin", 1, "x1"
+            .AddRow 4, "/P/Sources/A.twin", 2, "a2"
+            .AddRow 3, "/P/Other/Util.twin", 1, "o1"
+            .AddRow 3, "/P/Sources/Util.twin", 2, "s2"
+            .AddRow 1, "/P/Sources/B.twin", 1, "b1"
+        End With
+        Request "problems.get"
+        Dim v As IaValue = IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("rows")
+        Dim got As String
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            got = got & v.ItemAt(i).Member("message").StrValue & " "
+        Next
+        Assert.Strict.AreEqual "a1 o1 x1 a2 s1 s2 b1 ", got
+    End Sub
+
+    [TestCase]
+    Public Sub SetFilters_IsAnsweredOnceTheyShowAndTheUiIsStill()
+        Kit.BeginCompiler
+        Kit.CompilerFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "problems.setFilters", "{""hints"":false}"
+        Assert.Strict.AreEqual "filters False True", Kit.CompilerFake.TakeLog()
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.CompilerFake.ApplyPending
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "problems.setFilters", "{""infos"":""no""}", 2
+        Assert.Strict.AreEqual """infos""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Compiler_WithoutALinkIsTheBackendsView()
+        Kit.BeginCompiler
+        Set Kit.CompilerFake.Last = IaJson.Parse("{""seq"":3,""counts"":{""errors"":0,""warnings"":0,""infos"":0,""hints"":0},""ms"":120}")
+        Kit.CompilerFake.State = "compiling"
+        Request "compiler.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""state"":""compiling"",""pid"":4242,""arch"":""win32""," & _
+            """services"":{""text"":""OPERATIONAL"",""state"":""operational"",""tooltip"":""every service runs""}," & _
+            """licence"":{""set"":true,""edition"":""Professional""}," & _
+            """lastCompile"":{""seq"":3,""counts"":{""errors"":0,""warnings"":0,""infos"":0,""hints"":0},""ms"":120}," & _
+            """addins"":[{""name"":""Demo"",""file"":""C:\\addins\\Demo.dll"",""loaded"":false,""error"":""not signed""}]," & _
+            """addinsRoot"":""C:\\addins"",""version"":0}}", Kit.Sink.LastLine
+        Kit.CompilerFake.Pid = 0
+        Kit.CompilerFake.State = "down"
+        Set Kit.CompilerFake.Last = Nothing
+        Request "compiler.get", "{}", 2
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.pid")
+        Assert.Strict.AreEqual """down""", Kit.Field(Kit.Sink.LastLine, "result.state")
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.lastCompile")
+    End Sub
+
+    [TestCase]
+    Public Sub Compiler_WithALinkTakesItsPidCompilingAndLastCompile()
+        Dim link As IaCompilerLink = New IaCompilerLink(New FakeCompilerFeed)
+        Kit.BeginCompiler link
+        Set Kit.CompilerFake.Last = IaJson.Parse("{""seq"":9}")
+        Kit.CompilerFake.State = "compiling"
+        Request "compiler.get"
+        ' no compiler started yet: the backend's pid; the link has no compile, so idle, and no lastCompile
+        Assert.Strict.AreEqual "4242", Kit.Field(Kit.Sink.LastLine, "result.pid")
+        Assert.Strict.AreEqual """idle""", Kit.Field(Kit.Sink.LastLine, "result.state")
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.lastCompile")
+        link.CompilerStarted 10, 777, True
+        Request "compiler.get", "{}", 2
+        Assert.Strict.AreEqual "777", Kit.Field(Kit.Sink.LastLine, "result.pid")
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        ' down and Safe Mode are the backend's
+        Kit.CompilerFake.State = "safeMode"
+        Request "compiler.get", "{}", 3
+        Assert.Strict.AreEqual """safeMode""", Kit.Field(Kit.Sink.LastLine, "result.state")
+    End Sub
+
+    [TestCase]
+    Public Sub RestartAndSetTarget_AnswerThePidOnceCompleted()
+        Kit.BeginCompiler
+        Dim n As Long = Kit.Sink.Count
+        Request "compiler.restart"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.CompilerFake.LastOp.Pid = 5150
+        Kit.CompilerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""pid"":5150}}", Kit.Sink.LastLine
+        Request "compiler.setTarget", "{""target"":""nocompile""}", 2
+        Kit.CompilerFake.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""pid"":null}}", Kit.Sink.LastLine
+        Request "compiler.setTarget", "{""target"":""arm64""}", 3
+        Assert.Strict.AreEqual """target""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "compiler.setTarget", "{""target"":""win64""}", 4
+        Kit.CompilerFake.LastOp.Fail IaWire.ErrCompilerDown, "the compiler did not start"
+        Assert.Strict.AreEqual "compilerDown", Kit.LastCode()
+        Assert.Strict.AreEqual "restart" & vbLf & "target nocompile" & vbLf & "target win64", Kit.CompilerFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Events_LicenceAndServices()
+        Kit.BeginCompiler
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""compiler.*""]}}"
+        Kit.Server.Compiler.LicenceChanged False, ""
+        Assert.Strict.AreEqual """compiler.licence""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "{""set"":false,""edition"":null}", Kit.Field(Kit.Sink.LastLine, "params")
+        Kit.Server.Compiler.ServicesChanged "limited", "LIMITED"
+        Assert.Strict.AreEqual "{""state"":""limited"",""text"":""LIMITED""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Assert.Strict.AreEqual CLngLng(2), Kit.Server.Version("compiler.get")
+    End Sub
+End Module

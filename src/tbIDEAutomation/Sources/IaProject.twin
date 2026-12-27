@@ -57,6 +57,9 @@ Class IaOperation
     ' language.signatureHelp: the active signature and parameter, from 0.
     Public Active As Long
     Public Parameter As Long
+    ' compiler.restart, compiler.setTarget: the new compiler's process id; 0 (null) for one the
+    ' client provides.
+    Public Pid As Long
 
     Private mOwner As IaOperationOwner
     Private mCall As IaCall

@@ -1,0 +1,435 @@
+' IaProblems.twin: the problems and compiler views (SPEC.md section 5.9), beside the compiler
+' link (IaCompiler.twin), which raises compile.started and compile.ended and serves the tap.
+'
+'   IaProblem         a row of the Problems panel
+'   IaProblemCounts   the panel's four counters
+'   IaAddinInfo       an add-in as the compiler reports it
+'   IaCompilerModel   what a backend gives of its Problems panel and its compiler: it implements
+'                     this beside IaIdeBackend
+'   IaCompilerViews   problems.get, problems.setFilters, compiler.get, compiler.restart and
+'                     compiler.setTarget, and the compiler.licence and compiler.services events
+'
+' A backend that implements IaCompilerModel has the server serve those requests and events. The
+' library orders the rows as SPEC.md says (rows of files with the same base name by their full
+' names, every other row in the IDE's order) and writes the JSON. compiler.get takes from the
+' compiler link, when the host set one, the compiler's pid, whether a compile is in flight, and
+' lastCompile; from the backend, the rest. Without a link, the backend's own state, pid and
+' LastCompile stand.
+'
+' problems.setFilters is answered, as layout.* is (IaLayout.twin), once the filters show in the
+' model and the ui condition has held for 100 ms. compiler.restart and compiler.setTarget go to
+' the backend with an IaOperation (IaProject.twin), which it completes, with op.Pid, once the
+' new compiler has compiled the project.
+'
+' The backend calls IaServer.Changed "problems.get" when the panel's rows, counts or filters
+' change, and "compiler.get" when its half of the compiler view changes; IaServer.Compiler's
+' LicenceChanged and ServicesChanged raise their events and count a change of compiler.get.
+
+' A row of the Problems panel (SPEC.md section 5.9, Problem).
+[COMCreatable(False)]
+Class IaProblem
+    ' 1 error, 2 warning, 3 info, 4 hint.
+    Public Severity As Long
+    Public Code As String
+    Public Message As String
+    Public File As String
+    Public Line As Long
+    Public Column As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "severity", IaJson.NewInt(Severity)
+        v.SetMember "code", IaJson.NewString(Code)
+        v.SetMember "message", IaJson.NewString(Message)
+        v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "line", IaJson.NewInt(Line)
+        v.SetMember "column", IaJson.NewInt(Column)
+        Return v
+    End Function
+
+    ' The file's base name: what follows its last / or \.
+    Public Function BaseName() As String
+        Dim i As Long
+        For i = Len(File) To 1 Step -1
+            Select Case VBA.Mid$(File, i, 1)
+                Case "/", "\"
+                    Return VBA.Mid$(File, i + 1)
+            End Select
+        Next
+        Return File
+    End Function
+End Class
+
+' The Problems panel's counters (SPEC.md section 5.9, Counts): every problem, filters aside.
+[COMCreatable(False)]
+Class IaProblemCounts
+    Public Errors As Long
+    Public Warnings As Long
+    Public Infos As Long
+    Public Hints As Long
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "errors", IaJson.NewInt(Errors)
+        v.SetMember "warnings", IaJson.NewInt(Warnings)
+        v.SetMember "infos", IaJson.NewInt(Infos)
+        v.SetMember "hints", IaJson.NewInt(Hints)
+        Return v
+    End Function
+End Class
+
+' An add-in as the compiler reports it (compiler.get's addins).
+[COMCreatable(False)]
+Class IaAddinInfo
+    Public Name As String
+    Public File As String
+    Public Loaded As Boolean
+    ' Why it did not load; "" writes no error member.
+    Public LoadError As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "loaded", IaJson.NewBool(Loaded)
+        If Len(LoadError) > 0 Then v.SetMember "error", IaJson.NewString(LoadError)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its Problems panel and its compiler.
+Class IaCompilerModel
+    ' The panel's rows as IaProblem, in the IDE's order, those its filters hide left out.
+    Public Function Problems() As Collection
+    End Function
+
+    ' Every problem, the hidden ones too.
+    Public Function ProblemCounts() As IaProblemCounts
+    End Function
+
+    ' The sequence number of the compile the rows come from (compile.ended's seq), 0 before any.
+    Public Function ProblemsSeq() As Long
+    End Function
+
+    ' Whether the panel shows hints, and infos.
+    Public Function ShowsHints() As Boolean
+    End Function
+
+    Public Function ShowsInfos() As Boolean
+    End Function
+
+    ' Applies the filters, as the panel's own buttons would; the library waits for the change.
+    Public Sub SetProblemFilters(ByVal hints As Boolean, ByVal infos As Boolean)
+    End Sub
+
+    ' "starting", "idle", "compiling", "down" or "safeMode". With a compiler link, "idle" and
+    ' "compiling" are the link's to tell apart: the backend may answer either while its compiler
+    ' runs.
+    Public Function CompilerState() As String
+    End Function
+
+    ' The main compiler's process id; 0 (null) for one the client provides or none. With a
+    ' compiler link, the link's main compiler is taken instead when it has one.
+    Public Function CompilerPid() As Long
+    End Function
+
+    ' "win32" or "win64".
+    Public Function CompilerArch() As String
+    End Function
+
+    ' The services badge: its text, "operational", "limited" or "unavailable", and its tooltip.
+    Public Sub Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+    End Sub
+
+    ' Whether a licence is set, and its edition ("" for null).
+    Public Function LicenceSet(ByRef edition As String) As Boolean
+    End Function
+
+    ' The add-ins as the compiler reports them, as IaAddinInfo, and the folder they are found in.
+    Public Function Addins() As Collection
+    End Function
+
+    Public Function AddinsRoot() As String
+    End Function
+
+    ' {seq, counts, ms} of the latest compile.ended; Nothing (null) before any. Read only when the
+    ' host set no compiler link.
+    Public Function LastCompile() As IaValue
+    End Function
+
+    ' Each completes op with op.Pid once the new compiler has compiled the project, or fails it
+    ' with a code of SPEC.md section 2.1.
+    Public Sub RestartCompiler(ByVal op As IaOperation)
+    End Sub
+
+    ' target is "win32", "win64" or "nocompile".
+    Public Sub SetTarget(ByVal target As String, ByVal op As IaOperation)
+    End Sub
+End Class
+
+' The requests of section 5.9 that read and change the views.
+[COMCreatable(False)]
+Class IaCompilerViews
+    Implements IaOperationOwner
+
+    Private Const STILL_MS As Double = 100
+
+    Private mModel As IaCompilerModel
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+    Private mLink As IaCompilerLink
+
+    ' problems.setFilters waiting for its change: the filters asked for, and when applied.
+    Private mCall As IaCall
+    Private mHints As Boolean
+    Private mInfos As Boolean
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal model As IaCompilerModel, ByVal backend As IaIdeBackend, ByVal server As IaServer, _
+            ByVal clock As IaClock, ByVal link As IaCompilerLink)
+        Set mModel = model
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+        Set mLink = link
+    End Sub
+
+    Friend Function Methods() As Variant
+        Return Array("problems.get", "problems.setFilters", "compiler.get", "compiler.restart", "compiler.setTarget", _
+            "compiler.licence", "compiler.services")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If Not IaCatalogue.IsRequest(method) Then Return False
+        Return IaParams.Lists(Methods(), method)
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' ---- what the backend tells the library -----------------------------------------------------
+
+    ' The licence was set, cleared or validated: edition "" for null.
+    Public Sub LicenceChanged(ByVal isSet As Boolean, ByVal edition As String)
+        mServer.Changed "compiler.get"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "set", IaJson.NewBool(isSet)
+        p.SetMember "edition", IaParams.StringOrNull(edition)
+        mServer.Emit "compiler.licence", p
+    End Sub
+
+    ' The services badge changed.
+    Public Sub ServicesChanged(ByVal state As String, ByVal text As String)
+        mServer.Changed "compiler.get"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "state", IaJson.NewString(state)
+        p.SetMember "text", IaJson.NewString(text)
+        mServer.Emit "compiler.services", p
+    End Sub
+
+    ' ---- the requests ----------------------------------------------------------------------------
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Dim pr As IaValue = c.Params
+        Select Case c.Method
+            Case "problems.get"
+                c.Respond ProblemsView()
+            Case "compiler.get"
+                c.Respond CompilerView()
+            Case "problems.setFilters"
+                Dim hints As Boolean = mModel.ShowsHints()
+                Dim infos As Boolean = mModel.ShowsInfos()
+                If Not IaParams.ReadBool(c, pr, "hints", "hints", False, hints) Then Exit Sub
+                If Not IaParams.ReadBool(c, pr, "infos", "infos", False, infos) Then Exit Sub
+                mModel.SetProblemFilters hints, infos
+                Set mCall = c
+                mHints = hints
+                mInfos = infos
+                mAppliedMs = mClock.NowMs()
+                Look
+            Case "compiler.restart"
+                mModel.RestartCompiler NewOp(c)
+            Case "compiler.setTarget"
+                Dim target As String
+                If Not IaParams.ReadChoice(c, pr, "target", "target", True, Array("win32", "win64", "nocompile"), target) Then Exit Sub
+                mModel.SetTarget target, NewOp(c)
+            Case Else
+                Err.Raise 5, "IaCompilerViews", "not a request of section 5.9: " & c.Method
+        End Select
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    Friend Sub Abandon()
+        Set mCall = Nothing
+    End Sub
+
+    Private Sub Look()
+        If mModel.ShowsHints() <> mHints Or mModel.ShowsInfos() <> mInfos Then Exit Sub
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond
+    End Sub
+
+    Private Function ProblemsView() As IaValue
+        Dim rows As IaValue = IaJson.NewArray()
+        Dim p As IaProblem
+        For Each p In Ordered(mModel.Problems())
+            rows.AddItem p.ToJson()
+        Next
+        Dim f As IaValue = IaJson.NewObject()
+        f.SetMember "hints", IaJson.NewBool(mModel.ShowsHints())
+        f.SetMember "infos", IaJson.NewBool(mModel.ShowsInfos())
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "counts", mModel.ProblemCounts().ToJson()
+        v.SetMember "rows", rows
+        v.SetMember "seq", IaJson.NewInt(mModel.ProblemsSeq())
+        v.SetMember "filters", f
+        v.SetMember "version", IaJson.NewInt(mServer.Version("problems.get"))
+        Return v
+    End Function
+
+    Private Function CompilerView() As IaValue
+        Dim state As String = mModel.CompilerState()
+        Dim pid As Long = mModel.CompilerPid()
+        Dim last As IaValue
+        If mLink Is Nothing Then
+            Set last = mModel.LastCompile()
+        Else
+            Set last = mLink.LastCompile()
+            Dim found As Boolean
+            Dim linkPid As Long = mLink.MainPid(found)
+            If found Then pid = linkPid
+            If state = "idle" Or state = "compiling" Then
+                If mLink.Compiling Then state = "compiling" Else state = "idle"
+            End If
+        End If
+        Dim text As String
+        Dim sstate As String
+        Dim tooltip As String
+        mModel.Services text, sstate, tooltip
+        Dim sv As IaValue = IaJson.NewObject()
+        sv.SetMember "text", IaJson.NewString(text)
+        sv.SetMember "state", IaJson.NewString(sstate)
+        sv.SetMember "tooltip", IaJson.NewString(tooltip)
+        Dim edition As String
+        Dim lv As IaValue = IaJson.NewObject()
+        lv.SetMember "set", IaJson.NewBool(mModel.LicenceSet(edition))
+        lv.SetMember "edition", IaParams.StringOrNull(edition)
+        Dim addins As IaValue = IaJson.NewArray()
+        Dim a As IaAddinInfo
+        Dim list As Collection = mModel.Addins()
+        If Not list Is Nothing Then
+            For Each a In list
+                addins.AddItem a.ToJson()
+            Next
+        End If
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "state", IaJson.NewString(state)
+        v.SetMember "pid", PidJson(pid)
+        v.SetMember "arch", IaJson.NewString(mModel.CompilerArch())
+        v.SetMember "services", sv
+        v.SetMember "licence", lv
+        If last Is Nothing Then v.SetMember "lastCompile", IaJson.NewNull() Else v.SetMember "lastCompile", last
+        v.SetMember "addins", addins
+        v.SetMember "addinsRoot", IaJson.NewString(mModel.AddinsRoot())
+        v.SetMember "version", IaJson.NewInt(mServer.Version("compiler.get"))
+        Return v
+    End Function
+
+    Private Function PidJson(ByVal pid As Long) As IaValue
+        If pid = 0 Then Return IaJson.NewNull()
+        Return IaJson.NewInt(pid)
+    End Function
+
+    ' The rows as SPEC.md orders them: the places held by rows of files that share a base name
+    ' with a row of another file are filled, in the same places, by those rows ordered by their
+    ' full names (a stable order, so that rows of one file keep theirs); every other row keeps
+    ' its place.
+    Private Function Ordered(ByVal rows As Collection) As Collection
+        Dim n As Long = rows.Count
+        Dim out As New Collection
+        If n = 0 Then Return out
+        Dim items() As IaProblem
+        ReDim items(1 To n)
+        Dim i As Long
+        Dim j As Long
+        For i = 1 To n
+            Set items(i) = rows(i)
+        Next
+        Dim done() As Boolean
+        ReDim done(1 To n)
+        Dim slots() As Long
+        Dim group() As IaProblem
+        Dim count As Long
+        Dim mixed As Boolean
+        Dim t As IaProblem
+        Dim bn As String
+        For i = 1 To n
+            If Not done(i) Then
+                bn = items(i).BaseName()
+                ' the rows of this base name, and whether they name more than one file
+                count = 0
+                mixed = False
+                ReDim slots(1 To n)
+                For j = i To n
+                    If Not done(j) Then
+                        If StrComp(items(j).BaseName(), bn, vbBinaryCompare) = 0 Then
+                            count = count + 1
+                            slots(count) = j
+                            If StrComp(items(j).File, items(i).File, vbBinaryCompare) <> 0 Then mixed = True
+                        End If
+                    End If
+                Next
+                ReDim group(1 To count)
+                For j = 1 To count
+                    Set group(j) = items(slots(j))
+                    done(slots(j)) = True
+                Next
+                If mixed Then
+                    ' an insertion sort by full name keeps rows of one file in their order
+                    Dim k As Long
+                    For j = 2 To count
+                        Set t = group(j)
+                        k = j - 1
+                        Do While k >= 1
+                            If StrComp(group(k).File, t.File, vbBinaryCompare) <= 0 Then Exit Do
+                            Set group(k + 1) = group(k)
+                            k = k - 1
+                        Loop
+                        Set group(k + 1) = t
+                    Next
+                End If
+                For j = 1 To count
+                    Set items(slots(j)) = group(j)
+                Next
+            End If
+        Next
+        For i = 1 To n
+            out.Add items(i)
+        Next
+        Return out
+    End Function
+
+    Private Function NewOp(ByVal c As IaCall) As IaOperation
+        Dim op As New IaOperation
+        op.Init Me, c
+        Return op
+    End Function
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "pid", PidJson(op.Pid)
+        c.Respond r
+    End Sub
+End Class

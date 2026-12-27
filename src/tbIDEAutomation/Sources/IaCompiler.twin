@@ -87,8 +87,10 @@
 ' compiler.response's is the time from its request. tapDetail adds the request's params and the
 ' answer's body: the JSON member on language and debugger, base64 of the body on root and fs.
 '
-' Not yet: the edit versions and language.pending (SPEC.md section 5.8), compiler.licence and
-' compiler.services.
+' Not the link's: the edit versions and language.pending (SPEC.md section 5.8) are the backend's,
+' through IaEditorModel (IaEditor.twin); compiler.get's other members, problems.get,
+' compiler.licence and compiler.services are the backend's, through IaCompilerModel
+' (IaProblems.twin), which takes the pid, the compiling state and lastCompile from the link.
 
 Module IaCompiler
     ' The compiler's channels: root, then the order of the Initialize reply's ports.

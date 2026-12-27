@@ -87,6 +87,10 @@
     [
       "../../../src/tbIDEAutomation/Sources/IaEditor.twin",
       "Sources/Library/IaEditor.twin"
+    ],
+    [
+      "../../../src/tbIDEAutomation/Sources/IaProblems.twin",
+      "Sources/Library/IaProblems.twin"
     ]
   ]
 }

@@ -1783,3 +1783,174 @@ Class FakeProject
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with a Problems panel and a compiler (IaProblems.twin). Restart and SetTarget keep
+' their operation for the test to complete.
+Class FakeCompiler
+    Implements IaIdeBackend
+    Implements IaCompilerModel
+
+    Public Inner As New FakeBackend
+    Public Rows As New Collection
+    Public Counts As New IaProblemCounts
+    Public Seq As Long
+    Public Hints As Boolean
+    Public Infos As Boolean
+    Public DelayChanges As Boolean
+    Public State As String
+    Public Pid As Long
+    Public Last As IaValue
+    Public Log As New Collection
+    Public LastOp As IaOperation
+    Private mWant As Variant
+
+    Private Sub Class_Initialize()
+        Hints = True
+        Infos = True
+        State = "idle"
+        Pid = 4242
+        Seq = 3
+    End Sub
+
+    Public Sub AddRow(ByVal severity As Long, ByVal file As String, ByVal line As Long, ByVal message As String)
+        Dim p As New IaProblem
+        p.Severity = severity
+        p.Code = "TB" & (1000 + Rows.Count)
+        p.Message = message
+        p.File = file
+        p.Line = line
+        p.Column = 1
+        Rows.Add p
+    End Sub
+
+    Public Sub ApplyPending()
+        If IsEmpty(mWant) Then Exit Sub
+        Hints = mWant(0)
+        Infos = mWant(1)
+        mWant = Empty
+    End Sub
+
+    Private Function IaCompilerModel_Problems() As Collection
+        Return Rows
+    End Function
+
+    Private Function IaCompilerModel_ProblemCounts() As IaProblemCounts
+        Return Counts
+    End Function
+
+    Private Function IaCompilerModel_ProblemsSeq() As Long
+        Return Seq
+    End Function
+
+    Private Function IaCompilerModel_ShowsHints() As Boolean
+        Return Hints
+    End Function
+
+    Private Function IaCompilerModel_ShowsInfos() As Boolean
+        Return Infos
+    End Function
+
+    Private Sub IaCompilerModel_SetProblemFilters(ByVal showHints As Boolean, ByVal showInfos As Boolean)
+        Log.Add "filters " & showHints & " " & showInfos
+        mWant = Array(showHints, showInfos)
+        If Not DelayChanges Then ApplyPending
+    End Sub
+
+    Private Function IaCompilerModel_CompilerState() As String
+        Return State
+    End Function
+
+    Private Function IaCompilerModel_CompilerPid() As Long
+        Return Pid
+    End Function
+
+    Private Function IaCompilerModel_CompilerArch() As String
+        Return "win32"
+    End Function
+
+    Private Sub IaCompilerModel_Services(ByRef text As String, ByRef state As String, ByRef tooltip As String)
+        text = "OPERATIONAL"
+        state = "operational"
+        tooltip = "every service runs"
+    End Sub
+
+    Private Function IaCompilerModel_LicenceSet(ByRef edition As String) As Boolean
+        edition = "Professional"
+        Return True
+    End Function
+
+    Private Function IaCompilerModel_Addins() As Collection
+        Dim c As New Collection
+        Dim a As New IaAddinInfo
+        a.Name = "Demo"
+        a.File = "C:\addins\Demo.dll"
+        a.Loaded = False
+        a.LoadError = "not signed"
+        c.Add a
+        Return c
+    End Function
+
+    Private Function IaCompilerModel_AddinsRoot() As String
+        Return "C:\addins"
+    End Function
+
+    Private Function IaCompilerModel_LastCompile() As IaValue
+        Return Last
+    End Function
+
+    Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
+        Log.Add "restart"
+        Set LastOp = op
+    End Sub
+
+    Private Sub IaCompilerModel_SetTarget(ByVal target As String, ByVal op As IaOperation)
+        Log.Add "target " & target
+        Set LastOp = op
+    End Sub
+
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class
