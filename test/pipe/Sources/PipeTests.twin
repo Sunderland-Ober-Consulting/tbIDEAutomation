@@ -411,6 +411,23 @@ Module PipeTests
         host.Shutdown
     End Sub
 
+    ' A line the server writes publishes the ide view first: an ide.get sent once the client has
+    ' read ready, answered by the worker with no Pump between, says ready.
+    Public Sub Held_IdeGetAfterALineIsNoOlderThanIt()
+        Dim backend As New FakeBackend
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        backend.ReadyState = True
+        PipeKit.LastServer.SignalReady
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual """ready""", Kit.Field(line, "event")
+        client.Send "{""id"":9,""method"":""ide.get""}"
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "{""id"":9,""result"":{""responsive"":true,""ready"":true}}", line
+        host.Shutdown
+    End Sub
+
     Public Sub Held_ATimeoutIsAnsweredWhileTheHostIsAway()
         Dim backend As New FakeBackend
         backend.Serve "registry.read"

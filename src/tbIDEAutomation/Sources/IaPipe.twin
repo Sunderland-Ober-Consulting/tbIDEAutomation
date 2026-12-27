@@ -15,7 +15,8 @@
 '   - a request whose timeout passes before the server has answered it is answered timeout by
 '     the worker, with the published ide view; the server's answer, when it comes, is dropped;
 '   - ide.get is answered by the worker from the published ide view, once configure has been
-'     taken, with responsive false while the UI thread has not called Pump for a second.
+'     taken, with responsive false while the UI thread has not called Pump for a second. The view
+'     is published at each Pump, and before each line the server writes.
 '
 ' A client that connects and leaves without sending a byte (a program that only looked at the
 ' pipe) is not the client: the pipe waits for the next, for what is left of the 20 s, and the
@@ -1446,8 +1447,12 @@ Class IaPipeHost
         Return IaPipeWorker.IaPwTaken(mSlot, lineNo)
     End Function
 
+    ' Queues a line for the pipe. The ide view is published first, so that an ide.get the client
+    ' sends once it has read the line is answered with a view no older than the line: ready true
+    ' after ready.
     Private Sub Send(ByVal lineNo As Long, ByVal line As String)
         If mClosing Or mSlot < 0 Then Exit Sub
+        If Not mServer Is Nothing Then Publish
         Dim b() As Byte = IaLines.Frame(line)
         IaPipeWorker.IaPwSend mSlot, mGen, lineNo, b, UBound(b) + 1, False
     End Sub

@@ -18,6 +18,8 @@ Class FakeBackend
     Public NativeOn As String
     Public NativeOnCall As IaNativeCall
     Public NativeServer As IaServer
+    ' What State answers as ready.
+    Public ReadyState As Boolean
 
     Private mServed As New Collection
 
@@ -82,7 +84,7 @@ Class FakeBackend
     Private Function IaIdeBackend_State() As IaValue
         StateCalls = StateCalls + 1
         Dim s As IaValue = IaJson.NewObject()
-        s.SetMember "ready", IaJson.NewBool(False)
+        s.SetMember "ready", IaJson.NewBool(ReadyState)
         Return s
     End Function
 

@@ -64,6 +64,9 @@ test("configure is the first request; no window exists until it is answered; rea
     assert.ok(Number.isInteger(ready.params.window.clientSize.w));
     assert.ok(Number.isInteger(ready.params.window.clientSize.h));
     assert.equal(typeof ready.params.window.scale, "number");
+    // a view read once ready has been read is no older than it
+    const view = await c.request("ide.get");
+    assert.equal(view.result?.ready, true, JSON.stringify(view));
     c.close();
   } finally {
     await stopIde(ide);
