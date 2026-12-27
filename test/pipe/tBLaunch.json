@@ -111,6 +111,10 @@
     [
       "../../src/tbIDEAutomation/Sources/IaDebugger.twin",
       "Sources/Library/IaDebugger.twin"
+    ],
+    [
+      "../../src/tbIDEAutomation/Sources/IaPreferences.twin",
+      "Sources/Library/IaPreferences.twin"
     ]
   ]
 }

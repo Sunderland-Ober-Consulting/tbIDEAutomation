@@ -118,7 +118,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `busy` | an action is running | `{id}` |
 | `timeout` | the request's `timeout` passed | `{state}` |
 | `notReady` | a request that needs the UI before `ready` and would not wait | |
-| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}` |
+| `noSuchElement` | no element matches; no menu item has the name; the dialog or notification has no such button or field; no panel, tool window or saved layout has the name; no debugger row has the path; the error panel has no such button; no option, keyboard shortcut group or theme has the name | `{selector}`; `{path}`; `{handle, button}`, `{handle, field}`; `{panel}`, `{target}`, `{id}`, `{name}`; `{path}`; `{button}`; `{name}`, `{group}` |
 | `ambiguous` | a selector that must match one matches several | `{count}` |
 | `stale` | a handle whose element, dialog or notification is gone | `{handle}` |
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
@@ -129,7 +129,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `dialogOpen` | a modal state makes the request meaningless | `{dialog}` |
 | `compilerDown` | the compiler is not running or is in Safe Mode | `{state}` |
 | `notIdle` | `requireIdle` was asked and the UI is not idle | `{pending}` |
-| `unknownCommand` | `command.execute` of an id the IDE has not | `{id}` |
+| `unknownCommand` | `command.execute` or `keymap.bind` of an id the IDE has not | `{id}` |
 | `disabled` | the command, menu item or button is disabled | `{id}` of a command; `{path}` of a menu item; `{handle, button}` of a dialog's button |
 | `licencePending`, `uiLocked` | `build.start` cannot be taken yet | |
 | `forbidden` | a capture would draw a forbidden pattern | `{pattern, text}` |
@@ -873,6 +873,30 @@ Moving and sizing a control, the context menus and the toolbox are operated by `
 |---|---|
 | `options.changed` | `{names: string[]}` |
 | `theme.changed` | `{name, group}` |
+
+An option's `value` and `default` are JSON values, and `differs` is whether the two differ.
+`options.get`'s `version` grows when an option's value changes, and `options.changed` then names
+each option whose value changed.
+
+`options.set`'s `values` is an object of option names and values, with at least one member. A name
+that no option has is `noSuchElement` with `{name}`. A value is `invalidParams` with `{member:
+"values.<name>"}` when it is not of the JSON type of the option's default (a `null` default takes
+any value), or not one of the `enum` of the option's `schema` when the schema has one.
+`options.set` answers once each option given has the value given, `options.reset` once every
+option has its default; each then waits for the `ui` condition to hold for 100 ms.
+
+`keymap.setActive` makes the groups given the active ones, and no other; a group that does not
+exist is `noSuchElement` with `{group}`. `keymap.bind` binds the command to the keys in a custom
+group, in place of any keys the command had there; `keys: ""` removes the command's binding from
+the group. A group that does not exist is `noSuchElement` with `{group}`, a group that is not
+`custom` is `refused`, and a command the IDE has not is `unknownCommand` with `{id}`. Keys are
+written as `command.list` writes them, such as `Ctrl+Shift+B`, and compare without regard to case.
+Each answers once `keymap.get` shows the change and the `ui` condition has held for 100 ms.
+
+`theme.get`'s `group` is the group `theme.list` gives the theme, and `colours` the theme's colours
+by name, as CSS colours. `theme.set` of a name `theme.list` does not give is `noSuchElement` with
+`{name}`; it answers once `theme.get` names the theme and the `ui` condition has held for 100 ms.
+`theme.changed` is raised when the theme's name or group changes.
 
 ### 5.15 `wait`
 

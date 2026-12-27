@@ -1,0 +1,174 @@
+' The stand-in's options, keyboard shortcuts and themes (SPEC.md section 5.14), behind
+' StandinBackend's IaOptionsModel, IaKeymapModel and IaThemeModel.
+'
+' Three options: editor.fontSize (14), ide.language ("en", one of "en" and "de") and
+' editor.wordWrap (false). Two groups of shortcuts: Default, the IDE's own, active, with the
+' debugger's commands and their keys; and Mine, custom, inactive and empty. Three themes: Dark,
+' shown first, Light and Ocean, a custom dark one. A change shows on the next Pump, and the
+' server is told then.
+
+[COMCreatable(False)]
+Class StandinPreferences
+    Public Server As IaServer
+    Public Debugger As StandinDebugger
+
+    Private mOptions As New Collection
+    Private mMine As New IaKeyGroup
+    Private mDefaultActive As Boolean
+    Private mThemes As New Collection
+    Private mTheme As String
+    ' The changes to show on the next Pump, each a Variant array: "set" and the values, "reset",
+    ' "active" and the names, "bind" and the group, command and keys, "theme" and the name.
+    Private mPending As New Collection
+
+    Private Sub Class_Initialize()
+        mOptions.Add NewOption("editor.fontSize", "14", "")
+        mOptions.Add NewOption("ide.language", """en""", "{""enum"":[""en"",""de""]}")
+        mOptions.Add NewOption("editor.wordWrap", "false", "")
+        mMine.Name = "Mine"
+        mMine.Custom = True
+        mDefaultActive = True
+        mThemes.Add NewTheme("Dark", "dark", False)
+        mThemes.Add NewTheme("Light", "light", False)
+        mThemes.Add NewTheme("Ocean", "dark", True)
+        mTheme = "Dark"
+    End Sub
+
+    Private Function NewOption(ByVal name As String, ByVal value As String, ByVal schema As String) As IaOption
+        Dim o As New IaOption
+        o.Name = name
+        Set o.Value = IaJson.Parse(value)
+        Set o.DefaultValue = IaJson.Parse(value)
+        If Len(schema) > 0 Then Set o.Schema = IaJson.Parse(schema)
+        Return o
+    End Function
+
+    Private Function NewTheme(ByVal name As String, ByVal group As String, ByVal custom As Boolean) As IaTheme
+        Dim t As New IaTheme
+        t.Name = name
+        t.Group = group
+        t.Custom = custom
+        Return t
+    End Function
+
+    Public Function Options() As Collection
+        Return mOptions
+    End Function
+
+    Public Sub SetOptions(ByVal values As IaValue)
+        mPending.Add Array("set", values)
+    End Sub
+
+    Public Sub ResetOptions()
+        mPending.Add Array("reset")
+    End Sub
+
+    Public Function Groups() As Collection
+        Dim own As New IaKeyGroup
+        own.Name = "Default"
+        own.Active = mDefaultActive
+        Dim c As IaCommand
+        Dim k As Variant
+        Dim b As IaKeyBinding
+        For Each c In Debugger.Commands()
+            For Each k In c.Keys
+                Set b = New IaKeyBinding
+                b.CommandId = c.Id
+                b.Keys = k
+                own.Bindings.Add b
+            Next
+        Next
+        Dim r As New Collection
+        r.Add own
+        r.Add mMine
+        Return r
+    End Function
+
+    Public Sub SetActiveGroups(ByVal names As Collection)
+        mPending.Add Array("active", names)
+    End Sub
+
+    Public Sub Bind(ByVal groupName As String, ByVal commandId As String, ByVal keyText As String)
+        mPending.Add Array("bind", groupName, commandId, keyText)
+    End Sub
+
+    Public Function Themes() As Collection
+        Return mThemes
+    End Function
+
+    Public Function ThemeName() As String
+        Return mTheme
+    End Function
+
+    Public Function Colours() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        Select Case mTheme
+            Case "Light"
+                v.SetMember "panelBack", IaJson.NewString("#f3f3f3")
+                v.SetMember "text", IaJson.NewString("#1e1e1e")
+            Case "Ocean"
+                v.SetMember "panelBack", IaJson.NewString("#0b2a3c")
+                v.SetMember "text", IaJson.NewString("#d0e8f2")
+            Case Else
+                v.SetMember "panelBack", IaJson.NewString("#1e1e1e")
+                v.SetMember "text", IaJson.NewString("#d4d4d4")
+        End Select
+        Return v
+    End Function
+
+    Public Sub UseTheme(ByVal name As String)
+        mPending.Add Array("theme", name)
+    End Sub
+
+    ' Shows the changes asked for since the last Pump.
+    Public Sub Pump()
+        If mPending.Count = 0 Then Exit Sub
+        Dim todo As Collection = mPending
+        Set mPending = New Collection
+        Dim e As Variant
+        Dim o As IaOption
+        For Each e In todo
+            Select Case e(0)
+                Case "set"
+                    Dim values As IaValue = e(1)
+                    Dim i As Long
+                    For i = 0 To values.Count - 1
+                        For Each o In mOptions
+                            If o.Name = values.KeyAt(i) Then Set o.Value = values.ItemAt(i)
+                        Next
+                    Next
+                Case "reset"
+                    For Each o In mOptions
+                        Set o.Value = o.DefaultValue
+                    Next
+                Case "active"
+                    Dim names As Collection = e(1)
+                    Dim n As Variant
+                    mDefaultActive = False
+                    mMine.Active = False
+                    For Each n In names
+                        If n = "Default" Then mDefaultActive = True
+                        If n = "Mine" Then mMine.Active = True
+                    Next
+                Case "bind"
+                    ' only Mine is custom, so the library gives no other group
+                    Dim kept As Collection
+                    Set kept = New Collection
+                    Dim b As IaKeyBinding
+                    For Each b In mMine.Bindings
+                        If b.CommandId <> e(2) Then kept.Add b
+                    Next
+                    If Len(e(3)) > 0 Then
+                        Set b = New IaKeyBinding
+                        b.CommandId = e(2)
+                        b.Keys = e(3)
+                        kept.Add b
+                    End If
+                    Set mMine.Bindings = kept
+                Case "theme"
+                    mTheme = e(1)
+            End Select
+        Next
+        If Not Server.Preferences Is Nothing Then Server.Preferences.Changed
+    End Sub
+End Class

@@ -3,8 +3,9 @@
 ' IaRegistry), a project and an editor (sections 5.7 and 5.8, Work.twin), and the problems and
 ' compiler views over a compiler of its own (section 5.9, Compiler.twin), a build and a console
 ' (sections 5.10 and 5.11, Build.twin), a debugger and its commands (section 5.12 and
-' command.*, Debugger.twin), and captures of a window it draws for itself (section 5.16,
-' Capture.twin). It has no real window. The
+' command.*, Debugger.twin), options, keyboard shortcuts and themes (section 5.14,
+' Preferences.twin), and captures of a window it draws for itself (section 5.16, Capture.twin).
+' It has no real window. The
 ' conformance suite (test/conformance) runs against it to test itself, as it runs against an IDE.
 '
 '   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
@@ -41,6 +42,8 @@ Module Standin
         Set backend.Debugger.Server = server
         Set backend.Debugger.Work = backend.Work
         Set backend.Debugger.Build = backend.Build
+        Set backend.Preferences.Server = server
+        Set backend.Preferences.Debugger = backend.Debugger
         Dim why As String
         Dim inUse As Boolean
         If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
@@ -55,6 +58,7 @@ Module Standin
             backend.Compiler.Pump
             backend.Build.Pump
             backend.Debugger.Pump
+            backend.Preferences.Pump
         Loop Until state = iaPipeEnded Or state = iaPipeNoClient
         host.Shutdown
         If state = iaPipeNoClient Then ExitProcess 1
@@ -114,7 +118,8 @@ End Module
 
 ' The lifecycle and the registry tree: hello's members, configure, registry.*, and the end of the
 ' connection; the project, the editor, the compiler, the build and the console, the debugger and
-' its commands, by Work, Compiler, Build and Debugger.
+' its commands, and the options, keymap and themes, by Work, Compiler, Build, Debugger and
+' Preferences.
 Class StandinBackend
     Implements IaIdeBackend
     Implements IaProjectModel
@@ -125,6 +130,9 @@ Class StandinBackend
     Implements IaConsoleModel
     Implements IaDebuggerModel
     Implements IaCommandTable
+    Implements IaOptionsModel
+    Implements IaKeymapModel
+    Implements IaThemeModel
 
     Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
 
@@ -139,6 +147,7 @@ Class StandinBackend
     Public Capture As New StandinCapture
     Public Build As New StandinBuild
     Public Debugger As New StandinDebugger
+    Public Preferences As New StandinPreferences
     Private mReady As Boolean
 
     ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
@@ -214,7 +223,49 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands and capture alone"
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the options, keymap and themes, and capture alone"
+    End Sub
+
+    ' ---- IaOptionsModel, IaKeymapModel and IaThemeModel, by Preferences ----
+
+    Private Function IaOptionsModel_Options() As Collection
+        Return Preferences.Options()
+    End Function
+
+    Private Sub IaOptionsModel_SetOptions(ByVal values As IaValue)
+        Preferences.SetOptions values
+    End Sub
+
+    Private Sub IaOptionsModel_ResetOptions()
+        Preferences.ResetOptions
+    End Sub
+
+    Private Function IaKeymapModel_Groups() As Collection
+        Return Preferences.Groups()
+    End Function
+
+    Private Sub IaKeymapModel_SetActiveGroups(ByVal names As Collection)
+        Preferences.SetActiveGroups names
+    End Sub
+
+    Private Sub IaKeymapModel_Bind(ByVal groupName As String, ByVal commandId As String, ByVal keyText As String)
+        Preferences.Bind groupName, commandId, keyText
+    End Sub
+
+    Private Function IaThemeModel_Themes() As Collection
+        Return Preferences.Themes()
+    End Function
+
+    Private Function IaThemeModel_ThemeName() As String
+        Return Preferences.ThemeName()
+    End Function
+
+    Private Function IaThemeModel_Colours() As IaValue
+        Return Preferences.Colours()
+    End Function
+
+    Private Sub IaThemeModel_UseTheme(ByVal themeName As String)
+        Preferences.UseTheme themeName
     End Sub
 
     ' ---- IaDebuggerModel and IaCommandTable, by Debugger ----

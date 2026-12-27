@@ -20,7 +20,8 @@
 ' compiler.get, compiler.restart and compiler.setTarget; IaCaptureModel (IaCapture.twin)
 ' for capture.*; IaBuildModel (IaBuild.twin) for build.* and the run events; IaConsoleModel
 ' (IaConsole.twin) for console.*; IaDebuggerModel (IaDebugger.twin) for debugger.*;
-' IaIdleExcept, below, for wait.idle's except over the tree; and IaWithheld, below, for the
+' IaOptionsModel, IaKeymapModel and IaThemeModel (IaPreferences.twin) for options.*, keymap.*
+' and theme.*; IaIdleExcept, below, for wait.idle's except over the tree; and IaWithheld, below, for the
 ' names of those domains that a backend serving part of a model does not serve yet.
 '
 ' The server serves the dialog domain over the native calls whatever the backend implements: a

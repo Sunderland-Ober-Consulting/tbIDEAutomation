@@ -2618,3 +2618,263 @@ Class FakeDebugger
         b.Ended code, exitIde
     End Sub
 End Class
+
+' A backend with options, a keymap, themes and a command table (IaPreferences.twin). Each change
+' is logged; with DelayChanges it waits for ApplyPending. A change applied tells the server
+' through Preferences.Changed.
+Class FakePreferences
+    Implements IaIdeBackend
+    Implements IaOptionsModel
+    Implements IaKeymapModel
+    Implements IaThemeModel
+    Implements IaCommandTable
+
+    Public Inner As New FakeBackend
+    Public Options As New Collection
+    Public Groups As New Collection
+    Public Themes As New Collection
+    Public Theme As String
+    Public Log As New Collection
+    Public DelayChanges As Boolean
+    Private mPending As New Collection
+
+    Private Sub Class_Initialize()
+        Options.Add MakeOption("editor.fontSize", "14", "14", "")
+        Options.Add MakeOption("ide.language", """en""", """en""", "{""enum"":[""en"",""de""]}")
+        Options.Add MakeOption("editor.wordWrap", "true", "false", "")
+        Dim g As IaKeyGroup = MakeGroup("Default", True, False)
+        g.Bindings.Add MakeBinding("tbBuild", "Ctrl+B")
+        Groups.Add g
+        Set g = MakeGroup("Mine", False, True)
+        g.Bindings.Add MakeBinding("tbRun", "F5")
+        Groups.Add g
+        Themes.Add MakeTheme("Dark", "dark", False)
+        Themes.Add MakeTheme("Light", "light", False)
+        Themes.Add MakeTheme("Ocean", "dark", True)
+        Theme = "Dark"
+    End Sub
+
+    Private Function MakeOption(ByVal n As String, ByVal v As String, ByVal d As String, ByVal s As String) As IaOption
+        Dim o As New IaOption
+        o.Name = n
+        Set o.Value = IaJson.Parse(v)
+        Set o.DefaultValue = IaJson.Parse(d)
+        If Len(s) > 0 Then Set o.Schema = IaJson.Parse(s)
+        Return o
+    End Function
+
+    Private Function MakeGroup(ByVal n As String, ByVal isActive As Boolean, ByVal isCustom As Boolean) As IaKeyGroup
+        Dim g As New IaKeyGroup
+        g.Name = n
+        g.Active = isActive
+        g.Custom = isCustom
+        Return g
+    End Function
+
+    Private Function MakeBinding(ByVal cmd As String, ByVal k As String) As IaKeyBinding
+        Dim b As New IaKeyBinding
+        b.CommandId = cmd
+        b.Keys = k
+        Return b
+    End Function
+
+    Private Function MakeTheme(ByVal n As String, ByVal g As String, ByVal isCustom As Boolean) As IaTheme
+        Dim t As New IaTheme
+        t.Name = n
+        t.Group = g
+        t.Custom = isCustom
+        Return t
+    End Function
+
+    Public Function OptionOf(ByVal n As String) As IaOption
+        Dim o As IaOption
+        For Each o In Options
+            If o.Name = n Then Return o
+        Next
+        Return Nothing
+    End Function
+
+    Public Function GroupOf(ByVal n As String) As IaKeyGroup
+        Dim g As IaKeyGroup
+        For Each g In Groups
+            If g.Name = n Then Return g
+        Next
+        Return Nothing
+    End Function
+
+    ' The log, one entry per line, and forgotten.
+    Public Function TakeLog() As String
+        Dim r As String
+        Dim v As Variant
+        For Each v In Log
+            If Len(r) > 0 Then r = r & vbLf
+            r = r & v
+        Next
+        Set Log = New Collection
+        Return r
+    End Function
+
+    ' The changes held back by DelayChanges take effect.
+    Public Sub ApplyPending()
+        Dim e As Variant
+        For Each e In mPending
+            Apply CStr(e)
+        Next
+        Set mPending = New Collection
+    End Sub
+
+    Private Sub Change(ByVal entry As String)
+        Log.Add entry
+        If DelayChanges Then mPending.Add entry Else Apply entry
+    End Sub
+
+    Private Sub Apply(ByVal entry As String)
+        Dim at As Long = InStr(entry, " ")
+        Dim verb As String = entry
+        Dim rest As String
+        If at > 0 Then
+            verb = Left$(entry, at - 1)
+            rest = Mid$(entry, at + 1)
+        End If
+        Dim o As IaOption
+        Dim g As IaKeyGroup
+        Select Case verb
+            Case "set"
+                Dim v As IaValue = IaJson.Parse(rest)
+                Dim i As Long
+                For i = 0 To v.Count - 1
+                    Set OptionOf(v.KeyAt(i)).Value = v.ItemAt(i)
+                Next
+            Case "reset"
+                For Each o In Options
+                    Set o.Value = o.DefaultValue
+                Next
+            Case "active"
+                Dim names() As String = Split(rest, ",")
+                Dim n As Variant
+                For Each g In Groups
+                    g.Active = False
+                    If Len(rest) > 0 Then
+                        For Each n In names
+                            If n = g.Name Then g.Active = True
+                        Next
+                    End If
+                Next
+            Case "bind"
+                Dim w() As String = Split(rest, " ", 3)
+                Set g = GroupOf(w(0))
+                Dim kept As New Collection
+                Dim b As IaKeyBinding
+                For Each b In g.Bindings
+                    If b.CommandId <> w(1) Then kept.Add b
+                Next
+                If UBound(w) >= 2 Then
+                    If Len(w(2)) > 0 Then kept.Add MakeBinding(w(1), UCase$(w(2)))
+                End If
+                Set g.Bindings = kept
+            Case "theme"
+                Theme = rest
+        End Select
+        Kit.Server.Preferences.Changed
+    End Sub
+
+    Private Function IaOptionsModel_Options() As Collection
+        Return Options
+    End Function
+
+    Private Sub IaOptionsModel_SetOptions(ByVal values As IaValue)
+        Change "set " & IaJson.Serialize(values)
+    End Sub
+
+    Private Sub IaOptionsModel_ResetOptions()
+        Change "reset"
+    End Sub
+
+    Private Function IaKeymapModel_Groups() As Collection
+        Return Groups
+    End Function
+
+    Private Sub IaKeymapModel_SetActiveGroups(ByVal names As Collection)
+        Dim r As String
+        Dim n As Variant
+        For Each n In names
+            If Len(r) > 0 Then r = r & ","
+            r = r & n
+        Next
+        Change "active " & r
+    End Sub
+
+    Private Sub IaKeymapModel_Bind(ByVal groupName As String, ByVal commandId As String, ByVal keyText As String)
+        Change "bind " & groupName & " " & commandId & " " & keyText
+    End Sub
+
+    Private Function IaThemeModel_Themes() As Collection
+        Return Themes
+    End Function
+
+    Private Function IaThemeModel_ThemeName() As String
+        Return Theme
+    End Function
+
+    Private Function IaThemeModel_Colours() As IaValue
+        If Theme = "Light" Then Return IaJson.Parse("{""panelBack"":""#ffffff""}")
+        Return IaJson.Parse("{""panelBack"":""#1e1e1e""}")
+    End Function
+
+    Private Sub IaThemeModel_UseTheme(ByVal themeName As String)
+        Change "theme " & themeName
+    End Sub
+
+    Private Function IaCommandTable_Commands() As Collection
+        Dim c As New Collection
+        c.Add IaCommandTable_CommandById("tbBuild")
+        c.Add IaCommandTable_CommandById("tbRun")
+        Return c
+    End Function
+
+    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
+        If id <> "tbBuild" And id <> "tbRun" Then Return Nothing
+        Dim c As New IaCommand
+        c.Id = id
+        c.Caption = id
+        Return c
+    End Function
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Inner
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Inner
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Inner
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Inner
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class

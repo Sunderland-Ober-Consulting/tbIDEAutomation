@@ -1,0 +1,619 @@
+' IaPreferences.twin: the options, keymap and theme domains (SPEC.md section 5.14).
+'
+'   IaOption         an IDE option, as the backend describes it
+'   IaKeyGroup       a group of keyboard shortcuts, with its bindings
+'   IaKeyBinding     a command and the keys bound to it
+'   IaTheme          a theme the IDE can show
+'   IaOptionsModel   what a backend gives of its options: it implements this beside IaIdeBackend
+'   IaKeymapModel    what a backend gives of its keyboard shortcuts
+'   IaThemeModel     what a backend gives of its themes
+'   IaPreferences    options.*, keymap.* and theme.*, and the options.changed and theme.changed
+'                    events
+'
+' A backend implements any of the three models; the server serves that model's requests and
+' events. The library reads the params, writes the JSON, gives the errors and waits; the backend
+' answers what it holds and applies a change, as the Options dialog, the Keyboard Shortcuts page
+' or the theme list would.
+'
+' The backend calls IaServer.Preferences.Changed whenever an option's value or the theme may have
+' changed. The library compares what it last saw: when an option's value differs, options.get's
+' version grows and options.changed names the options; when the theme's name or group differs,
+' theme.changed is sent.
+'
+' An action is answered once what it asked for holds in the model and the ui condition of
+' wait.idle has held for 100 ms, counted from when the backend applied the change: options.set
+' once each option given has the value given; options.reset once every option has its default;
+' keymap.setActive once exactly the groups given are active; keymap.bind once the group binds the
+' command to the keys (keys compared without regard to case), or binds the command to nothing
+' when keys is ""; theme.set once the theme is the one named. Until then it is looked at on each
+' of the server's ticks; at its timeout the server answers timeout.
+'
+' The checks before the backend sees an action: options.set's values is an object with at least
+' one member, each the name of an option (noSuchElement {name} for one that is not), each value
+' of the kind of the option's default unless that is null, and one of the schema's enum when the
+' schema has one (invalidParams {member: "values.<name>"}). keymap.setActive's groups is an array
+' of group names (noSuchElement {group}); keymap.bind's group is a custom group (noSuchElement
+' {group}, or refused for a group that is not custom), and its command one the IDE has, when the
+' backend has a command table (unknownCommand {id}). theme.set's name is a theme theme.list gives
+' (noSuchElement {name}).
+
+' An IDE option (SPEC.md section 5.14, options.get's options).
+[COMCreatable(False)]
+Class IaOption
+    Public Name As String
+    ' Its value and its default, as JSON values; Nothing is null.
+    Public Value As IaValue
+    Public DefaultValue As IaValue
+    ' The option's schema, as the Options dialog has it; Nothing for none.
+    Public Schema As IaValue
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "value", IaPreferencesWire.OrNull(Value)
+        v.SetMember "default", IaPreferencesWire.OrNull(DefaultValue)
+        v.SetMember "differs", IaJson.NewBool(Not IaPreferencesWire.Same(Value, DefaultValue))
+        If Not Schema Is Nothing Then v.SetMember "schema", Schema
+        Return v
+    End Function
+End Class
+
+' A command and its keys (SPEC.md section 5.14, keymap.get's bindings).
+[COMCreatable(False)]
+Class IaKeyBinding
+    Public CommandId As String
+    ' The keys as the IDE writes them, such as "Ctrl+Shift+B".
+    Public Keys As String
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "command", IaJson.NewString(CommandId)
+        v.SetMember "keys", IaJson.NewString(Keys)
+        Return v
+    End Function
+End Class
+
+' A group of keyboard shortcuts (SPEC.md section 5.14, keymap.get's groups).
+[COMCreatable(False)]
+Class IaKeyGroup
+    Public Name As String
+    Public Active As Boolean
+    ' Whether the user made it: only a custom group takes keymap.bind.
+    Public Custom As Boolean
+    ' Its bindings, as IaKeyBinding.
+    Public Bindings As New Collection
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "active", IaJson.NewBool(Active)
+        v.SetMember "custom", IaJson.NewBool(Custom)
+        Dim a As IaValue = IaJson.NewArray()
+        Dim b As IaKeyBinding
+        For Each b In Bindings
+            a.AddItem b.ToJson()
+        Next
+        v.SetMember "bindings", a
+        Return v
+    End Function
+End Class
+
+' A theme (SPEC.md section 5.14, theme.list's themes).
+[COMCreatable(False)]
+Class IaTheme
+    Public Name As String
+    ' "dark" or "light".
+    Public Group As String
+    Public Custom As Boolean
+
+    Public Function ToJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "name", IaJson.NewString(Name)
+        v.SetMember "group", IaJson.NewString(Group)
+        v.SetMember "custom", IaJson.NewBool(Custom)
+        Return v
+    End Function
+End Class
+
+' What a backend gives of its options.
+Class IaOptionsModel
+    ' Every option, as IaOption, in the IDE's order.
+    Public Function Options() As Collection
+    End Function
+
+    ' Applies the values, an object of option names and values, as the Options dialog applies
+    ' them. The library has checked the names and the values' kinds.
+    Public Sub SetOptions(ByVal values As IaValue)
+    End Sub
+
+    ' Puts every option back to its default.
+    Public Sub ResetOptions()
+    End Sub
+End Class
+
+' What a backend gives of its keyboard shortcuts.
+Class IaKeymapModel
+    ' Every group, as IaKeyGroup, in the IDE's order.
+    Public Function Groups() As Collection
+    End Function
+
+    ' Makes the groups named, strings, the active ones, and no other. The library has checked
+    ' that each exists.
+    Public Sub SetActiveGroups(ByVal names As Collection)
+    End Sub
+
+    ' Binds the command to the keys in the custom group, in place of what the command had there;
+    ' keys "" removes the command's binding from the group.
+    Public Sub Bind(ByVal groupName As String, ByVal commandId As String, ByVal keyText As String)
+    End Sub
+End Class
+
+' What a backend gives of its themes.
+Class IaThemeModel
+    ' Every theme the IDE can show, as IaTheme.
+    Public Function Themes() As Collection
+    End Function
+
+    ' The theme shown now: its name, which Themes lists.
+    Public Function ThemeName() As String
+    End Function
+
+    ' The theme's colours, an object of names and CSS colours, as the IDE holds them.
+    Public Function Colours() As IaValue
+    End Function
+
+    ' Shows the theme named, as the theme list would; the library has checked that it exists.
+    Public Sub UseTheme(ByVal themeName As String)
+    End Sub
+End Class
+
+Module IaPreferencesWire
+    [MustBeQualified]
+    Public Function OrNull(ByVal v As IaValue) As IaValue
+        If v Is Nothing Then Return IaJson.NewNull()
+        Return v
+    End Function
+
+    ' Whether two JSON values are the same, Nothing being null.
+    [MustBeQualified]
+    Public Function Same(ByVal a As IaValue, ByVal b As IaValue) As Boolean
+        Return StrComp(IaJson.Serialize(OrNull(a)), IaJson.Serialize(OrNull(b)), vbBinaryCompare) = 0
+    End Function
+End Module
+
+' The options, keymap and theme requests. The reads are answered at once; the actions wait for
+' their change, one at a time, as the server's one-action rule has it.
+[COMCreatable(False)]
+Class IaPreferences
+    ' How long the ui condition must hold after a change before the action is answered.
+    Private Const STILL_MS As Double = 100
+
+    Private mOptions As IaOptionsModel
+    Private mKeymap As IaKeymapModel
+    Private mThemes As IaThemeModel
+    Private mCommands As IaCommandTable
+    Private mBackend As IaIdeBackend
+    Private mServer As IaServer
+    Private mClock As IaClock
+
+    ' What Changed compares: each option's value as JSON text, by "o" & name, with the names in
+    ' order; and the theme's name and group.
+    Private mSeen As Collection
+    Private mSeenNames As Collection
+    Private mSeenTheme As String
+    Private mSeenGroup As String
+
+    ' The action waiting for its change, what it asked for, and when the change was applied.
+    Private mCall As IaCall
+    Private mWant As IaValue
+    Private mWantNames As Collection
+    Private mGroup As String
+    Private mCommand As String
+    Private mKeys As String
+    Private mTheme As String
+    Private mAppliedMs As Double
+
+    Friend Sub Init(ByVal options As IaOptionsModel, ByVal keymap As IaKeymapModel, ByVal themes As IaThemeModel, _
+            ByVal commands As IaCommandTable, ByVal backend As IaIdeBackend, ByVal server As IaServer, ByVal clock As IaClock)
+        Set mOptions = options
+        Set mKeymap = keymap
+        Set mThemes = themes
+        Set mCommands = commands
+        Set mBackend = backend
+        Set mServer = server
+        Set mClock = clock
+        TakeOptions
+        TakeTheme
+    End Sub
+
+    Friend Function Methods() As Variant
+        Dim names As String
+        If Not mOptions Is Nothing Then names = names & " options.get options.set options.reset options.changed"
+        If Not mKeymap Is Nothing Then names = names & " keymap.get keymap.setActive keymap.bind"
+        If Not mThemes Is Nothing Then names = names & " theme.get theme.set theme.list theme.changed"
+        Return Split(Mid$(names, 2), " ")
+    End Function
+
+    Friend Function Serves(ByVal method As String) As Boolean
+        If method = "options.changed" Or method = "theme.changed" Then Return False
+        Dim m As Variant
+        For Each m In Methods()
+            If m = method Then Return True
+        Next
+        Return False
+    End Function
+
+    Friend Property Get Running() As Boolean
+        Return Not mCall Is Nothing
+    End Property
+
+    ' An option's value or the theme may have changed: options.get's version and options.changed,
+    ' and theme.changed, for what differs from what was last seen.
+    Public Sub Changed()
+        If Not mOptions Is Nothing Then
+            Dim before As Collection = mSeen
+            Dim names As IaValue = IaJson.NewArray()
+            Dim o As IaOption
+            Dim text As String
+            Dim was As String
+            For Each o In mOptions.Options()
+                text = IaJson.Serialize(IaPreferencesWire.OrNull(o.Value))
+                was = vbNullChar
+                On Error Resume Next
+                was = before.Item("o" & o.Name)
+                On Error GoTo 0
+                If StrComp(was, text, vbBinaryCompare) <> 0 Then names.AddItem IaJson.NewString(o.Name)
+            Next
+            TakeOptions
+            If names.Count > 0 Then
+                mServer.Changed "options.get"
+                Dim p As IaValue = IaJson.NewObject()
+                p.SetMember "names", names
+                mServer.Emit "options.changed", p
+            End If
+        End If
+        If Not mThemes Is Nothing Then
+            Dim oldName As String = mSeenTheme
+            Dim oldGroup As String = mSeenGroup
+            TakeTheme
+            If StrComp(oldName, mSeenTheme, vbBinaryCompare) <> 0 Or StrComp(oldGroup, mSeenGroup, vbBinaryCompare) <> 0 Then
+                Dim tp As IaValue = IaJson.NewObject()
+                tp.SetMember "name", IaJson.NewString(mSeenTheme)
+                tp.SetMember "group", IaJson.NewString(mSeenGroup)
+                mServer.Emit "theme.changed", tp
+            End If
+        End If
+    End Sub
+
+    Friend Sub Begin(ByVal c As IaCall)
+        Select Case c.Method
+            Case "options.get"
+                Dim oa As IaValue = IaJson.NewArray()
+                Dim o As IaOption
+                For Each o In mOptions.Options()
+                    oa.AddItem o.ToJson()
+                Next
+                Dim ro As IaValue = IaJson.NewObject()
+                ro.SetMember "options", oa
+                ro.SetMember "version", IaJson.NewInt(mServer.Version("options.get"))
+                c.Respond ro
+                Exit Sub
+            Case "keymap.get"
+                Dim ga As IaValue = IaJson.NewArray()
+                Dim g As IaKeyGroup
+                For Each g In mKeymap.Groups()
+                    ga.AddItem g.ToJson()
+                Next
+                Dim rk As IaValue = IaJson.NewObject()
+                rk.SetMember "groups", ga
+                c.Respond rk
+                Exit Sub
+            Case "theme.get"
+                Dim t As IaTheme = ThemeByName(mThemes.ThemeName())
+                Dim rt As IaValue = IaJson.NewObject()
+                rt.SetMember "name", IaJson.NewString(mThemes.ThemeName())
+                If t Is Nothing Then rt.SetMember "group", IaJson.NewString("") Else rt.SetMember "group", IaJson.NewString(t.Group)
+                Dim colours As IaValue = mThemes.Colours()
+                If colours Is Nothing Then Set colours = IaJson.NewObject()
+                rt.SetMember "colours", colours
+                c.Respond rt
+                Exit Sub
+            Case "theme.list"
+                Dim ta As IaValue = IaJson.NewArray()
+                Dim th As IaTheme
+                For Each th In mThemes.Themes()
+                    ta.AddItem th.ToJson()
+                Next
+                Dim rl As IaValue = IaJson.NewObject()
+                rl.SetMember "themes", ta
+                c.Respond rl
+                Exit Sub
+        End Select
+
+        Select Case c.Method
+            Case "options.set"
+                If Not ReadValues(c) Then Exit Sub
+                mOptions.SetOptions mWant
+            Case "options.reset"
+                Set mWant = Nothing
+                mOptions.ResetOptions
+            Case "keymap.setActive"
+                If Not ReadGroups(c) Then Exit Sub
+                mKeymap.SetActiveGroups mWantNames
+            Case "keymap.bind"
+                If Not ReadBinding(c) Then Exit Sub
+                mKeymap.Bind mGroup, mCommand, mKeys
+            Case "theme.set"
+                Dim nv As IaValue = c.Params.Member("name")
+                If nv Is Nothing Then
+                    Invalid c, "name", "name is required"
+                    Exit Sub
+                End If
+                If nv.Kind <> iaString Then
+                    Invalid c, "name", "name must be a string"
+                    Exit Sub
+                End If
+                If ThemeByName(nv.StrValue) Is Nothing Then
+                    Missing c, "name", nv.StrValue, "no theme " & nv.StrValue
+                    Exit Sub
+                End If
+                mTheme = nv.StrValue
+                mThemes.UseTheme mTheme
+        End Select
+        Set mCall = c
+        mAppliedMs = mClock.NowMs()
+        Look
+    End Sub
+
+    Friend Sub Tick()
+        If mCall Is Nothing Then Exit Sub
+        Look
+    End Sub
+
+    ' The connection ended.
+    Friend Sub Abandon()
+        Set mCall = Nothing
+    End Sub
+
+    ' Answers the action once its change holds and the UI is still.
+    Private Sub Look()
+        If Not Holds() Then Exit Sub
+        Dim since As Double = mBackend.IdleSince("ui")
+        If since < 0 Then Exit Sub
+        If since < mAppliedMs Then since = mAppliedMs
+        If mClock.NowMs() - since < STILL_MS Then Exit Sub
+        Dim c As IaCall = mCall
+        Set mCall = Nothing
+        c.Respond
+    End Sub
+
+    ' Whether what the action asked for holds in the model.
+    Private Function Holds() As Boolean
+        Dim o As IaOption
+        Dim g As IaKeyGroup
+        Select Case mCall.Method
+            Case "options.set"
+                Dim i As Long
+                For i = 0 To mWant.Count - 1
+                    Set o = OptionByName(mWant.KeyAt(i))
+                    If o Is Nothing Then Return False
+                    If Not IaPreferencesWire.Same(o.Value, mWant.ItemAt(i)) Then Return False
+                Next
+                Return True
+            Case "options.reset"
+                For Each o In mOptions.Options()
+                    If Not IaPreferencesWire.Same(o.Value, o.DefaultValue) Then Return False
+                Next
+                Return True
+            Case "keymap.setActive"
+                Dim n As Variant
+                Dim want As Boolean
+                For Each g In mKeymap.Groups()
+                    want = False
+                    For Each n In mWantNames
+                        If StrComp(CStr(n), g.Name, vbBinaryCompare) = 0 Then want = True
+                    Next
+                    If g.Active <> want Then Return False
+                Next
+                Return True
+            Case "keymap.bind"
+                Set g = GroupByName(mGroup)
+                If g Is Nothing Then Return False
+                Dim b As IaKeyBinding
+                Dim bound As Boolean
+                For Each b In g.Bindings
+                    If StrComp(b.CommandId, mCommand, vbBinaryCompare) = 0 Then
+                        If Len(mKeys) = 0 Then Return False
+                        If StrComp(b.Keys, mKeys, vbTextCompare) <> 0 Then Return False
+                        bound = True
+                    End If
+                Next
+                Return bound Or Len(mKeys) = 0
+            Case "theme.set"
+                Return StrComp(mThemes.ThemeName(), mTheme, vbBinaryCompare) = 0
+        End Select
+        Return False
+    End Function
+
+    ' options.set's values, checked, into mWant.
+    Private Function ReadValues(ByVal c As IaCall) As Boolean
+        Dim v As IaValue = c.Params.Member("values")
+        If v Is Nothing Then
+            Invalid c, "values", "values is required"
+            Return False
+        End If
+        If v.Kind <> iaObject Then
+            Invalid c, "values", "values must be an object of option names and values"
+            Return False
+        End If
+        If v.Count = 0 Then
+            Invalid c, "values", "values must name at least one option"
+            Return False
+        End If
+        Dim i As Long
+        Dim o As IaOption
+        Dim name As String
+        Dim given As IaValue
+        For i = 0 To v.Count - 1
+            name = v.KeyAt(i)
+            Set given = v.ItemAt(i)
+            Set o = OptionByName(name)
+            If o Is Nothing Then
+                Missing c, "name", name, "no option " & name
+                Return False
+            End If
+            If Not o.DefaultValue Is Nothing Then
+                If o.DefaultValue.Kind <> iaNull And given.Kind <> o.DefaultValue.Kind Then
+                    Invalid c, "values." & name, "values." & name & " must be of the kind of the option's default"
+                    Return False
+                End If
+            End If
+            If Not o.Schema Is Nothing Then
+                If o.Schema.Kind = iaObject Then
+                    Dim choices As IaValue = o.Schema.Member("enum")
+                    If Not choices Is Nothing Then
+                        If choices.Kind = iaArray Then
+                            Dim j As Long
+                            Dim found As Boolean = False
+                            For j = 0 To choices.Count - 1
+                                If IaPreferencesWire.Same(choices.ItemAt(j), given) Then found = True
+                            Next
+                            If Not found Then
+                                Invalid c, "values." & name, "values." & name & " must be one of the option's schema's enum"
+                                Return False
+                            End If
+                        End If
+                    End If
+                End If
+            End If
+        Next
+        Set mWant = v
+        Return True
+    End Function
+
+    ' keymap.setActive's groups, checked, into mWantNames.
+    Private Function ReadGroups(ByVal c As IaCall) As Boolean
+        Dim v As IaValue = c.Params.Member("groups")
+        If v Is Nothing Then
+            Invalid c, "groups", "groups is required"
+            Return False
+        End If
+        If v.Kind <> iaArray Then
+            Invalid c, "groups", "groups must be an array of group names"
+            Return False
+        End If
+        Dim names As New Collection
+        Dim i As Long
+        For i = 0 To v.Count - 1
+            If v.ItemAt(i).Kind <> iaString Then
+                Invalid c, "groups", "groups must be an array of group names"
+                Return False
+            End If
+            If GroupByName(v.ItemAt(i).StrValue) Is Nothing Then
+                Missing c, "group", v.ItemAt(i).StrValue, "no keyboard shortcut group " & v.ItemAt(i).StrValue
+                Return False
+            End If
+            names.Add v.ItemAt(i).StrValue
+        Next
+        Set mWantNames = names
+        Return True
+    End Function
+
+    ' keymap.bind's group, command and keys, checked.
+    Private Function ReadBinding(ByVal c As IaCall) As Boolean
+        Dim member As Variant
+        Dim v As IaValue
+        For Each member In Array("group", "command", "keys")
+            Set v = c.Params.Member(member)
+            If v Is Nothing Then
+                Invalid c, CStr(member), member & " is required"
+                Return False
+            End If
+            If v.Kind <> iaString Then
+                Invalid c, CStr(member), member & " must be a string"
+                Return False
+            End If
+        Next
+        mGroup = c.Params.Member("group").StrValue
+        mCommand = c.Params.Member("command").StrValue
+        mKeys = c.Params.Member("keys").StrValue
+        Dim g As IaKeyGroup = GroupByName(mGroup)
+        If g Is Nothing Then
+            Missing c, "group", mGroup, "no keyboard shortcut group " & mGroup
+            Return False
+        End If
+        If Not g.Custom Then
+            c.Fail IaWire.ErrRefused, "the group " & mGroup & " is the IDE's own: only a custom group takes a binding"
+            Return False
+        End If
+        If Len(mCommand) = 0 Then
+            Invalid c, "command", "command must be a command's id"
+            Return False
+        End If
+        If Not mCommands Is Nothing Then
+            If mCommands.CommandById(mCommand) Is Nothing Then
+                Dim d As IaValue = IaJson.NewObject()
+                d.SetMember "id", IaJson.NewString(mCommand)
+                c.Fail IaWire.ErrUnknownCommand, "no command " & mCommand, d
+                Return False
+            End If
+        End If
+        Return True
+    End Function
+
+    Private Sub TakeOptions()
+        Set mSeen = New Collection
+        If mOptions Is Nothing Then Exit Sub
+        Dim o As IaOption
+        For Each o In mOptions.Options()
+            On Error Resume Next
+            mSeen.Add IaJson.Serialize(IaPreferencesWire.OrNull(o.Value)), "o" & o.Name
+            On Error GoTo 0
+        Next
+    End Sub
+
+    Private Sub TakeTheme()
+        mSeenTheme = ""
+        mSeenGroup = ""
+        If mThemes Is Nothing Then Exit Sub
+        mSeenTheme = mThemes.ThemeName()
+        Dim t As IaTheme = ThemeByName(mSeenTheme)
+        If Not t Is Nothing Then mSeenGroup = t.Group
+    End Sub
+
+    Private Function OptionByName(ByVal name As String) As IaOption
+        Dim o As IaOption
+        For Each o In mOptions.Options()
+            If StrComp(o.Name, name, vbBinaryCompare) = 0 Then Return o
+        Next
+        Return Nothing
+    End Function
+
+    Private Function GroupByName(ByVal name As String) As IaKeyGroup
+        Dim g As IaKeyGroup
+        For Each g In mKeymap.Groups()
+            If StrComp(g.Name, name, vbBinaryCompare) = 0 Then Return g
+        Next
+        Return Nothing
+    End Function
+
+    Private Function ThemeByName(ByVal name As String) As IaTheme
+        Dim t As IaTheme
+        For Each t In mThemes.Themes()
+            If StrComp(t.Name, name, vbBinaryCompare) = 0 Then Return t
+        Next
+        Return Nothing
+    End Function
+
+    Private Sub Invalid(ByVal c As IaCall, ByVal member As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember "member", IaJson.NewString(member)
+        c.Fail IaWire.ErrInvalidParams, message, d
+    End Sub
+
+    Private Sub Missing(ByVal c As IaCall, ByVal member As String, ByVal value As String, ByVal message As String)
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember member, IaJson.NewString(value)
+        c.Fail IaWire.ErrNoSuchElement, message, d
+    End Sub
+End Class

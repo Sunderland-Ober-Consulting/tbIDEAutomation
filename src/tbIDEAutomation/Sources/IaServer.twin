@@ -194,6 +194,7 @@ Class IaServer
     ' The build and run domains, when the backend implements IaBuildModel; the console domain,
     ' when it implements IaConsoleModel.
     Private mBuilds As IaBuilds
+    Private mPreferences As IaPreferences
     Private mConsole As IaConsole
     ' The debugger domain, when the backend implements IaDebuggerModel.
     Private mDebugger As IaDebugger
@@ -294,6 +295,12 @@ Class IaServer
     ' (IaDebugger.twin); Nothing until Start, and when the backend has no IaDebuggerModel.
     Public Property Get Debugger() As IaDebugger
         Return mDebugger
+    End Property
+
+    ' The options, keymap and theme domains (IaPreferences.twin), when the backend implements
+    ' any of their models; the backend calls Preferences.Changed on it.
+    Public Property Get Preferences() As IaPreferences
+        Return mPreferences
     End Property
 
     ' The private clipboard, which the IDE's copy and paste use under clipboard "private".
@@ -480,6 +487,22 @@ Class IaServer
             Set mDebugger = New IaDebugger
             mDebugger.Init debuggerModel, mBackend, debuggerCompiler, Me, mClock
             AddServed caps, mDebugger.Methods()
+        End If
+        ' the options, keymap and theme domains (IaPreferences.twin), keymap.bind's commands
+        ' checked against the command table
+        Set mPreferences = Nothing
+        If TypeOf mBackend Is IaOptionsModel Or TypeOf mBackend Is IaKeymapModel Or TypeOf mBackend Is IaThemeModel Then
+            Dim optionsModel As IaOptionsModel
+            Dim keymapModel As IaKeymapModel
+            Dim themeModel As IaThemeModel
+            If TypeOf mBackend Is IaOptionsModel Then Set optionsModel = mBackend
+            If TypeOf mBackend Is IaKeymapModel Then Set keymapModel = mBackend
+            If TypeOf mBackend Is IaThemeModel Then Set themeModel = mBackend
+            Dim keymapCommands As IaCommandTable
+            If TypeOf mBackend Is IaCommandTable Then Set keymapCommands = mBackend
+            Set mPreferences = New IaPreferences
+            mPreferences.Init optionsModel, keymapModel, themeModel, keymapCommands, mBackend, Me, mClock
+            AddServed caps, mPreferences.Methods()
         End If
         ' the dialog domain (IaDialog.twin): the native calls always, the backend's dialogs and
         ' notifications when it has a model
@@ -819,6 +842,10 @@ Class IaServer
         End If
         If Not mDebugger Is Nothing And Not inNative Then
             If mDebugger.Running Then mDebugger.Tick
+            If mEnded Then Exit Sub
+        End If
+        If Not mPreferences Is Nothing And Not inNative Then
+            If mPreferences.Running Then mPreferences.Tick
             If mEnded Then Exit Sub
         End If
         ' console.wait answers its own result at its timeout, a native call or not
@@ -1616,6 +1643,12 @@ Class IaServer
                 Exit Sub
             End If
         End If
+        If Not mPreferences Is Nothing Then
+            If mPreferences.Serves(c.Method) Then
+                mPreferences.Begin c
+                Exit Sub
+            End If
+        End If
         If mDialogs.Serves(c.Method) Then
             mDialogs.Begin c
             Exit Sub
@@ -1780,6 +1813,7 @@ Class IaServer
         If Not mBuilds Is Nothing Then mBuilds.Abandon
         If Not mConsole Is Nothing Then mConsole.Abandon
         If Not mDebugger Is Nothing Then mDebugger.Abandon
+        If Not mPreferences Is Nothing Then mPreferences.Abandon
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon

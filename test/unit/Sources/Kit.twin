@@ -27,6 +27,8 @@ Module Kit
     Public BuildFake As FakeBuildConsole
     ' The backend of BeginDebugger, whose Compiler is CompilerFake.
     Public DebuggerFake As FakeDebugger
+    ' The backend of BeginPreferences.
+    Public PreferencesFake As FakePreferences
 
     ' A started server whose backend serves the names in served, configured unless told not.
     Public Sub Begin(Optional ByVal served As String = "", Optional ByVal configure As Boolean = True)
@@ -201,6 +203,19 @@ Module Kit
         Set Sink = New FakeOutput
         Set Clock = New FakeClock
         Set Server = New IaServer(BuildFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' A started, configured and ready server whose backend has options, a keymap, themes and a
+    ' command table.
+    Public Sub BeginPreferences()
+        Set PreferencesFake = New FakePreferences
+        Set Backend = PreferencesFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(PreferencesFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady

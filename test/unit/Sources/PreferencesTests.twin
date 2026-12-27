@@ -1,0 +1,198 @@
+' The options, keymap and theme domains (SPEC.md section 5.14) over FakePreferences: the reads, the
+' params' checks, the events, and each action answered once its change shows and the UI has been
+' still for 100 ms.
+
+[TestFixture]
+Module PreferencesTests
+    Private Sub Request(ByVal method As String, Optional ByVal params As String = "{}", Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    ' Moves the clock on and ticks the server.
+    Private Sub Later(ByVal ms As Double)
+        Kit.Clock.Now = Kit.Clock.Now + ms
+        Kit.Server.Tick
+    End Sub
+
+    [TestCase]
+    Public Sub Capabilities_TheModelsAddTheirNames()
+        Kit.BeginPreferences
+        Dim caps As String = Kit.Field(Kit.Sink.Line(1), "params.capabilities")
+        Assert.Strict.IsTrue InStr(caps, """options.get"",""options.set"",""options.reset"",""options.changed""," & _
+            """keymap.get"",""keymap.setActive"",""keymap.bind"",""theme.get"",""theme.set"",""theme.list"",""theme.changed""") > 0, caps
+    End Sub
+
+    [TestCase]
+    Public Sub OptionsGet_AnswersEachOptionWithItsDefaultAndTheVersion()
+        Kit.BeginPreferences
+        Request "options.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""options"":[" & _
+            "{""name"":""editor.fontSize"",""value"":14,""default"":14,""differs"":false}," & _
+            "{""name"":""ide.language"",""value"":""en"",""default"":""en"",""differs"":false,""schema"":{""enum"":[""en"",""de""]}}," & _
+            "{""name"":""editor.wordWrap"",""value"":true,""default"":false,""differs"":true}]," & _
+            """version"":0}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub OptionsSet_IsAnsweredOnceTheUiIsStillAndNamesWhatChanged()
+        Kit.BeginPreferences
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""options.changed""]}}"
+        Request "options.set", "{""values"":{""editor.fontSize"":16,""ide.language"":""en""}}"
+        Assert.Strict.AreEqual "set {""editor.fontSize"":16,""ide.language"":""en""}", Kit.PreferencesFake.TakeLog()
+        Assert.Strict.AreEqual """options.changed""", Kit.Field(Kit.Sink.LastLine, "event")
+        Assert.Strict.AreEqual "[""editor.fontSize""]", Kit.Field(Kit.Sink.LastLine, "params.names")
+        Dim n As Long = Kit.Sink.Count
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "options.get", "{}", 2
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Assert.Strict.AreEqual "16", Kit.Field(Kit.Sink.LastLine, "result.options.0.value")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.options.0.differs")
+    End Sub
+
+    [TestCase]
+    Public Sub OptionsSet_WaitsForTheChangeAndForTheUi()
+        Kit.BeginPreferences
+        Kit.PreferencesFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "options.set", "{""values"":{""editor.wordWrap"":false}}"
+        Later 500
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.PreferencesFake.ApplyPending
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Later 10
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.Backend.SetIdle "ui", Kit.Clock.Now
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub OptionsSet_ChecksTheNamesAndTheValues()
+        Kit.BeginPreferences
+        Request "options.set", "{}"
+        Assert.Strict.AreEqual """values""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "options.set", "{""values"":{}}", 2
+        Assert.Strict.AreEqual """values""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "options.set", "{""values"":[1]}", 3
+        Assert.Strict.AreEqual """values""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "options.set", "{""values"":{""no.such"":1}}", 4
+        Assert.Strict.AreEqual """noSuchElement""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual "{""name"":""no.such""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "options.set", "{""values"":{""editor.fontSize"":""big""}}", 5
+        Assert.Strict.AreEqual """values.editor.fontSize""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "options.set", "{""values"":{""ide.language"":""fr""}}", 6
+        Assert.Strict.AreEqual """values.ide.language""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.PreferencesFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub OptionsReset_IsAnsweredOnceEveryOptionHasItsDefault()
+        Kit.BeginPreferences
+        Request "options.reset"
+        Assert.Strict.AreEqual "reset", Kit.PreferencesFake.TakeLog()
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "false", IaJson.Serialize(Kit.PreferencesFake.OptionOf("editor.wordWrap").Value)
+    End Sub
+
+    [TestCase]
+    Public Sub KeymapGet_AnswersTheGroupsAndTheirBindings()
+        Kit.BeginPreferences
+        Request "keymap.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""groups"":[" & _
+            "{""name"":""Default"",""active"":true,""custom"":false,""bindings"":[{""command"":""tbBuild"",""keys"":""Ctrl+B""}]}," & _
+            "{""name"":""Mine"",""active"":false,""custom"":true,""bindings"":[{""command"":""tbRun"",""keys"":""F5""}]}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub KeymapSetActive_MakesExactlyTheGroupsGivenActive()
+        Kit.BeginPreferences
+        Request "keymap.setActive", "{""groups"":[""Mine""]}"
+        Assert.Strict.AreEqual "active Mine", Kit.PreferencesFake.TakeLog()
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsFalse Kit.PreferencesFake.GroupOf("Default").Active
+        Request "keymap.setActive", "{""groups"":[""Mine"",""Nope""]}", 2
+        Assert.Strict.AreEqual """noSuchElement""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual "{""group"":""Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "keymap.setActive", "{""groups"":""Mine""}", 3
+        Assert.Strict.AreEqual """groups""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub KeymapBind_BindsInACustomGroupAndKeysEmptyUnbinds()
+        Kit.BeginPreferences
+        Request "keymap.bind", "{""group"":""Mine"",""command"":""tbBuild"",""keys"":""ctrl+shift+b""}"
+        Assert.Strict.AreEqual "bind Mine tbBuild ctrl+shift+b", Kit.PreferencesFake.TakeLog()
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "keymap.bind", "{""group"":""Mine"",""command"":""tbRun"",""keys"":""""}", 2
+        Later 100
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual 1&, Kit.PreferencesFake.GroupOf("Mine").Bindings.Count
+    End Sub
+
+    [TestCase]
+    Public Sub KeymapBind_ChecksTheGroupAndTheCommand()
+        Kit.BeginPreferences
+        Request "keymap.bind", "{""group"":""Default"",""command"":""tbRun"",""keys"":""F6""}"
+        Assert.Strict.AreEqual """refused""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Request "keymap.bind", "{""group"":""Nope"",""command"":""tbRun"",""keys"":""F6""}", 2
+        Assert.Strict.AreEqual "{""group"":""Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "keymap.bind", "{""group"":""Mine"",""command"":""tbNothing"",""keys"":""F6""}", 3
+        Assert.Strict.AreEqual """unknownCommand""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual "{""id"":""tbNothing""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "keymap.bind", "{""group"":""Mine"",""command"":""tbRun""}", 4
+        Assert.Strict.AreEqual """keys""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.PreferencesFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub ThemeGetAndList_AnswerTheThemeItsColoursAndEveryTheme()
+        Kit.BeginPreferences
+        Request "theme.get"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""name"":""Dark"",""group"":""dark"",""colours"":{""panelBack"":""#1e1e1e""}}}", Kit.Sink.LastLine
+        Request "theme.list", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""themes"":[" & _
+            "{""name"":""Dark"",""group"":""dark"",""custom"":false}," & _
+            "{""name"":""Light"",""group"":""light"",""custom"":false}," & _
+            "{""name"":""Ocean"",""group"":""dark"",""custom"":true}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub ThemeSet_IsAnsweredOnceShownAndStillAndRaisesThemeChanged()
+        Kit.BeginPreferences
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""theme.changed""]}}"
+        Kit.PreferencesFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "theme.set", "{""name"":""Light""}"
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.PreferencesFake.ApplyPending
+        Assert.Strict.AreEqual "{""name"":""Light"",""group"":""light""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "theme.set", "{""name"":""Ocean""}", 2
+        Kit.PreferencesFake.ApplyPending
+        Assert.Strict.AreEqual "{""name"":""Ocean"",""group"":""dark""}", Kit.Field(Kit.Sink.LastLine, "params")
+        Later 100
+        Request "theme.set", "{""name"":""Nope""}", 3
+        Assert.Strict.AreEqual "{""name"":""Nope""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Request "theme.set", "{}", 4
+        Assert.Strict.AreEqual """name""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Changed_SendsNothingWhenNothingDiffers()
+        Kit.BeginPreferences
+        Kit.Send "{""id"":9,""method"":""subscribe"",""params"":{""events"":[""options.changed"",""theme.changed""]}}"
+        Dim n As Long = Kit.Sink.Count
+        Kit.Server.Preferences.Changed
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Request "options.get"
+        Assert.Strict.AreEqual "0", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+End Module
