@@ -108,16 +108,61 @@
       ]
     },
     {
+      "name": "addin-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "mkdir",
+        "{jobdir}\\addins\\win32",
+        "{jobdir}\\addins\\win64",
+        "&&",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "test\\conformance\\addin\\ConformanceAddin",
+        "--arch",
+        "win32",
+        "--out",
+        "{jobdir}\\addins\\win32"
+      ]
+    },
+    {
+      "name": "addin-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "addin-32"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "test\\conformance\\addin\\ConformanceAddin",
+        "--arch",
+        "win64",
+        "--out",
+        "{jobdir}\\addins\\win64"
+      ]
+    },
+    {
       "name": "conformance-32",
       "plain": true,
       "cwd": "..",
       "after": [
-        "standin-32"
+        "standin-32",
+        "addin-32"
       ],
       "run": [
         "node",
         "test\\conformance\\run.mjs",
         "{jobdir}\\standin\\Standin_win32.exe",
+        "--addins",
+        "{jobdir}\\addins",
         "--files",
         "{suite}"
       ]
@@ -127,13 +172,16 @@
       "plain": true,
       "cwd": "..",
       "after": [
-        "standin-64"
+        "standin-64",
+        "addin-64"
       ],
       "run": [
         "node",
         "test\\conformance\\run.mjs",
         "{jobdir}\\standin\\Standin_win64.exe",
         "[\"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\", \"{{project}}\"]",
+        "--addins",
+        "{jobdir}\\addins",
         "--files",
         "{suite}"
       ]

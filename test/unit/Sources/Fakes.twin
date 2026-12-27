@@ -3088,6 +3088,8 @@ Class FakeTestHooks
     Public HeldStage As String
     Public Endpoints As New Collection
     Public WithheldNames As String
+    ' RequestPackageList's refusal: "" makes the request.
+    Public PackageRefusal As String
     Private mPending As New Collection
     Private mNext As Long
 
@@ -3163,6 +3165,18 @@ Class FakeTestHooks
 
     Private Function IaTestModel_CompilerEndpoints() As Collection
         Return Endpoints
+    End Function
+
+    Private Function IaTestModel_RequestPackageList(ByRef url As String) As String
+        Log.Add "packages"
+        If Len(PackageRefusal) > 0 Then Return PackageRefusal
+        url = "https://packages.example/list"
+        Return ""
+    End Function
+
+    Private Function IaTestModel_OpenLink(ByVal url As String) As String
+        Log.Add "link " & url
+        Return ""
     End Function
 
     Private Function IaDialogModel_Dialogs() As Collection

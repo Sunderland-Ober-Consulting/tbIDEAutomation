@@ -1,0 +1,79 @@
+// An add-in's keyboard shortcut (SPEC.md sections 1, 5.3 and 5.9, and section 11's input item): an
+// IDE started with --addins <dir> loads the suite's add-in (addin/ConformanceAddin, which the
+// conformance job builds into <dir>\win32 and <dir>\win64; run.mjs --addins gives the folder as
+// TBIA_ADDINS), and once the fixture project has loaded, a key pair pressed with input.key fires the
+// shortcut the add-in registered: Shift+F1 prints "[ConformanceAddin] fired {shift}f1" to the
+// Debug Console. The case skips without TBIA_ADDINS, and when the IDE lists no add-in in
+// compiler.get once its compiler is idle (the stand-in loads none: an add-in needs the IDE's host).
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { stageProject, loadedProject } from "./lib/project.mjs";
+
+const ADDINS = process.env.TBIA_ADDINS;
+const NAME = "ConformanceAddin";
+const COMPILE_MS = 60000;
+
+let stage = null;
+let run = null;
+let failed = null;
+
+before(async () => {
+  if (!ADDINS) return;
+  stage = stageProject();
+  try {
+    run = await readyIde({}, { project: stage.open, addins: ADDINS });
+    if (!lacks(run.hello, "project.get").length) await loadedProject(run.c);
+  } catch (e) {
+    failed = await setUpFailed(e, run);
+  }
+});
+
+after(async () => {
+  run?.c.close();
+  await stopIde(run?.ide);
+  stage?.remove();
+});
+
+// The add-in as compiler.get lists it, once the compiler is idle; null when it lists none.
+async function listedAddin(c) {
+  const idle = await c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
+  assert.equal(idle.result?.idle, true, `wait.idle for the compiler: ${JSON.stringify(idle)}`);
+  const g = await c.request("compiler.get", {});
+  assert.ok(g.result, `compiler.get: ${JSON.stringify(g)}`);
+  const all = g.result.addins ?? [];
+  if (!all.length) return null;
+  const mine = all.find((a) => a.name === NAME || /conformanceaddin/i.test(a.file ?? ""));
+  assert.ok(mine, `compiler.get lists add-ins, but not ${NAME}: ${JSON.stringify(all)}`);
+  return mine;
+}
+
+// The first console line after line id `since` that holds `text`, within `timeout`.
+async function consoleLine(c, since, text, timeout) {
+  const r = await c.request("console.wait", { since, pattern: text, timeout }, { timeout: timeout + 5000 });
+  assert.ok(r.result, `console.wait: ${JSON.stringify(r)}`);
+  assert.ok(r.result.line, `no console line holding ${JSON.stringify(text)} within ${timeout} ms`);
+  return r.result.line;
+}
+
+test("a key pair fires the shortcut an add-in loaded from --addins registered", { timeout: 300000 }, async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  if (skipsFor(t, run?.hello, failed, "project.get", "compiler.get", "console.lines", "console.wait", "input.key")) return;
+  const { c } = run;
+  const addin = await listedAddin(c);
+  if (!addin) {
+    t.skip("the IDE loaded no add-in from --addins");
+    return;
+  }
+  assert.equal(addin.loaded, true, `the add-in did not load: ${JSON.stringify(addin)}`);
+  await consoleLine(c, 0, `[${NAME}] registered`, COMPILE_MS);
+  const last = (await c.request("console.lines", {})).result.last;
+  const r = await c.request("input.key", { action: "press", key: "F1", code: "F1", modifiers: { shift: true } }, { timeout: 15000 });
+  assert.deepEqual(r.result, {}, `input.key: ${JSON.stringify(r)}`);
+  const line = await consoleLine(c, last, `[${NAME}] fired {shift}f1`, 15000);
+  assert.ok(line.text.includes("fired {shift}f1"), JSON.stringify(line));
+});

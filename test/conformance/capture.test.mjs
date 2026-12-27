@@ -3,14 +3,19 @@
 // background, with its bounds snapped outward to whole pixels; two captures of a still state are
 // identical (section 11, determinism); capture.text's runs; capture.vector's SVG is the bounds'
 // size, has no script, foreignObject or external reference, and holds capture.text's runs as text
-// (section 11, capture); a forbidden word drawn fails the capture with forbidden and no picture;
-// and the params' errors. An IDE that does not list what a case needs skips it.
+// (section 11, capture); the SVG at scale 1, drawn at scale 2, and the PNG at scale 2 agree to a
+// loose bar (section 11, capture: a rough check until there is a judge, through the documentation
+// repository's svgshot comparison, in headless Chromium); a forbidden word drawn fails the capture
+// with forbidden and no picture; and the params' errors. An IDE that does not list what a case
+// needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 import { readPng } from "./lib/png.mjs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const CAPTURE_MS = 30000;
 const WINDOW = { target: { window: true } };
@@ -60,6 +65,11 @@ function pictureOf(result) {
   assert.equal(png.height, Math.round(result.bounds.h * result.scale));
   return png;
 }
+
+// The share of the picture's pixels, in percent, that may differ by 32 levels or more (with the
+// one-pixel tolerance of svgshot's diffSvg) between the SVG and the PNG: loose, since a text run
+// may be drawn otherwise in the two (glyphs against the stand-in's boxes, other hinting).
+const SVG_PCT32 = 10;
 
 const escapeXml = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
@@ -188,3 +198,30 @@ test("a transparent background without capture.alpha is unsupported", async (t) 
   assert.equal(r.error?.code, "unsupported", JSON.stringify(r));
 });
 
+
+test("the SVG at scale 1 and the PNG at scale 2 agree to a loose bar", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "capture.vector", "capture.raster")) return;
+  const lib = (...p) => pathToFileURL(path.join(process.env.TB_DOCS, "scripts", ...p)).href;
+  const { withBrowser } = await import(lib("lib", "browser.mjs"));
+  const { diffSvg } = await import(lib("svgshot", "diff.mjs"));
+  await still(run.c);
+  const v = await capture(run.c, "capture.vector", WINDOW);
+  const r = await capture(run.c, "capture.raster", { ...WINDOW, scale: 2 });
+  assert.deepEqual(r.bounds, v.bounds, "the two captures are of other bounds");
+  const png = Buffer.from(r.png, "base64");
+  let stats;
+  try {
+    stats = await withBrowser(async (browser) => {
+      const page = await browser.newPage();
+      return (await diffSvg(page, v.svg, png, { scale: 2 })).stats;
+    });
+  } catch (e) {
+    if (/browser|executable|chrom/i.test(String(e?.message))) {
+      t.skip(`no headless browser to draw the SVG: ${e.message}`);
+      return;
+    }
+    throw e;
+  }
+  assert.deepEqual(stats.size, [Math.round(v.bounds.w * 2), Math.round(v.bounds.h * 2)], JSON.stringify(stats));
+  assert.ok(stats.pct32 <= SVG_PCT32, `${stats.pct32}% of the pixels differ by 32 levels or more: ${JSON.stringify(stats)}`);
+});

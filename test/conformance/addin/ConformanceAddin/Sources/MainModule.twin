@@ -1,0 +1,33 @@
+' The conformance suite's add-in (addin.test.mjs): once a project has loaded it registers one
+' keyboard shortcut, Shift+F1, and prints "[ConformanceAddin] registered" to the Debug Console;
+' the shortcut prints "[ConformanceAddin] fired {shift}f1". Shift+F1 is a key string that fires
+' (an add-in's shortcut with {CTRL} or {ALT} does not: twinbasic/twinbasic#2445).
+Module MainModule
+    [DllExport]
+    Public Function tbCreateCompilerAddin(ByVal Host As Host) As AddIn
+        Return New ShortcutAddin(Host)
+    End Function
+End Module
+
+' Not "ConformanceAddin": a class named after its own project is TB5139.
+Private Class ShortcutAddin
+    Implements AddIn
+    Private WithEvents Host As Host
+
+    Public Sub New(ByVal Host As Host)
+        Set Me.Host = Host
+    End Sub
+
+    Private Property Get AddIn_Name() As String
+        Return "ConformanceAddin"
+    End Property
+
+    Private Sub Host_OnProjectLoaded()
+        Host.KeyboardShortcuts.Add "{shift}f1", AddressOf ShiftF1
+        Host.DebugConsole.PrintText "[ConformanceAddin] registered"
+    End Sub
+
+    Private Sub ShiftF1()
+        Host.DebugConsole.PrintText "[ConformanceAddin] fired {shift}f1"
+    End Sub
+End Class

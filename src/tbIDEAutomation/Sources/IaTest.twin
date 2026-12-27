@@ -36,6 +36,9 @@
 '   test.releaseResponses   {released}: how many held answers went to the IDE. The holds not used
 '                           are forgotten.
 '   test.compilerEndpoints  {channels}, in the backend's order; none when no compiler is connected.
+'   test.requestPackageList {url}, the URL the backend asked for; refused with its reason.
+'   test.openLink           url a string beginning http:// or https://, case ignored. {}; refused
+'                           with the backend's reason.
 
 ' A channel of the compiler (SPEC.md section 5.17, test.compilerEndpoints).
 [COMCreatable(False)]
@@ -87,6 +90,20 @@ Class IaTestModel
     ' no compiler is connected.
     Public Function CompilerEndpoints() As Collection
     End Function
+
+    ' Asks the package server for its list of packages, as the IDE's package manager does, through
+    ' the network setting (IaServer.Config.Text("network")): under "record" the request fails and
+    ' the backend emits network.requested {url, method} before it returns; under "off" it fails;
+    ' under "on" it is sent. Returns "" with url set to the URL asked for, once the request has
+    ' been made; or why the IDE cannot make it.
+    Public Function RequestPackageList(ByRef url As String) As String
+    End Function
+
+    ' Opens the link, an http: or https: URL, as the IDE opens a link of its own, through the shell
+    ' setting: under "intercept" nothing runs and the backend emits shell.requested {url} before it
+    ' returns; under "run" the system opens it. Returns "" once done, or why the IDE cannot.
+    Public Function OpenLink(ByVal url As String) As String
+    End Function
 End Class
 
 ' The test requests. The actions that change the UI wait for it to be still, one at a time, as
@@ -122,7 +139,7 @@ Class IaTests
         Dim r As String
         If Not mModel Is Nothing Then
             r = "test.showNotification test.setRecentlyClosedTabs test.killCompiler test.holdStage " & _
-                "test.releaseStage test.compilerEndpoints"
+                "test.releaseStage test.compilerEndpoints test.requestPackageList test.openLink"
         End If
         If Not mLink Is Nothing Then
             If Len(r) > 0 Then r = r & " "
@@ -203,6 +220,29 @@ Class IaTests
                 Set r = IaJson.NewObject()
                 r.SetMember "channels", a
                 c.Respond r
+            Case "test.requestPackageList"
+                Dim url As String
+                why = mModel.RequestPackageList(url)
+                If Len(why) > 0 Then
+                    c.Fail IaWire.ErrRefused, why
+                    Exit Sub
+                End If
+                Set r = IaJson.NewObject()
+                r.SetMember "url", IaJson.NewString(url)
+                c.Respond r
+            Case "test.openLink"
+                Dim link As String
+                If Not IaParams.ReadString(c, c.Params, "url", "url", True, True, link) Then Exit Sub
+                If LCase$(Left$(link, 7)) <> "http://" And LCase$(Left$(link, 8)) <> "https://" Then
+                    IaParams.Invalid c, "url", "url must be an http: or https: URL"
+                    Exit Sub
+                End If
+                why = mModel.OpenLink(link)
+                If Len(why) > 0 Then
+                    c.Fail IaWire.ErrRefused, why
+                    Exit Sub
+                End If
+                c.Respond
             Case "test.holdResponse"
                 Dim channelName As String
                 If Not IaParams.ReadChoice(c, c.Params, "channel", "channel", True, _

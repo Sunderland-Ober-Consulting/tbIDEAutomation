@@ -26,7 +26,7 @@ Module TestTests
     Public Sub Capabilities_AModelAddsTheHooksAndALinkTheHolds()
         Kit.BeginTest
         Dim c As String = Caps()
-        Assert.Strict.IsTrue InStr(c, """test.showNotification"",""test.setRecentlyClosedTabs"",""test.killCompiler"",""test.holdStage"",""test.releaseStage"",""test.compilerEndpoints""") > 0, c
+        Assert.Strict.IsTrue InStr(c, """test.showNotification"",""test.setRecentlyClosedTabs"",""test.killCompiler"",""test.holdStage"",""test.releaseStage"",""test.compilerEndpoints"",""test.requestPackageList"",""test.openLink""") > 0, c
         Assert.Strict.AreEqual 0&, InStr(c, "test.holdResponse")
         Kit.BeginTest False, True
         c = Caps()
@@ -170,6 +170,32 @@ Module TestTests
         Request "test.compilerEndpoints", "{}", 2
         Assert.Strict.AreEqual "{""id"":2,""result"":{""channels"":[{""name"":""root"",""url"":""ws://127.0.0.1:5000/"",""key"":""k1""}," & _
             "{""name"":""fs"",""url"":""ws://127.0.0.1:5001/""}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub RequestPackageList_AnswersTheUrlOrTheRefusal()
+        Kit.BeginTest
+        Request "test.requestPackageList"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""url"":""https://packages.example/list""}}", Kit.Sink.LastLine
+        Kit.TestFake.PackageRefusal = "no package server"
+        Request "test.requestPackageList", "{}", 2
+        Assert.Strict.AreEqual """refused""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual "packages" & vbLf & "packages", Kit.TestFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub OpenLink_TakesHttpAndHttpsUrlsOnly()
+        Kit.BeginTest
+        Request "test.openLink"
+        Assert.Strict.AreEqual """url""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "test.openLink", "{""url"":""file:///C:/x.txt""}", 2
+        Assert.Strict.AreEqual """url""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "test.openLink", "{""url"":""calc.exe""}", 3
+        Assert.Strict.AreEqual """url""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Assert.Strict.AreEqual "", Kit.TestFake.TakeLog()
+        Request "test.openLink", "{""url"":""HTTPS://example.org/a""}", 4
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "link HTTPS://example.org/a", Kit.TestFake.TakeLog()
     End Sub
 
     [TestCase]

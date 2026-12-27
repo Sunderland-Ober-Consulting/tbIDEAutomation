@@ -1,8 +1,10 @@
 // Isolation (SPEC.md sections 3.2 and 3.3, and section 11's isolation item): with a registry tree
 // given at configure, a setting the IDE saves (an option options.set changes, which the IDE keeps
 // with SaveSetting under twinBASIC_IDE) is raised as registry.changed and shows in registry.read,
-// and the real registry's twinBASIC_IDE key is the same after it as before. An IDE that does not
-// list what the case needs skips it.
+// and the real registry's twinBASIC_IDE key is the same after it as before. Under network "record"
+// a package-server request the IDE makes (test.requestPackageList) is network.requested, and
+// under shell "intercept" a link it opens (test.openLink) is shell.requested. An IDE that does not
+// list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -25,7 +27,11 @@ function realKey() {
 before(async () => {
   realBefore = realKey();
   try {
-    run = await readyIde((hello) => (lacks(hello, "registry").length ? {} : { registry: { tree: {} } }));
+    run = await readyIde((hello) => ({
+      network: "record",
+      shell: "intercept",
+      ...(lacks(hello, "registry").length ? {} : { registry: { tree: {} } }),
+    }));
   } catch (e) {
     failed = await setUpFailed(e, run);
   }
@@ -38,6 +44,10 @@ after(async () => {
 
 function skipUnless(t, ...names) {
   return skipsFor(t, run?.hello, failed, "registry", "registry.read", "registry.changed", ...names);
+}
+
+function skipUnlessHooks(t, ...names) {
+  return skipsFor(t, run?.hello, failed, ...names);
 }
 
 // A value of the option that is not its current one: the other boolean, the next enum member, the
@@ -75,4 +85,35 @@ test("a setting the IDE saves is registry.changed and shows in registry.read, an
   assert.ok(names.includes(p.name.toLowerCase()), `the value is not in its key: ${JSON.stringify(keyRead.result.tree)}`);
   assert.deepEqual((await c.request("options.reset", {}, { timeout: 30000 })).result, {}, "options.reset");
   assert.equal(realKey(), realBefore, `the real registry's ${REAL_KEY} changed`);
+});
+
+test("under network \"record\" the IDE's package-server request is network.requested", { timeout: 60000 }, async (t) => {
+  if (skipUnlessHooks(t, "test.requestPackageList", "network.requested")) return;
+  const { c } = run;
+  assert.deepEqual((await c.request("subscribe", { events: ["network.requested"] })).result, {});
+  const r = await c.request("test.requestPackageList", {}, { timeout: 30000 });
+  assert.equal(typeof r.result?.url, "string", `test.requestPackageList: ${JSON.stringify(r)}`);
+  assert.match(r.result.url, /^https?:\/\//i, JSON.stringify(r));
+  const e = c.log.find((m) => m.event === "network.requested" && m.params.url === r.result.url);
+  assert.ok(e, `no network.requested for ${r.result.url} before the answer: ${JSON.stringify(c.log.filter((m) => m.event === "network.requested"))}`);
+  assert.equal(typeof e.params.method, "string", JSON.stringify(e));
+  assert.ok(c.log.indexOf(e) < c.log.indexOf(r), "network.requested came after the answer");
+});
+
+test("under shell \"intercept\" a link the IDE opens is shell.requested, and only an http or https link is taken", { timeout: 60000 }, async (t) => {
+  if (skipUnlessHooks(t, "test.openLink", "shell.requested")) return;
+  const { c } = run;
+  assert.deepEqual((await c.request("subscribe", { events: ["shell.requested"] })).result, {});
+  for (const url of ["file:///C:/Windows/notepad.exe", "notepad.exe", ""]) {
+    const bad = await c.request("test.openLink", { url });
+    assert.equal(bad.error?.code, "invalidParams", `${JSON.stringify(url)}: ${JSON.stringify(bad)}`);
+    assert.equal(bad.error.data?.member, "url", JSON.stringify(bad));
+  }
+  const url = "https://example.invalid/tbia-conformance";
+  const r = await c.request("test.openLink", { url }, { timeout: 30000 });
+  assert.deepEqual(r.result, {}, `test.openLink: ${JSON.stringify(r)}`);
+  const e = c.log.find((m) => m.event === "shell.requested");
+  assert.ok(e, "no shell.requested before the answer");
+  assert.equal(e.params.url, url, JSON.stringify(e));
+  assert.ok(c.log.indexOf(e) < c.log.indexOf(r), "shell.requested came after the answer");
 });

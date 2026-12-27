@@ -1,13 +1,15 @@
 // Runs the conformance suite against one IDE:
 //
-//   node test/conformance/run.mjs <exe> [<args as JSON>] [--project-file <file>] [--files <names>]
+//   node test/conformance/run.mjs <exe> [<args as JSON>] [--project-file <file>] [--addins <dir>] [--files <names>]
 //
 // <exe> is the IDE under test; <args>, an array holding {pipe} and {profile}, its command line, by
 // default SPEC.md section 1's. A case that opens a project on the command line puts it where <args>
 // holds {project}, and before every argument when <args> holds none. The cases of sections 5.7 and 5.8 give the IDE the fixture project as
 // a folder (fixture/ConformanceDemo); --project-file gives it that project packed into <file>
 // instead (the conformance job packs one with tblaunch pack), for an IDE that opens only a packed
-// project. --files runs only the files named, comma-separated, each a file's name without
+// project. --addins names a folder whose win32\ and win64\ subfolders hold the suite's add-in
+// (addin/ConformanceAddin, which the conformance job builds), given to the IDE that addin.test.mjs
+// starts as --addins <dir> (SPEC.md section 1); without it that file's case skips. --files runs only the files named, comma-separated, each a file's name without
 // ".test.mjs" (preferences, lifecycle); an empty list runs them all, as leaving it out does
 // (tools/affected.mjs gives it). TB_DOCS names the documentation repository's checkout, whose
 // scripts/lib/tb-ide.mjs starts the IDE on a private desktop leased from tbbroker. The cases run one
@@ -20,7 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const words = process.argv.slice(2);
-const usage = "usage: node test/conformance/run.mjs <exe> [<args as JSON>] [--project-file <file>] [--files <names>]";
+const usage = "usage: node test/conformance/run.mjs <exe> [<args as JSON>] [--project-file <file>] [--addins <dir>] [--files <names>]";
 // the value of an option, taken out of the words; undefined when it is not given
 function option(name) {
   const at = words.indexOf(name);
@@ -34,9 +36,10 @@ function option(name) {
   return value;
 }
 const projectFile = option("--project-file");
+const addins = option("--addins");
 const only = (option("--files") ?? "").split(",").map((n) => n.trim()).filter(Boolean);
 const [exe, args] = words;
-if (!exe || projectFile === "") {
+if (!exe || projectFile === "" || addins === "") {
   console.error(usage);
   process.exit(2);
 }
@@ -58,6 +61,7 @@ const r = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...file
     ...process.env,
     TBIA_IDE: JSON.stringify(spec),
     ...(projectFile ? { TBIA_PROJECT_FILE: path.resolve(projectFile) } : {}),
+    ...(addins ? { TBIA_ADDINS: path.resolve(addins) } : {}),
   },
 });
 process.exit(r.status ?? 1);

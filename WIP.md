@@ -57,7 +57,8 @@ to the page; none of that survives the move. This repository holds:
   shows: lifecycle, framing, subscriptions, waits and time limits, the private clipboard, the
   registry tree, the options, keymap and theme, the designer, substitutions, the test hooks, the embedded browsers, the
   modal states (the IDE's own save prompt and a native picker), input (the Build button, a context
-  menu), isolation (a saved setting in the registry tree), and the project, explorer, editor, language service, problems, compiler, build
+  menu, an add-in's shortcut), isolation (a saved setting in the registry tree, and the test hooks'
+  package-server request and link), and the project, explorer, editor, language service, problems, compiler, build
   and console over the fixture project `fixture/ConformanceDemo` (an unpacked project folder, copied into the temp
   folder and given on the command line or to `project.open`), each skipped when the IDE does not list what it needs.
   The protocol's names come from `IaCatalogue.twin` and SPEC.md section 10 (`lib/catalogue.mjs`).
@@ -184,8 +185,11 @@ documentation repository's `ide-automation` branch, where the design was done.
   Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
   tbLauncher's notes count a load failure: `tools/run-tests.mjs` runs the unit tests and runs such
   a case again, up to twice, with `--only`. Any other failure is not run again.
-- **`jobs/conformance.job.json`** builds tblaunch and the stand-in on win32 and win64
-  (`tblaunch build test\standin --out`), and runs the conformance suite against each.
+- **`jobs/conformance.job.json`** builds tblaunch, the stand-in and the suite's add-in
+  (`test/conformance/addin/ConformanceAddin`) on win32 and win64 (`tblaunch build ... --out`),
+  and runs the conformance suite against each, with the add-in's folder as `run.mjs --addins`.
+  The stand-in loads no add-in, so the add-in's case skips there. The SVG case draws the SVG with
+  the documentation repository's `scripts/svgshot/diff.mjs`, in its headless Chromium.
   Its `suite` parameter, comma-separated file names without `.test.mjs`, narrows the suite;
   empty is every file.
 - **`jobs/tblaunch.job.json`** runs the conformance suite against an installed tblaunch's

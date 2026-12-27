@@ -230,6 +230,9 @@ Class StandinBackend
         ' its screen's elements go, and its menus open and close (Screen.twin)
         a.AddItem IaJson.NewString("element.destroyed")
         a.AddItem IaJson.NewString("menu.changed")
+        ' the test hooks' request and link, under network "record" and shell "intercept" (Hooks.twin)
+        a.AddItem IaJson.NewString("network.requested")
+        a.AddItem IaJson.NewString("shell.requested")
         Return a
     End Function
 
@@ -351,6 +354,14 @@ Class StandinBackend
 
     Private Function IaTestModel_CompilerEndpoints() As Collection
         Return New Collection
+    End Function
+
+    Private Function IaTestModel_RequestPackageList(ByRef url As String) As String
+        Return Hooks.RequestPackageList(url)
+    End Function
+
+    Private Function IaTestModel_OpenLink(ByVal url As String) As String
+        Return Hooks.OpenLink(url)
     End Function
 
     Private Function IaDialogModel_Dialogs() As Collection

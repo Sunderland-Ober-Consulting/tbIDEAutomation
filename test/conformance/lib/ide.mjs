@@ -3,6 +3,7 @@
 // defaults to SPEC.md section 1's options, ["--automation", "{pipe}", "--profile", "{profile}"].
 // The project a case opens on the command line goes where args holds {project}, or before every
 // argument when args holds none; an argument holding {project} is left out when no project is given.
+// An IDE started with `addins` is given --addins <dir> after every argument (SPEC.md section 1).
 // The documentation repository's scripts/lib/tb-ide.mjs leases the desktop and starts the program
 // (TB_DOCS names its checkout), so the IDE never runs on the user's desktop.
 
@@ -30,7 +31,7 @@ export const newPipeName = () => `tbia-${process.pid}-${randomBytes(4).toString(
 
 // Starts the IDE under test; answers {pid, desktop, pipe, profile, exited, finished}. `exited`
 // gives its exit code; `finished` that and the boxes the desktop's launcher closed.
-export async function startIde({ pipe = newPipeName(), project } = {}) {
+export async function startIde({ pipe = newPipeName(), project, addins } = {}) {
   const spec = ideSpec();
   const profile = mkdtempSync(path.join(tmpdir(), "tbia-profile-"));
   const placed = spec.args.some((a) => a.includes("{project}"));
@@ -38,6 +39,7 @@ export async function startIde({ pipe = newPipeName(), project } = {}) {
     .filter((a) => project || !a.includes("{project}"))
     .map((a) => a.replaceAll("{pipe}", pipe).replaceAll("{profile}", profile).replaceAll("{project}", project));
   if (project && !placed) args.unshift(project);
+  if (addins) args.push("--addins", addins);
   const run = await launchOnDesktop({ exe: spec.exe, args, tag: "tbia-conformance", dialogs: "close" });
   return { pid: run.pid, desktop: run.desktop, pipe, profile, exited: run.exited, finished: run.finished };
 }

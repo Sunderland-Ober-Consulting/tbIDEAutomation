@@ -64,6 +64,7 @@ Module IaCatalogue
         r = r & "capture.text capture.window web.frames web.devtools web.subscribe web.navigate "
         r = r & "test.showNotification test.setRecentlyClosedTabs test.killCompiler "
         r = r & "test.holdStage test.releaseStage test.holdResponse test.releaseResponses "
+        r = r & "test.requestPackageList test.openLink "
         Dim a As String
         a = a & "ide.setZoom window.setClientSize window.setState element.scrollIntoView "
         a = a & "element.click element.hover input.pointer input.drag input.key input.text "
@@ -86,6 +87,7 @@ Module IaCatalogue
         a = a & "theme.set capture.raster capture.vector capture.window web.navigate "
         a = a & "test.showNotification test.setRecentlyClosedTabs test.killCompiler "
         a = a & "test.holdStage test.releaseStage test.holdResponse test.releaseResponses "
+        a = a & "test.requestPackageList test.openLink "
         Dim e As String
         e = e & "hello ready exiting compiler.crashed compiler.restarted compiler.safeMode "
         e = e & "ide.internalError ide.log ide.exitRequested window.titleChanged "

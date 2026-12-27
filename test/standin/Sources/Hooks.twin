@@ -8,6 +8,12 @@
 ' stages: loadProject, before an open reads the project, so that project.open waits; and
 ' startCompiler, at compiler.restart, so that compiler.get says "starting" and the restart waits.
 ' It passes the other stages only at start-up, which has passed once a client can ask.
+'
+' The stand-in has no network and opens nothing. test.requestPackageList asks PackageListUrl:
+' under network "record" it raises network.requested and the request fails, under "off" it fails,
+' and under "on" it is refused, since there is no network to send it on. test.openLink under shell
+' "intercept" raises shell.requested; under "run" it is refused, so that a test never opens a
+' browser.
 
 [COMCreatable(False)]
 Class StandinHooks
@@ -60,6 +66,32 @@ Class StandinHooks
             mNotes(i).Bounds.SetTo 550, 530 - 70 * (i - 1), 240, 60
         Next
     End Sub
+
+    ' ---- the network and the shell -------------------------------------------------------------
+
+    Private Const PackageListUrl As String = "https://packages.twinbasic.invalid/packages.json"
+
+    Public Function RequestPackageList(ByRef url As String) As String
+        Select Case Server.Config.Text("network")
+            Case "record"
+                Dim p As IaValue = IaJson.NewObject()
+                p.SetMember "url", IaJson.NewString(PackageListUrl)
+                p.SetMember "method", IaJson.NewString("GET")
+                Server.Emit "network.requested", p
+            Case "on"
+                Return "the stand-in has no network to send the request on"
+        End Select
+        url = PackageListUrl
+        Return ""
+    End Function
+
+    Public Function OpenLink(ByVal url As String) As String
+        If Server.Config.Text("shell") <> "intercept" Then Return "the stand-in opens no link: it runs nothing"
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "url", IaJson.NewString(url)
+        Server.Emit "shell.requested", p
+        Return ""
+    End Function
 
     ' ---- stages -------------------------------------------------------------------------------
 

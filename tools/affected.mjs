@@ -213,6 +213,7 @@ function place(p) {
     const users = suiteFiles.filter((n) => text(path.join(suiteDir, n)).includes(`lib/${m[1]}.mjs`)).map((n) => n.replace(".test.mjs", ""));
     return suite(users, ["64"], `${p}: suite ${users.join(", ")}`);
   }
+  if (p.startsWith("test/conformance/addin/")) return suite(["addin"], ["32", "64"], `${p}: the suite's add-in, built for both arches`);
   if (p.startsWith("test/conformance/fixture/"))
     return suite(projectUsers(), ["64"], `${p}: the files that open the project, ${projectUsers().join(", ")}`);
   if ((m = /^test\/unit\/Sources\/(\w+Tests)\.twin$/.exec(p))) {

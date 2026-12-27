@@ -35,6 +35,45 @@
   ],
   "processes": [
     {
+      "name": "addin-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "cmd",
+        "/c",
+        "mkdir",
+        "{jobdir}\\addins\\win32",
+        "{jobdir}\\addins\\win64",
+        "&&",
+        "{tblaunch}\\tblaunch.exe",
+        "build",
+        "test\\conformance\\addin\\ConformanceAddin",
+        "--arch",
+        "win32",
+        "--out",
+        "{jobdir}\\addins\\win32"
+      ]
+    },
+    {
+      "name": "addin-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "addin-32"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{tblaunch}\\tblaunch.exe",
+        "build",
+        "test\\conformance\\addin\\ConformanceAddin",
+        "--arch",
+        "win64",
+        "--out",
+        "{jobdir}\\addins\\win64"
+      ]
+    },
+    {
       "name": "conformance-32",
       "plain": true,
       "cwd": "..",
@@ -43,8 +82,13 @@
         "test\\conformance\\run.mjs",
         "{tblaunch}\\tblaunch.exe",
         "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--addins",
+        "{jobdir}\\addins",
         "--files",
         "{suite}"
+      ],
+      "after": [
+        "addin-32"
       ]
     },
     {
@@ -56,8 +100,13 @@
         "test\\conformance\\run.mjs",
         "{tblaunch}\\tblaunch64.exe",
         "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--addins",
+        "{jobdir}\\addins",
         "--files",
         "{suite}"
+      ],
+      "after": [
+        "addin-64"
       ]
     }
   ]

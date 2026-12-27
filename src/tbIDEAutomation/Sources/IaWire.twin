@@ -59,7 +59,7 @@ Module IaWire
     End Property
     [MustBeQualified]
     Public Property Get ProtocolMinor() As Long
-        Return 0
+        Return 1
     End Property
     ' SPEC.md, "Conventions": a request's timeout when it gives none.
     [MustBeQualified]

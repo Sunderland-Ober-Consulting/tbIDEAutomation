@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-27, protocol version 1.0; every owner decision taken.** A member
+**Status: draft 4, 2026-12-27, protocol version 1.1; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -141,7 +141,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 0}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 1}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -1033,6 +1033,8 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 | `test.holdResponse {channel, method, count?: int}` **A** | `{}`: the next `count` (default 1) answers of that method from the compiler are held before the IDE sees them, each raising `test.responseHeld {channel, id, method}` |
 | `test.releaseResponses {}` **A** | `{ released: int }`: the held answers are delivered in order |
 | `test.compilerEndpoints {}` **A** | `{ channels: {name, url, key?}[] }` |
+| `test.requestPackageList {}` **A** | `{ url }`: the IDE asks its package server for the list of packages, as its package manager does |
+| `test.openLink {url}` **A** | `{}`: the IDE opens the link as it opens a link of its own |
 
 | event | params |
 |---|---|
@@ -1064,6 +1066,16 @@ forgets the holds not used.
 
 `test.compilerEndpoints` lists the main compiler's channels, root first, and none while no
 compiler is connected; `key` is left out for a channel that has none.
+
+`test.requestPackageList` makes its request through the IDE's `network` setting (section 3.2):
+under `"record"` the request fails and `network.requested {url, method}` is raised before the
+answer; under `"off"` it fails; under `"on"` it is sent. It answers, with the URL asked for, once
+the request has been made, whatever its reply. `test.openLink` takes an `http:` or `https:` URL
+(any other `url` is `invalidParams`) and opens it through the IDE's `shell` setting: under
+`"intercept"` nothing runs and `shell.requested {url}` is raised before the answer; under `"run"`
+the system opens it. Either is `refused` with the IDE's reason when the IDE cannot do it. They
+exist so that a client can check `network` and `shell` (section 11) with a request and a link the
+IDE makes as its own, whatever else the IDE requests or opens.
 
 ## 6. Idle conditions
 
@@ -1225,8 +1237,9 @@ and asserts, among the rest:
 - input: a click on a covered element is `covered`; `element.click` on the Build button starts a
   build; a key pair fires an add-in shortcut; a right click opens a context menu read by
   `menu.items`;
-- isolation: with `network: "record"` a package-server request is `network.requested` and
-  nothing leaves; with `shell: "intercept"` a link is `shell.requested`; a `SaveIDESetting` the
+- isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is
+  `network.requested` and nothing leaves; with `shell: "intercept"` a link (`test.openLink`) is
+  `shell.requested`; a `SaveIDESetting` the
   IDE makes appears in `registry.read` and nowhere real;
 - capture: a `forbidden` word in the clip fails the capture; `capture.vector`'s text runs match
   `capture.text`'s; the SVG at scale 1 and the PNG at scale 2 agree to the judge's bar.
