@@ -1,0 +1,150 @@
+// The lifecycle (SPEC.md sections 1 and 3): hello first, configure first, ready after it, quit and
+// exiting, the client leaving, no client, a second client, and a pipe name in use. Each case starts
+// an IDE of its own.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
+import { connect, openPipe, pipePath } from "./lib/client.mjs";
+import { startIde, stopIde, exitCode, visibleWindows } from "./lib/ide.mjs";
+
+// The time an IDE has to send ready after configure, and to end after quit.
+const READY_MS = 60000;
+const END_MS = 30000;
+
+// An IDE, connected and configured, with ready read.
+async function readyIde(configure = {}) {
+  const ide = await startIde();
+  const c = await connect(ide.pipe);
+  await c.event("hello");
+  const r = await c.request("configure", configure);
+  assert.ok(r.result, JSON.stringify(r));
+  await c.event("ready", { timeout: READY_MS });
+  return { ide, c };
+}
+
+test("hello is the first line, and names the protocol, the IDE and what it serves", { timeout: 60000 }, async () => {
+  const ide = await startIde();
+  try {
+    const c = await connect(ide.pipe);
+    const h = await c.next();
+    assert.equal(h.event, "hello");
+    assert.equal(h.seq, 1);
+    assert.equal(h.params.protocol.major, 1);
+    assert.ok(Number.isInteger(h.params.protocol.minor));
+    assert.ok(Number.isInteger(h.params.ide.build));
+    assert.equal(typeof h.params.ide.version, "string");
+    assert.equal(typeof h.params.ide.product, "string");
+    assert.equal(h.params.pid, ide.pid);
+    assert.ok(["win32", "win64"].includes(h.params.arch));
+    for (const n of ["configure", "subscribe", "unsubscribe", "quit", "ide.get", "hello", "ready", "exiting"]) {
+      assert.ok(h.params.capabilities.includes(n), `capabilities lack ${n}`);
+    }
+    c.close();
+  } finally {
+    await stopIde(ide);
+  }
+});
+
+test("configure is the first request; no window exists until it is answered; ready follows", { timeout: 120000 }, async () => {
+  const ide = await startIde();
+  try {
+    const c = await connect(ide.pipe);
+    await c.event("hello");
+    const early = await c.request("ide.get");
+    assert.equal(early.error?.code, "refused", JSON.stringify(early));
+    assert.deepEqual(await visibleWindows(ide), []);
+    const r = await c.request("configure", { onDisconnect: "exit" });
+    assert.ok(Array.isArray(r.result?.applied), JSON.stringify(r));
+    const again = await c.request("configure", {});
+    assert.equal(again.error?.code, "refused", JSON.stringify(again));
+    const ready = await c.event("ready", { timeout: READY_MS });
+    assert.equal(ready.params.project, null);
+    for (const k of ["x", "y", "w", "h"]) assert.equal(typeof ready.params.window.bounds[k], "number");
+    assert.ok(Number.isInteger(ready.params.window.clientSize.w));
+    assert.ok(Number.isInteger(ready.params.window.clientSize.h));
+    assert.equal(typeof ready.params.window.scale, "number");
+    c.close();
+  } finally {
+    await stopIde(ide);
+  }
+});
+
+test("quit answers, exiting is the last line, and the IDE ends with the code asked", { timeout: 120000 }, async () => {
+  const { ide, c } = await readyIde();
+  try {
+    const r = await c.request("quit", { code: 7 });
+    assert.deepEqual(r.result, {});
+    const e = await c.event("exiting");
+    assert.deepEqual(e.params, { code: 7, why: "quit" });
+    assert.ok(await c.closes(END_MS), "the pipe did not close");
+    assert.equal(c.log.at(-1), e);
+    assert.equal(await exitCode(ide, END_MS), 7);
+    assert.deepEqual((await ide.finished).dialogs, [], "the IDE showed a box");
+  } finally {
+    await stopIde(ide);
+  }
+});
+
+test("the client leaving ends the IDE with exit code 1 under onDisconnect exit", { timeout: 120000 }, async () => {
+  const { ide, c } = await readyIde({ onDisconnect: "exit" });
+  try {
+    c.close();
+    assert.equal(await exitCode(ide, END_MS), 1);
+  } finally {
+    await stopIde(ide);
+  }
+});
+
+test("an IDE no client connects to ends with exit code 1 after 20 s", { timeout: 90000 }, async () => {
+  const ide = await startIde();
+  try {
+    const started = Date.now();
+    assert.equal(await exitCode(ide, 50000), 1);
+    assert.ok(Date.now() - started >= 15000, `it ended after ${Date.now() - started} ms`);
+  } finally {
+    await stopIde(ide);
+  }
+});
+
+test("a second client is refused while one is connected", { timeout: 120000 }, async () => {
+  const { ide, c } = await readyIde();
+  let second = null;
+  try {
+    const attempt = openPipe(pipePath(ide.pipe)).then(
+      (sock) => (second = sock),
+      () => null,
+    );
+    const got = await Promise.race([attempt, sleep(2000).then(() => "waiting")]);
+    if (got && got !== "waiting") {
+      // connected after all: it must get nothing, hello included, and be closed
+      let data = "";
+      got.setEncoding("utf8");
+      got.on("data", (d) => (data += d));
+      await sleep(1000);
+      assert.equal(data, "", "a second client was given lines");
+    }
+    // the first client is served still
+    const r = await c.request("ide.get");
+    assert.ok(r.result, JSON.stringify(r));
+  } finally {
+    second?.destroy();
+    c.close();
+    await stopIde(ide);
+  }
+});
+
+test("a pipe name in use ends a second IDE with exit code 2", { timeout: 120000 }, async () => {
+  const first = await startIde();
+  let other = null;
+  try {
+    const c = await connect(first.pipe);
+    await c.event("hello");
+    other = await startIde({ pipe: first.pipe });
+    assert.equal(await exitCode(other, END_MS), 2);
+    c.close();
+  } finally {
+    await stopIde(other);
+    await stopIde(first);
+  }
+});

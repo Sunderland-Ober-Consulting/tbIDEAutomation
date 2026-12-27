@@ -1,0 +1,175 @@
+' A stand-in IDE over the library: the command line of SPEC.md section 1, the pipe, and a backend
+' that serves the lifecycle of section 3 alone. It has no window. The conformance suite
+' (test/conformance) runs against it to test itself, as it runs against an IDE.
+'
+'   Standin_<arch>.exe [<project>] --automation <pipe-name> --profile <dir>
+'
+' Exit codes as section 1 gives them: the code quit asks for; 1 when the client left or never
+' came; 2 for a bad command line or a pipe that could not be made. configure takes onDisconnect
+' "exit" and nothing else; ready follows its answer.
+
+Module Standin
+    Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
+
+    Public Sub Main()
+        Dim pipeName As String
+        Dim profile As String
+        Dim project As String
+        If Not ReadCommandLine(Command$, pipeName, profile, project) Then ExitProcess 2
+        Dim backend As New StandinBackend
+        backend.Project = project
+        Dim host As New IaPipeHost
+        Dim server As IaServer = New IaServer(backend, host)
+        Dim why As String
+        Dim inUse As Boolean
+        If Not host.Open(server, pipeName, why, inUse) Then ExitProcess 2
+        Dim state As IaPipeState
+        Do
+            state = host.Pump(50)
+            If backend.ReadyDue Then
+                backend.ReadyDue = False
+                server.SignalReady backend.ReadyParams()
+            End If
+        Loop Until state = iaPipeEnded Or state = iaPipeNoClient
+        host.Shutdown
+        If state = iaPipeNoClient Then ExitProcess 1
+        If backend.EndedCount = 0 Then ExitProcess 1
+        ExitProcess backend.EndedCode
+    End Sub
+
+    ' The options of section 1. False for an unknown option, a missing value, or a missing
+    ' --automation or --profile.
+    Private Function ReadCommandLine(ByVal text As String, ByRef pipeName As String, ByRef profile As String, ByRef project As String) As Boolean
+        Dim words As Collection = SplitWords(text)
+        Dim i As Long = 1
+        Dim w As String
+        Do While i <= words.Count
+            w = words(i)
+            Select Case w
+                Case "--automation", "--profile", "--addins"
+                    If i = words.Count Then Return False
+                    If w = "--automation" Then pipeName = words(i + 1)
+                    If w = "--profile" Then profile = words(i + 1)
+                    i = i + 2
+                Case Else
+                    If Left$(w, 2) = "--" Or Len(project) > 0 Then Return False
+                    project = w
+                    i = i + 1
+            End Select
+        Loop
+        Return Len(pipeName) > 0 And Len(profile) > 0
+    End Function
+
+    ' The words of a command line: white space separates them, and double quotes hold one together.
+    Private Function SplitWords(ByVal text As String) As Collection
+        Dim r As New Collection
+        Dim cur As String
+        Dim inQuote As Boolean
+        Dim have As Boolean
+        Dim i As Long
+        Dim ch As String
+        For i = 1 To Len(text)
+            ch = Mid$(text, i, 1)
+            If ch = """" Then
+                inQuote = Not inQuote
+                have = True
+            ElseIf (ch = " " Or ch = vbTab) And Not inQuote Then
+                If have Then r.Add cur
+                cur = ""
+                have = False
+            Else
+                cur = cur & ch
+                have = True
+            End If
+        Next
+        If have Then r.Add cur
+        Return r
+    End Function
+End Module
+
+' The lifecycle alone: hello's members, configure, and the end of the connection.
+Class StandinBackend
+    Implements IaIdeBackend
+
+    Private Declare PtrSafe Function GetCurrentProcessId Lib "kernel32" () As Long
+
+    Public Project As String
+    ' Set once configure has been answered: the main loop raises ready then.
+    Public ReadyDue As Boolean
+    Public EndedCount As Long
+    Public EndedCode As Long
+    Private mReady As Boolean
+
+    ' ready's params (SPEC.md section 3.4): an 800x600 window at scale 1.
+    Public Function ReadyParams() As IaValue
+        mReady = True
+        Dim b As New IaRect
+        b.SetTo 0, 0, 800, 600
+        Dim size As IaValue = IaJson.NewObject()
+        size.SetMember "w", IaJson.NewInt(800)
+        size.SetMember "h", IaJson.NewInt(600)
+        Dim win As IaValue = IaJson.NewObject()
+        win.SetMember "bounds", b.ToJson()
+        win.SetMember "clientSize", size
+        win.SetMember "scale", IaJson.NewInt(1)
+        Dim p As IaValue = IaJson.NewObject()
+        If Len(Project) = 0 Then p.SetMember "project", IaJson.NewNull() Else p.SetMember "project", IaJson.NewString(Project)
+        p.SetMember "window", win
+        Return p
+    End Function
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim ide As IaValue = IaJson.NewObject()
+        ide.SetMember "build", IaJson.NewInt(0)
+        ide.SetMember "version", IaJson.NewString(IaLibraryVersion)
+        ide.SetMember "product", IaJson.NewString("tbIDEAutomation stand-in")
+        Dim h As IaValue = IaJson.NewObject()
+        h.SetMember "ide", ide
+        h.SetMember "pid", IaJson.NewInt(GetCurrentProcessId())
+        #If Win64 Then
+            h.SetMember "arch", IaJson.NewString("win64")
+        #Else
+            h.SetMember "arch", IaJson.NewString("win32")
+        #End If
+        Return h
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Return IaJson.NewArray()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        If c.Method = "configure" Then
+            Dim applied As IaValue = IaJson.NewArray()
+            Dim od As IaValue = c.Params.Member("onDisconnect")
+            If Not od Is Nothing Then
+                If od.StrValue = "exit" Then applied.AddItem IaJson.NewString("onDisconnect")
+            End If
+            Dim r As IaValue = IaJson.NewObject()
+            r.SetMember "applied", applied
+            c.Respond r
+            ReadyDue = True
+            Exit Sub
+        End If
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle alone"
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim s As IaValue = IaJson.NewObject()
+        s.SetMember "ready", IaJson.NewBool(mReady)
+        Return s
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Return 0
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Return 0
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        EndedCount = EndedCount + 1
+        EndedCode = code
+    End Sub
+End Class

@@ -48,7 +48,13 @@ to the page; none of that survives the move. This repository holds:
   (`tblaunch run test\pipe --exe`), with the unit tests' fakes included. **A test of a thread of
   the library's runs in a built exe, never under `--tests`**: `--tests` runs each case inside the
   compiler, where code on a thread of its own does not run as built code does.
-- **To come**: the conformance suite (`test/`), which runs against any IDE by its pipe's name.
+- **`test/conformance/`**: the conformance suite (SPEC.md section 11), in Node (`node --test`),
+  run against any IDE: `node test/conformance/run.mjs <exe> [<args as JSON>]`, the arguments
+  holding `{pipe}` and `{profile}` and defaulting to SPEC.md section 1's. It starts each IDE on
+  a private desktop leased from `tbbroker`, through the documentation repository's
+  `scripts/lib/tb-ide.mjs` (`TB_DOCS`). It holds the lifecycle and framing cases so far.
+- **`test/standin/`**: a stand-in IDE, a built exe over the library whose backend serves the
+  lifecycle alone, with no window: what the suite runs against to test itself.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -148,6 +154,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   Under load, a `--tests` case can fail with the compiler's "main thread is busy", which
   tbLauncher's notes count a load failure: `tools/run-tests.mjs` runs the unit tests and runs such
   a case again, up to twice, with `--only`. Any other failure is not run again.
+- **`jobs/conformance.job.json`** builds tblaunch and the stand-in on win32 and win64
+  (`tblaunch build test\standin --out`), and runs the conformance suite against each.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`

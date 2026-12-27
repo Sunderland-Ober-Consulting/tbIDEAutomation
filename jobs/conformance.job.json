@@ -1,0 +1,120 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "conformance",
+  "version": "0.2",
+  "params": {
+    "docs": null
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/conformance",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "tblaunch",
+      "plain": true,
+      "cwd": "../ext/tbLauncher",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "build.mjs",
+        "launcher",
+        "--tblaunch",
+        "bootstrap\\tblaunch.exe",
+        "--out",
+        "{jobdir}\\tblaunch",
+        "--jobs",
+        "{n}"
+      ]
+    },
+    {
+      "name": "standin-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "test\\standin",
+        "--arch",
+        "win32",
+        "--out",
+        "{jobdir}\\standin"
+      ]
+    },
+    {
+      "name": "standin-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "test\\standin",
+        "--arch",
+        "win64",
+        "--out",
+        "{jobdir}\\standin"
+      ]
+    },
+    {
+      "name": "conformance-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "standin-32"
+      ],
+      "run": [
+        "node",
+        "test\\conformance\\run.mjs",
+        "{jobdir}\\standin\\Standin_win32.exe"
+      ]
+    },
+    {
+      "name": "conformance-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "standin-64"
+      ],
+      "run": [
+        "node",
+        "test\\conformance\\run.mjs",
+        "{jobdir}\\standin\\Standin_win64.exe"
+      ]
+    }
+  ]
+}
