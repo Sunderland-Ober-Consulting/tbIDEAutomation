@@ -1802,6 +1802,8 @@ Class FakeCompiler
     Public Last As IaValue
     Public Log As New Collection
     Public LastOp As IaOperation
+    ' The add-in folders compiler.get gives as addinsRoots; two by default.
+    Public Roots As New Collection
     Private mWant As Variant
 
     Private Sub Class_Initialize()
@@ -1810,6 +1812,8 @@ Class FakeCompiler
         State = "idle"
         Pid = 4242
         Seq = 3
+        Roots.Add "C:\tb\one"
+        Roots.Add "C:\tb\two"
     End Sub
 
     Public Sub AddRow(ByVal severity As Long, ByVal file As String, ByVal line As Long, ByVal message As String)
@@ -1890,8 +1894,8 @@ Class FakeCompiler
         Return c
     End Function
 
-    Private Function IaCompilerModel_AddinsRoot() As String
-        Return "C:\addins"
+    Private Function IaCompilerModel_AddinsRoots() As Collection
+        Return Roots
     End Function
 
     Private Function IaCompilerModel_LastCompile() As IaValue
@@ -2216,8 +2220,8 @@ Class FakeBuildConsole
         Return Cm().Addins()
     End Function
 
-    Private Function IaCompilerModel_AddinsRoot() As String
-        Return Cm().AddinsRoot()
+    Private Function IaCompilerModel_AddinsRoots() As Collection
+        Return Cm().AddinsRoots()
     End Function
 
     Private Function IaCompilerModel_LastCompile() As IaValue
@@ -2567,8 +2571,8 @@ Class FakeDebugger
         Return Cm().Addins()
     End Function
 
-    Private Function IaCompilerModel_AddinsRoot() As String
-        Return Cm().AddinsRoot()
+    Private Function IaCompilerModel_AddinsRoots() As Collection
+        Return Cm().AddinsRoots()
     End Function
 
     Private Function IaCompilerModel_LastCompile() As IaValue

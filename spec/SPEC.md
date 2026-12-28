@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-27, protocol version 1.1; every owner decision taken.** A member
+**Status: draft 4, 2026-12-28, protocol version 1.2; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -141,7 +141,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 1}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 2}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -671,13 +671,21 @@ Counts = { errors, warnings, infos, hints }
 |---|---|
 | `problems.get {}` | `{ counts: Counts, rows: Problem[], seq: int, filters: {hints, infos}, version }`: counts and rows from one state |
 | `problems.setFilters {hints?, infos?}` **A** | `{}` |
-| `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, loaded: boolean, error?: string}[], addinsRoot: string, version }` |
+| `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, loaded: boolean, error?: string}[], addinsRoots: string[], addinsRoot: string, version }` |
 | `compiler.restart {}` **A** | `{ pid }` once the new compiler has compiled the project |
 | `compiler.setTarget {target: "win32" | "win64" | "nocompile"}` **A** | `{ pid }` once compiled; `nocompile` with no project open puts the IDE in Safe Mode on purpose, and a target with none takes it out |
 | `compiler.tapDetail {on: boolean}` *capability `compiler.tap`* | `{}`: whether the tap's events carry the request's `params` and the answer's `body` (as JSON from a JSON channel, as base64 from a binary one) |
 
 Rows of files with the same base name are ordered by their full names; every other row keeps
 the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filters aside.
+
+`addins` lists the add-ins the main compiler has loaded or tried to load, as it reports them;
+`file` is the add-in's file as a full path, or `""` when the IDE cannot tell which file it is.
+`addinsRoots` lists the folders the IDE loads add-ins from: the full path of each `--addins`
+folder (section 1), in the order given, without a trailing separator, and `[]` when none was
+given. The compiler loads those of each folder's subfolder named by its `arch`. `addinsRoot` is
+the first entry of `addinsRoots` followed by `\` and `arch`, or `""` when `addinsRoots` is empty; it
+is kept for clients of protocol 1.1, and `addinsRoots` replaces it.
 
 | event | params |
 |---|---|
@@ -1242,6 +1250,8 @@ and asserts, among the rest:
 - input: a click on a covered element is `covered`; `element.click` on the Build button starts a
   build; a key pair fires an add-in shortcut; a right click opens a context menu read by
   `menu.items`;
+- add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`
+  folder with it, and `addinsRoot` agrees with both;
 - isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is
   `network.requested` and nothing leaves; with `shell: "intercept"` a link (`test.openLink`) is
   `shell.requested`; a `SaveIDESetting` the

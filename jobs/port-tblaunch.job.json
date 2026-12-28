@@ -1,0 +1,113 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "port-tblaunch",
+  "version": "0.2",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "ide": "",
+    "batches": "4"
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/port-tblaunch",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "selftest-32",
+      "plain": true,
+      "cwd": "..",
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_ARCH": "win32"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\selftest.test.mjs"
+      ]
+    },
+    {
+      "name": "selftest-64",
+      "plain": true,
+      "cwd": "..",
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch64.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_ARCH": "win64"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\selftest.test.mjs"
+      ]
+    },
+    {
+      "name": "compare-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "selftest-32"
+      ],
+      "run": [
+        "node",
+        "port\\compare.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--batches",
+        "{batches}"
+      ]
+    },
+    {
+      "name": "compare-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "selftest-64"
+      ],
+      "run": [
+        "node",
+        "port\\compare.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--batches",
+        "{batches}"
+      ]
+    }
+  ]
+}

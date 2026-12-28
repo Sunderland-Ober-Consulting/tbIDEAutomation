@@ -1,3 +1,8 @@
+// compiler.get's add-in folders (SPEC.md section 5.9, and section 11's add-ins item): an IDE
+// started with --addins <dir> names that folder in addinsRoots, as a full path without a trailing
+// separator, and addinsRoot is its subfolder of the compiler's arch. The stand-in names it too,
+// though it loads no add-in.
+//
 // An add-in's keyboard shortcut (SPEC.md sections 1, 5.3 and 5.9, and section 11's input item): an
 // IDE started with --addins <dir> loads the suite's add-in (addin/ConformanceAddin, which the
 // conformance job builds into <dir>\win32 and <dir>\win64; run.mjs --addins gives the folder as
@@ -8,6 +13,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 
@@ -56,6 +62,25 @@ async function consoleLine(c, since, text, timeout) {
   assert.ok(r.result.line, `no console line holding ${JSON.stringify(text)} within ${timeout} ms`);
   return r.result.line;
 }
+
+test("compiler.get's addinsRoots names the --addins folder, and addinsRoot its subfolder of the arch", async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  if (skipsFor(t, run?.hello, failed, "compiler.get")) return;
+  if (run.hello.params.protocol.minor < 2) {
+    t.skip(`the IDE speaks protocol 1.${run.hello.params.protocol.minor}; addinsRoots is 1.2's`);
+    return;
+  }
+  const g = (await run.c.request("compiler.get", {})).result;
+  assert.ok(g, "compiler.get answered no result");
+  // Windows paths: the case of a letter is not part of a path.
+  const want = path.resolve(ADDINS).replace(/[\\/]+$/, "").toLowerCase();
+  assert.ok(Array.isArray(g.addinsRoots), `addinsRoots: ${JSON.stringify(g)}`);
+  assert.deepEqual(g.addinsRoots.map((r) => r.toLowerCase()), [want], JSON.stringify(g.addinsRoots));
+  assert.equal(g.addinsRoot.toLowerCase(), `${want}\\${g.arch}`, JSON.stringify(g));
+});
 
 test("a key pair fires the shortcut an add-in loaded from --addins registered", { timeout: 300000 }, async (t) => {
   if (!ADDINS) {

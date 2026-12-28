@@ -103,7 +103,11 @@ test("compiler.get answers its shape, and the compiler is idle once the project 
   for (const k of ["errors", "warnings", "infos", "hints"]) assert.ok(Number.isInteger(g.lastCompile.counts?.[k]), k);
   assert.ok(Number.isInteger(g.lastCompile.ms));
   assert.ok(Array.isArray(g.addins));
-  assert.equal(typeof g.addinsRoot, "string");
+  // started without --addins: no folder (SPEC.md 5.9; addinsRoots is protocol 1.2's)
+  if (run.hello.params.protocol.minor >= 2) {
+    assert.deepEqual(g.addinsRoots, [], JSON.stringify(g));
+    assert.equal(g.addinsRoot, "");
+  } else assert.equal(typeof g.addinsRoot, "string");
   assert.ok(Number.isInteger(g.version));
 });
 

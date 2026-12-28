@@ -22,6 +22,8 @@
 //   a unit fixture                   its cases, on both arches; the fakes, every case and the pipe
 //   SPEC.md                          the suite's framing file, which reads section 10
 //   the release's files              the release-check job (tools/repack.py, its job, the workflow)
+//   the port (port/, its job)        the port job; also the stand-in and the suite's client, which
+//                                    it runs on
 //   other prose                      nothing
 //
 // A domain's names are found in the files themselves: a unit fixture or suite file uses a domain
@@ -118,6 +120,7 @@ const pick = {
   arches: new Set(), // "32", "64"
   replay: false,
   release: false,
+  port: false,
   why: [],
 };
 
@@ -129,6 +132,7 @@ function everything(why, replay = true) {
   pick.arches.add("32").add("64");
   if (replay) pick.replay = true;
   pick.release = true;
+  pick.port = true;
   pick.why.push(why);
 }
 
@@ -186,6 +190,11 @@ function unitCases(fixtureFiles, why) {
 function place(p) {
   const base = path.posix.basename(p);
   let m;
+  // The port runs on the suite's client and the stand-in, so a change of either runs it too.
+  if (p === "test/conformance/lib/client.mjs" || p.startsWith("test/standin/")) pick.port = true;
+  if (p.startsWith("port/") || p === "jobs/port.job.json")
+    return void ((pick.port = true), pick.why.push(`${p}: the port job`));
+  if (p === "jobs/port-tblaunch.job.json") return void pick.why.push(`${p}: nothing (it runs against an installed tblaunch, by hand)`);
   if (p === "ext/tbLauncher" || p === "ext/PicoLanes" || p === ".gitmodules") return everything(`${p}: the tools every job runs`);
   if ((m = /^src\/tbIDEAutomation\/Sources\/(\w+)\.twin$/.exec(p))) {
     const source = m[1];
@@ -284,6 +293,7 @@ if (pick.arches.size && (pick.allSuite || pick.suite.size)) {
   jobs.push({ name: "conformance", args });
 }
 if (pick.replay) jobs.push({ name: "replay", args: ["../../../jobs/replay.job.json", "--param", docsArg] });
+if (pick.port) jobs.push({ name: "port", args: ["../../../jobs/port.job.json", "--param", docsArg] });
 if (pick.release) jobs.push({ name: "release-check", args: ["../../../jobs/release-check.job.json", "--param", docsArg] });
 
 console.log(all ? "change: --all" : given ? `change: ${changed.length} path(s) given` : `change against ${since ?? "HEAD"}: ${changed.length} path(s)`);

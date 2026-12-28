@@ -1,0 +1,67 @@
+// port/protocol-build.mjs against an IDE: the conformance fixture compiles clean (code 0), and the
+// fixture with a call of an undefined procedure on line 3 of Main.twin gives code 1, with an error
+// row at that line in the problems panel's form. PORT_EXE names the IDE, PORT_ARGS its arguments'
+// template as JSON (SPEC.md section 1's by default), PORT_ARCH the target (default win32).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { compileProject, rowText } from "./protocol-build.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixture = path.join(here, "..", "test", "conformance", "fixture", "ConformanceDemo");
+if (!process.env.PORT_EXE) throw new Error("PORT_EXE must name the IDE");
+const ide = { exe: process.env.PORT_EXE, ...(process.env.PORT_ARGS ? { args: JSON.parse(process.env.PORT_ARGS) } : {}) };
+const arch = process.env.PORT_ARCH ?? "win32";
+
+function stage(edit) {
+  const parent = mkdtempSync(path.join(tmpdir(), "tbia-port-project-"));
+  const dir = path.join(parent, "ConformanceDemo");
+  cpSync(fixture, dir, { recursive: true });
+  if (edit) {
+    const main = path.join(dir, "Sources", "Main.twin");
+    const lines = readFileSync(main, "utf8").split(/\r?\n/);
+    lines[2] = edit;
+    writeFileSync(main, lines.join("\r\n"));
+  }
+  return { dir, remove: () => rmSync(parent, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) };
+}
+
+test("rowText writes a Problem as the CDP code reads the problems panel's row", () => {
+  const p = { severity: 1, code: "TB5182", message: "Syntax error.  No handler for this symbol", file: "/P/Sources/a.twin", line: 3, column: 9 };
+  assert.equal(rowText(p), "{ERROR} /P/Sources/a.twin [3,9]: TB5182 Syntax error. No handler for this symbol");
+  assert.equal(rowText({ ...p, code: "" }), "{ERROR} /P/Sources/a.twin [3,9]: Syntax error. No handler for this symbol");
+  assert.equal(rowText({ ...p, severity: 4 }).slice(0, 7), "{HINT} ");
+});
+
+test("the fixture compiles clean: code 0, no error, rows equal to the counts", async () => {
+  const s = stage(null);
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch });
+    assert.equal(r.code, 0, JSON.stringify(r));
+    assert.equal(r.counts[0], 0);
+    assert.equal(r.rows.length, r.counts.reduce((a, b) => a + b, 0));
+    assert.equal(r.opened, true);
+    assert.equal(r.exit, 0, `the IDE's exit code after quit: ${r.exit}`);
+  } finally {
+    s.remove();
+  }
+});
+
+test("a call of an undefined procedure: code 1, an error row at its line", async () => {
+  const s = stage("        Call ZzNoSuchProcedure");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch });
+    assert.equal(r.code, 1, JSON.stringify(r));
+    assert.ok(r.counts[0] >= 1, JSON.stringify(r.counts));
+    const row = r.rows.find((x) => /^\{ERROR\} \S*Main\.twin \[3,\d+\]: /.test(x));
+    assert.ok(row, `no error row at Main.twin line 3: ${JSON.stringify(r.rows)}`);
+    console.log(`# the error row: ${row}`);
+    console.log(`# as the protocol gives it: ${JSON.stringify(r.problems.find((p) => p.severity === 1))}`);
+  } finally {
+    s.remove();
+  }
+});

@@ -74,6 +74,14 @@ to the page; none of that survives the move. This repository holds:
   with no browser behind them (`Web.twin`), and an element tree, input, a menu bar, a context menu,
   a save prompt and a native picker (`Screen.twin`), with no real window: what the suite runs
   against to test itself.
+- **`port/`**: the documentation's tools ported to the protocol (stage 5), prototyped here and
+  handed to the documentation repository once they agree with their CDP runs. Its first piece is
+  `protocol-build.mjs`, the documentation's `compileProject` (`scripts/lib/tb-build.mjs`) over the
+  protocol, which is all `sweep_attributes` needs: start, `ready`, `compiler.setTarget`, the last
+  `compile.ended`, and the crash events where the IDE lists them. Each `Problem` is written as the
+  CDP code reads the problems panel's row (`rowText`: the code before the message, whitespace
+  collapsed). `compare.mjs` builds batches of the sweep's own probes both ways and reports where
+  the answers differ; `selftest.test.mjs` checks the port against one IDE.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -123,6 +131,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   26 (a wait on an unresponsive UI thread answers `timeout`; a bad line is answered `badLine`
   before the close; menu paths ignore case and `&`; `except` for `wait.idle` and `wait.change`;
   the text's version is the file's own) were taken on 2026-12-27.
+- **`compiler.get` lists the add-in folders** (owner, 2026-12-28; `spec/DESIGN.md` decision
+  27): `addinsRoots: string[]`, the `--addins` folders in order, in protocol 1.2, with
+  `addinsRoot` kept as the first one's `<arch>` subfolder. Each add-in naming the folder or file
+  it came from is to follow, once tblaunch can pair an add-in's name with its file.
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.
@@ -199,6 +211,11 @@ documentation repository's `ide-automation` branch, where the design was done.
   `ide`, 32-bit and 64-bit (`tblaunch.exe`, `tblaunch64.exe`), with tblaunch's args template;
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
   `suite` narrows it as the conformance job's does.
+- **`jobs/port.job.json`** runs `port/selftest.test.mjs` against the stand-in on win32 and win64.
+  **`jobs/port-tblaunch.job.json`** runs it against an installed tblaunch (parameter `tblaunch`),
+  and then `port/compare.mjs` on both arches, against the twinBASIC.exe the documentation's
+  `findIde` picks (parameter `ide` to name one) over `batches` batches (default 4); its reports go
+  to `out/port/`, which git ignores. Run it by hand, as the tblaunch job is.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
@@ -271,7 +288,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.1, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.2, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here, and the `WebViewBackend` in tblaunch.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,

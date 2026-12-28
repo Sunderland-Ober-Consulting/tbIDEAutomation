@@ -1219,6 +1219,21 @@ ones marked **asks the launcher session** need that session's work and so the ow
     to it; a view's version grows on every change of any file and could not. The view versions
     stay for `editor.get` and for `wait.change`, which counts a change of any file's text under
     `editor.text`.
+27. **`compiler.get` lists the add-in folders as `addinsRoots: string[]`** (`SPEC.md` section
+    5.9, protocol 1.2): the `--addins` folders, in order. **Taken (owner, 2026-12-28).** The
+    member answers the check the documentation's tools make today (`checkAddinsRoot`): that the
+    IDE took its add-ins from the folders it was given, not from the user's. The shipped IDE
+    has one such folder, and `addinsRoot: string` was shaped on it; `--addins` is repeatable,
+    and one string leaves every folder after the first unseen. A list the client can compare
+    with what it passed answers the check whole. The alternatives weighed: the first folder
+    alone (no change, half the answer); the folders joined in one string (a list every client
+    has to split); no member at all under `--addins`, since the client chose the folders (then
+    nothing shows the IDE took them). `addinsRoot` stays, as the first entry's `<arch>`
+    subfolder, since a minor version only adds (section 10 of `SPEC.md`).
+    **Later (owner, 2026-12-28): each add-in names where it came from**, its `file` filled or a
+    folder of `addinsRoots` beside it, which shows where each loaded add-in was found rather
+    than where the IDE was told to look. It waits on tblaunch: the compiler lists add-ins by
+    name alone, and tblaunch cannot yet pair a name with its file.
 
 ## 14. Open questions, for the lead and for Wayne
 

@@ -92,7 +92,7 @@ Module ProblemsTests
             """licence"":{""set"":true,""edition"":""Professional""}," & _
             """lastCompile"":{""seq"":3,""counts"":{""errors"":0,""warnings"":0,""infos"":0,""hints"":0},""ms"":120}," & _
             """addins"":[{""name"":""Demo"",""file"":""C:\\addins\\Demo.dll"",""loaded"":false,""error"":""not signed""}]," & _
-            """addinsRoot"":""C:\\addins"",""version"":0}}", Kit.Sink.LastLine
+            """addinsRoots"":[""C:\\tb\\one"",""C:\\tb\\two""],""addinsRoot"":""C:\\tb\\one\\win32"",""version"":0}}", Kit.Sink.LastLine
         Kit.CompilerFake.Pid = 0
         Kit.CompilerFake.State = "down"
         Set Kit.CompilerFake.Last = Nothing
@@ -100,6 +100,15 @@ Module ProblemsTests
         Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.pid")
         Assert.Strict.AreEqual """down""", Kit.Field(Kit.Sink.LastLine, "result.state")
         Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.lastCompile")
+    End Sub
+
+    [TestCase]
+    Public Sub Compiler_NoAddinFolderIsAnEmptyListAndAnEmptyRoot()
+        Kit.BeginCompiler
+        Set Kit.CompilerFake.Roots = New Collection
+        Request "compiler.get"
+        Assert.Strict.AreEqual "[]", Kit.Field(Kit.Sink.LastLine, "result.addinsRoots")
+        Assert.Strict.AreEqual """""", Kit.Field(Kit.Sink.LastLine, "result.addinsRoot")
     End Sub
 
     [TestCase]

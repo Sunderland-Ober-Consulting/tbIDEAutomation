@@ -145,11 +145,15 @@ Class IaCompilerModel
     Public Function LicenceSet(ByRef edition As String) As Boolean
     End Function
 
-    ' The add-ins as the compiler reports them, as IaAddinInfo, and the folder they are found in.
+    ' The add-ins as the compiler reports them, as IaAddinInfo.
     Public Function Addins() As Collection
     End Function
 
-    Public Function AddinsRoot() As String
+    ' The folders the IDE loads add-ins from, as Strings (SPEC.md 5.9): the full path of each
+    ' --addins folder, in the order given, without a trailing separator; an empty Collection, or
+    ' Nothing, when none was given. The library writes them as addinsRoots, and the first with
+    ' "\" and CompilerArch after it as addinsRoot.
+    Public Function AddinsRoots() As Collection
     End Function
 
     ' {seq, counts, ms} of the latest compile.ended; Nothing (null) before any. Read only when the
@@ -333,15 +337,32 @@ Class IaCompilerViews
                 addins.AddItem a.ToJson()
             Next
         End If
+        Dim arch As String = mModel.CompilerArch()
+        Dim roots As IaValue = IaJson.NewArray()
+        Dim firstRoot As String
+        Dim haveRoot As Boolean
+        Dim root As Variant
+        Dim rootList As Collection = mModel.AddinsRoots()
+        If Not rootList Is Nothing Then
+            For Each root In rootList
+                If Not haveRoot Then
+                    firstRoot = root
+                    haveRoot = True
+                End If
+                roots.AddItem IaJson.NewString(root)
+            Next
+        End If
         Dim v As IaValue = IaJson.NewObject()
         v.SetMember "state", IaJson.NewString(state)
         v.SetMember "pid", PidJson(pid)
-        v.SetMember "arch", IaJson.NewString(mModel.CompilerArch())
+        v.SetMember "arch", IaJson.NewString(arch)
         v.SetMember "services", sv
         v.SetMember "licence", lv
         If last Is Nothing Then v.SetMember "lastCompile", IaJson.NewNull() Else v.SetMember "lastCompile", last
         v.SetMember "addins", addins
-        v.SetMember "addinsRoot", IaJson.NewString(mModel.AddinsRoot())
+        v.SetMember "addinsRoots", roots
+        ' Protocol 1.1's member, kept: the first folder's subfolder of the compiler's arch.
+        If haveRoot Then v.SetMember "addinsRoot", IaJson.NewString(firstRoot & "\" & arch) Else v.SetMember "addinsRoot", IaJson.NewString("")
         v.SetMember "version", IaJson.NewInt(mServer.Version("compiler.get"))
         Return v
     End Function
