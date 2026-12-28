@@ -80,7 +80,8 @@ End Class
 Class IaEditorState
     ' The active editor's file; "" (null) when no editor is active.
     Public File As String
-    ' "code", "designer" or "other"; "" (null) when no editor is active.
+    ' "code", "designer" or "other"; "" (null) when no editor is active. The members after it stay
+    ' at their defaults, but Focused, for a designer.
     Public Kind As String
     Public Line As Long
     Public Column As Long
@@ -328,7 +329,9 @@ Class IaEditorModel
     ' fails it with a code of section 2.1. The library has checked the params, and that a tab's
     ' handle is one of Tabs'.
 
-    ' line and column are 0 when the request gave none.
+    ' line and column are 0 when the request gave none. A form's or a report's designer file opens in
+    ' its designer: op is completed once IaDesignerModel gives that file with its controls and the
+    ' designer takes input, and line and column mean nothing.
     Public Sub OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
     End Sub
 

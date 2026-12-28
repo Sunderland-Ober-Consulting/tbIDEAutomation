@@ -9,8 +9,11 @@
 ' The library reads the params, writes the JSON, gives the errors and waits; the backend answers
 ' what its designer shows and applies a change, as a click on a control or an edit in the
 ' Properties panel would. It calls IaServer.Changed "designer.get" whenever anything designer.get
-' gives changes: a designer opened or closed, a control added, moved, edited or selected, the zoom
+' gives changes: a designer opened or closed, another tab active, a control added, moved, edited or selected, the zoom
 ' or the grid.
+'
+' The open designer is the active tab's: with a code tab active, or no tab, none is open.
+' editor.open of the designer's file opens it (IaEditor.twin).
 '
 ' designer.get with no designer open has kind null, file null, no controls, zoom 1, grid false
 ' and id "". designer.select and designer.setProperty need a designer open, and are refused
@@ -69,7 +72,7 @@ End Class
 
 ' What a backend gives of its designer.
 Class IaDesignerModel
-    ' "form", "report" or "custom", or "" when no designer is open.
+    ' "form", "report" or "custom", or "" when the active tab shows no designer.
     Public Function Kind() As String
     End Function
 

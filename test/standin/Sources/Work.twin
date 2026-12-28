@@ -1,12 +1,15 @@
 ' The stand-in's project and editor (SPEC.md sections 5.7 and 5.8), behind StandinBackend's
 ' IaProjectModel and IaEditorModel.
 '
-' A project is a folder as tblaunch unpacks one: a Settings file of JSON and Sources\*.twin. The
+' A project is a folder as tblaunch unpacks one: a Settings file of JSON, and in Sources the code,
+' *.twin, and the forms' and reports' designer files, *.tbform and *.tbreport. The
 ' stand-in reads it whole when it opens it, holds every file's text in memory, and writes the
 ' texts back on a save. Its file paths are /<project.name>/Sources/<file>. It draws nothing: the
 ' explorer's rows and the tabs have bounds of a fixed layout, a row 20 px high from y 40, a tab
 ' 100 px wide from x 200. Every edit is acknowledged at once, and the language requests answer
-' nothing found. Its compiler (Compiler.twin) compiles the texts held here once the project opens
+' nothing found. A designer file opens in a tab that shows its designer (Designer.twin), and no
+' code: the requests that need a code editor are refused, or find nothing, while it is active.
+' Its compiler (Compiler.twin) compiles the texts held here once the project opens
 ' and after each edit.
 
 ' A file of the project, as the stand-in holds it.
@@ -15,6 +18,8 @@ Class StandinFile
     Public IdePath As String
     Public DiskPath As String
     Public Name As String
+    ' As project.files gives it: "twin", or "designer" for a form's or a report's designer file.
+    Public FileType As String
     Public Text As String
     Public Version As LongLong
     ' The highest version given so far: an edit after an undo takes the next one.
@@ -32,6 +37,7 @@ Class StandinWork
     Public Compiler As StandinCompiler
     Public Hooks As StandinHooks
     Public Screen As StandinScreen
+    Public Designer As StandinDesigner
 
     ' The project: its folder as the client gave it ("" when none is open), its name and id.
     Private mPath As String
@@ -110,9 +116,14 @@ Class StandinWork
         Return mName
     End Property
 
-    ' The project's sources, as StandinFile, for the compiler.
+    ' The project's code, as StandinFile, for the compiler: not the designer files.
     Public Function SourceFiles() As Collection
-        Return mFiles
+        Dim c As New Collection
+        Dim f As StandinFile
+        For Each f In mFiles
+            If f.FileType = "twin" Then c.Add f
+        Next
+        Return c
     End Function
 
     Public Function Settings() As IaValue
@@ -140,7 +151,7 @@ Class StandinWork
             Set pf = New IaProjectFile
             pf.Path = f.IdePath
             pf.Name = f.Name
-            pf.FileType = "twin"
+            pf.FileType = f.FileType
             c.Add pf
         Next
         Return c
@@ -334,7 +345,7 @@ Class StandinWork
         If Len(path) > 0 Then OpenNow path, op
     End Sub
 
-    ' Reads the project folder: Settings and Sources\*.twin.
+    ' Reads the project folder: Settings, and the code and the designer files of Sources.
     Private Function Load(ByVal path As String, ByRef why As String) As Boolean
         Dim where As String = Trailless(path)
         If Not Exists(where & "\Settings") Then
@@ -364,15 +375,19 @@ Class StandinWork
         Dim files As New Collection
         Dim names As New Collection
         Dim f As StandinFile
-        Dim n As String = Dir$(where & "\Sources\*.twin")
-        Do While Len(n) > 0
-            names.Add n
-            n = Dir$()
-        Loop
         Dim v As Variant
+        Dim n As String
+        For Each v In Array("*.twin", "*.tbform", "*.tbreport")
+            n = Dir$(where & "\Sources\" & v)
+            Do While Len(n) > 0
+                names.Add n
+                n = Dir$()
+            Loop
+        Next
         For Each v In names
             Set f = New StandinFile
             f.Name = v
+            f.FileType = IIf(LCase$(Right$(f.Name, 5)) = ".twin", "twin", "designer")
             f.DiskPath = where & "\Sources\" & v
             f.IdePath = "/" & nm & "/Sources/" & v
             f.Text = ReadText(f.DiskPath)
@@ -414,6 +429,7 @@ Class StandinWork
         Set mSelection = Nothing
         Set mTabs = New Collection
         Set mRecent = New Collection
+        Designer.Show Nothing
         Server.Changed "explorer.get"
         Server.Changed "editor.get"
         If hadTabs Then Server.Editors.TabsChanged
@@ -481,7 +497,7 @@ Class StandinWork
         Dim j As Long
         For Each f In mFiles
             If Len(mFilter) = 0 Or InStr(1, f.Name, mFilter, vbTextCompare) > 0 Then
-                folder.Children.Add Row(j, f.Name, f.IdePath, "twin", mExpanded, 60 + 20 * j)
+                folder.Children.Add Row(j, f.Name, f.IdePath, f.FileType, mExpanded, 60 + 20 * j)
                 j = j + 1
             End If
         Next
@@ -554,8 +570,13 @@ Class StandinWork
         Dim s As New IaEditorState
         Dim f As StandinFile = FileOf(mActive)
         If f Is Nothing Then Return s
-        Dim lines() As String = TextLines(f.Text)
         s.File = mActive
+        If f.FileType = "designer" Then
+            s.Kind = "designer"
+            s.Focused = True
+            Return s
+        End If
+        Dim lines() As String = TextLines(f.Text)
         s.Kind = "code"
         s.Line = mLine
         s.Column = mColumn
@@ -618,7 +639,7 @@ Class StandinWork
     End Sub
 
     Public Function PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
-        Dim f As StandinFile = FileOf(mActive)
+        Dim f As StandinFile = ActiveCode()
         If f Is Nothing Then Return False
         If Not IsPlace(f.Text, line, column) Then Return False
         Set r = New IaRect
@@ -629,7 +650,7 @@ Class StandinWork
 
     Public Function Find(ByVal what As String) As Collection
         Dim c As New Collection
-        Dim f As StandinFile = FileOf(mActive)
+        Dim f As StandinFile = ActiveCode()
         If f Is Nothing Or Len(what) = 0 Then Return c
         Dim lines() As String = TextLines(f.Text)
         Dim i As Long
@@ -649,7 +670,7 @@ Class StandinWork
 
     Public Function Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
         Dim c As New Collection
-        Dim f As StandinFile = FileOf(mActive)
+        Dim f As StandinFile = ActiveCode()
         If f Is Nothing Then Return c
         Dim count As Long = UBound(TextLines(f.Text)) + 1
         If lastLine > count Then lastLine = count
@@ -673,7 +694,11 @@ Class StandinWork
         End If
         If line = 0 Then line = 1
         If column = 0 Then column = 1
-        If Not IsPlace(f.Text, line, column) Then
+        If f.FileType = "designer" Then
+            ' a place means nothing in a designer
+            line = 1
+            column = 1
+        ElseIf Not IsPlace(f.Text, line, column) Then
             OutOfText op, "line"
             Exit Sub
         End If
@@ -686,8 +711,9 @@ Class StandinWork
         mLine = line
         mColumn = column
         Set mSelection = Nothing
+        ShowDesigner
         Server.Changed "editor.get"
-        Server.Editors.Revealed file, line
+        If f.FileType <> "designer" Then Server.Editors.Revealed file, line
         op.Complete
     End Sub
 
@@ -805,6 +831,7 @@ Class StandinWork
                 mLine = 1
                 mColumn = 1
             End If
+            ShowDesigner
         End If
         Server.Editors.TabsChanged
         Server.Changed "editor.get"
@@ -820,6 +847,7 @@ Class StandinWork
                     mLine = 1
                     mColumn = 1
                     Set mSelection = Nothing
+                    ShowDesigner
                     Server.Editors.TabsChanged
                     Server.Changed "editor.get"
                 End If
@@ -854,13 +882,31 @@ Class StandinWork
 
     ' A new version of the file's text.
     Private Sub Edit(ByVal f As StandinFile, ByVal newText As String, ByVal op As IaOperation)
+        PutText f, newText
+        op.Version = f.Version
+        op.Complete
+    End Sub
+
+    ' The designer changed its file's text.
+    Public Sub DesignerEdited(ByVal f As StandinFile, ByVal newText As String)
+        PutText f, newText
+    End Sub
+
+    ' The designer of the active tab, or none.
+    Private Sub ShowDesigner()
+        Dim f As StandinFile = FileOf(mActive)
+        If Not f Is Nothing Then
+            If f.FileType <> "designer" Then Set f = Nothing
+        End If
+        Designer.Show f
+    End Sub
+
+    Private Sub PutText(ByVal f As StandinFile, ByVal newText As String)
         f.LastVersion = f.LastVersion + 1
         f.Version = f.LastVersion
         f.Text = newText
         f.History.Add Array(f.Version, newText)
         Settle f
-        op.Version = f.Version
-        op.Complete
     End Sub
 
     ' After a change of the file's text: dirty, the cursor kept inside the text, and the events.
@@ -868,7 +914,9 @@ Class StandinWork
         Dim wasDirty As Boolean = f.Dirty
         f.Dirty = True
         MarkDirty
-        If StrComp(f.IdePath, mActive, vbBinaryCompare) = 0 Then
+        If f.FileType = "designer" Then
+            If StrComp(f.IdePath, mActive, vbBinaryCompare) = 0 Then ShowDesigner
+        ElseIf StrComp(f.IdePath, mActive, vbBinaryCompare) = 0 Then
             Dim lines() As String = TextLines(f.Text)
             If mLine > UBound(lines) + 1 Then mLine = UBound(lines) + 1
             If mColumn > Len(lines(mLine - 1)) + 1 Then mColumn = Len(lines(mLine - 1)) + 1
@@ -881,10 +929,18 @@ Class StandinWork
         If Not wasDirty And HandleOf(f.IdePath) <> 0 Then Server.Editors.TabsChanged
     End Sub
 
-    ' The active file; Nothing, with op failed, when no editor is active.
+    ' The active file; Nothing, with op failed, when no code editor is active.
     Private Function Active(ByVal op As IaOperation) As StandinFile
+        Dim f As StandinFile = ActiveCode()
+        If f Is Nothing Then op.Fail IaWire.ErrRefused, "no code editor is active"
+        Return f
+    End Function
+
+    ' The active file when it is code; Nothing for a designer, or with no tab active.
+    Private Function ActiveCode() As StandinFile
         Dim f As StandinFile = FileOf(mActive)
-        If f Is Nothing Then op.Fail IaWire.ErrRefused, "no editor is active"
+        If f Is Nothing Then Return Nothing
+        If f.FileType = "designer" Then Return Nothing
         Return f
     End Function
 

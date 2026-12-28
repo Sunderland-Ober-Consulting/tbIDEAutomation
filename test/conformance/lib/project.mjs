@@ -1,7 +1,9 @@
-// The project the cases of sections 5.7 and 5.8 open: fixture/ConformanceDemo, a project folder as
-// tblaunch unpacks one (Settings and Sources\Main.twin), copied into the temp folder for each IDE,
-// so that a save never writes into the repository. When TBIA_PROJECT_FILE names that project packed
-// into a file (run.mjs --project-file), the copy is of the file, and the IDE is given it instead.
+// The projects the cases open: fixture/ConformanceDemo, and fixture/DesignerDemo, which has a form,
+// for the designer's cases (section 5.13). Each is a project folder as
+// tblaunch unpacks one (Settings and Sources), copied into the temp folder for each IDE,
+// so that a save never writes into the repository. When TBIA_PROJECT_FILE names ConformanceDemo
+// packed into a file (run.mjs --project-file), the copy is of the file, and the IDE is given it
+// instead; DesignerDemo's is then the file of its name beside it.
 
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,20 +12,24 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 
-const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixture", "ConformanceDemo");
+const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixture");
 
 // The project's name, as its Settings give it.
 export const PROJECT_NAME = "ConformanceDemo";
 
-// A copy of the project: {open, main, remove}, where `open` is what the IDE is given, the folder or
+// The project with a form: Form1, with Command1 and Text1.
+export const DESIGNER_PROJECT = "DesignerDemo";
+
+// A copy of the project named: {open, main, remove}, where `open` is what the IDE is given, the folder or
 // the packed file, and `main` Main.twin's text in the fixture.
-export function stageProject() {
+export function stageProject(name = PROJECT_NAME) {
+  const fixture = path.join(fixtures, name);
   const parent = mkdtempSync(path.join(tmpdir(), "tbia-project-"));
-  let open = path.join(parent, PROJECT_NAME);
+  let open = path.join(parent, name);
   const packed = process.env.TBIA_PROJECT_FILE;
   if (packed) {
     open += path.extname(packed);
-    copyFileSync(packed, open);
+    copyFileSync(path.join(path.dirname(packed), name === PROJECT_NAME ? path.basename(packed) : name + path.extname(packed)), open);
   } else {
     cpSync(fixture, open, { recursive: true });
   }
@@ -51,11 +57,14 @@ export async function loadedProject(c, timeout = 60000) {
 }
 
 // The IDE's own path of Main.twin, from project.files.
-export async function mainPath(c) {
+export const mainPath = (c) => filePath(c, "Main.twin");
+
+// The IDE's own path of the project's file `name`, from project.files.
+export async function filePath(c, name) {
   const r = await c.request("project.files", {});
   assert.ok(r.result?.items, JSON.stringify(r));
-  const item = r.result.items.find((i) => i.name === "Main.twin");
-  assert.ok(item, `project.files lists no Main.twin: ${JSON.stringify(r.result.items)}`);
+  const item = r.result.items.find((i) => i.name === name);
+  assert.ok(item, `project.files lists no ${name}: ${JSON.stringify(r.result.items)}`);
   return item.path;
 }
 

@@ -361,7 +361,7 @@ Class StandinDebugger
         r.Add NewCommand("tbDebug_StepInto", "Step Into", "F8", mPaused)
         r.Add NewCommand("tbDebug_StepOut", "Step Out", "Ctrl+Shift+F8", mPaused)
         r.Add NewCommand("tbDebug_BreakInto", "Break", "Ctrl+Break", Not mRun Is Nothing And Not mPaused)
-        r.Add NewCommand("tbDebug_ToggleBreakpoint", "Toggle Breakpoint", "F9", Len(Work.EditorState().File) > 0)
+        r.Add NewCommand("tbDebug_ToggleBreakpoint", "Toggle Breakpoint", "F9", Work.EditorState().Kind = "code")
         Return r
     End Function
 
@@ -473,7 +473,7 @@ Class StandinDebugger
                 ' a run never outlasts a Pump unpaused: nothing to break into
             Case "tbDebug_ToggleBreakpoint"
                 Dim es As IaEditorState = Work.EditorState()
-                If Len(es.File) = 0 Then Exit Sub
+                If es.Kind <> "code" Then Exit Sub
                 If HasBreak(es.File, es.Line) Then
                     ShowDue Array("clear", es.File, es.Line)
                 ElseIf CanBreak(es.File, es.Line) Then

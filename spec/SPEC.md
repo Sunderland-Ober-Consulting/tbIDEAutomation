@@ -660,6 +660,15 @@ text the file had at that version, and the file's version is that version again;
 file has not had is `invalidParams`. `editor.get`'s `version` is the view's (section 4), and
 `wait.change` on `editor.text` counts a change of any file's text.
 
+**A designer's file.** `editor.open` of a form's or a report's designer file (`project.files` gives
+it the type `designer`) opens it in its designer, in a tab of its own, as a double-click on it in
+the Project Explorer does; no other call is needed to open a designer. `line` and `column` have no
+effect. It answers once `designer.get` gives that file with its controls, and the designer takes
+input: nothing the IDE shows while it loads or synchronises the form covers it. While a designer is
+the active tab, `editor.get` has its `file`, `kind: "designer"`, `line`, `column` and `lineCount`
+0, no selection and empty texts. `editor.setCursor`, `editor.setText`, `editor.undoTo` and
+`editor.revealLine`, which act on the active code editor, are then `refused`.
+
 ### 5.9 `problems`, `compile`, `compiler`
 
 ```
@@ -883,6 +892,10 @@ to a pause, with the place and the reason the IDE gives (`breakpoint`, `step`, `
 
 Moving and sizing a control, the context menus and the toolbox are operated by `input.*` and
 `element.click`; a custom designer (an add-in's) exposes its content in the element tree.
+
+The open designer is the one the active tab shows. `editor.open` of its file opens it (section
+5.8), and `editor.selectTab` goes back to it. With a code tab active, or no tab, no designer is
+open, whatever the other tabs hold.
 
 `designer.get` with no designer open has `kind: null`, `file: null`, no controls, `zoom` 1,
 `grid: false` and `id: ""`. `zoom` is a factor: 1 for 100 %. A control's `properties` are the
@@ -1261,6 +1274,8 @@ and asserts, among the rest:
   `menu.items`;
 - console: `console.execute` of a Sub that ends answers `paused: false`, and of one that raises an
   error answers `paused: true` with `reason: "error"` and the lines it printed first;
+- designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
+  `designer.get` gives the form's controls at once; with a code tab active it gives none;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`
   folder with it, and `addinsRoot` agrees with both;
 - isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is

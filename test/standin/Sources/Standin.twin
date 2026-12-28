@@ -53,6 +53,8 @@ Module Standin
         Set backend.Preferences.Debugger = backend.Debugger
         Set backend.Preferences.Registry = backend.Registry
         Set backend.Designer.Server = server
+        Set backend.Designer.Work = backend.Work
+        Set backend.Work.Designer = backend.Designer
         Set backend.Hooks.Server = server
         Set backend.Hooks.Work = backend.Work
         Set backend.Hooks.Compiler = backend.Compiler
@@ -414,11 +416,11 @@ Class StandinBackend
     ' ---- IaDesignerModel, by Designer ----
 
     Private Function IaDesignerModel_Kind() As String
-        Return "form"
+        Return Designer.Kind()
     End Function
 
     Private Function IaDesignerModel_File() As String
-        Return "Form1.tbform"
+        Return Designer.File()
     End Function
 
     Private Function IaDesignerModel_Controls() As Collection
@@ -430,11 +432,11 @@ Class StandinBackend
     End Function
 
     Private Function IaDesignerModel_Grid() As Boolean
-        Return True
+        Return Designer.Grid()
     End Function
 
     Private Function IaDesignerModel_DesignerId() As String
-        Return "standin-form1"
+        Return Designer.DesignerId()
     End Function
 
     Private Sub IaDesignerModel_SelectControls(ByVal names As Collection)

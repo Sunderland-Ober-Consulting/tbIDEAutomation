@@ -1247,6 +1247,20 @@ ones marked **asks the launcher session** need that session's work and so the ow
     not an end), with `timeout` for a client that stops nothing. `reason` takes the names
     `debugger.stopped` gives, so that a client needs no second list. The two members are new,
     and a minor version only adds (section 10 of `SPEC.md`).
+29. **`editor.open` opens a designer, and the open designer is the active tab's** (`SPEC.md`
+    sections 5.8 and 5.13). **Taken (owner, 2026-12-29).** A form or a
+    report is edited in a tab like any file, and the shipped IDE opens it by the same call as
+    code; its page takes the current designer from the selected tab. The documentation's tools
+    open every designer so (`openDesigner` in `shoot_docs.mjs`). The alternatives weighed: a
+    `designer.open {file}` (a second name for one action, and two rules for when a tab is open);
+    a double-click on the explorer's row (it needs the explorer, the element tree and input, so
+    that no designer opens until an IDE serves all three). The answer waits for the form, since
+    the compiler sends it after the tab opens. A backend over the shipped page cannot take the
+    page's own report that the file is open for the end: a read-only designer file, such as a
+    package's, never gives it. It waits until the designer has its form
+    (`gotInitialFormData`) and the RESYNC cover is hidden. A change of the screen's scale
+    brings that cover back over an open designer. No shape changes, so the protocol's version
+    stays.
 
 ## 14. Open questions, for the lead and for Wayne
 

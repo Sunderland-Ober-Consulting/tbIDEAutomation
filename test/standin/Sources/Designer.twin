@@ -1,49 +1,133 @@
 ' The stand-in's form designer (SPEC.md section 5.13), behind StandinBackend's IaDesignerModel.
 '
-' A designer is always open, on Form1, which is not part of the project: Command1, a
-' CommandButton, and Text1, a TextBox, each with Name, Left, Top, Width, Height and Caption or
-' Text. The Properties panel shows the first control selected, or the form, by category; the
-' Toolbox has Pointer, CommandButton and TextBox in General. A selection or a property set shows
-' on the next Pump, and the server is told then. A Width or Height below 0 is refused, and a Name
-' another control has.
+' The designer is the active tab's: StandinWork calls Show when a tab that shows a designer file
+' (*.tbform, *.tbreport) becomes active, when its text changes, and with Nothing when the active tab
+' is another or none. The controls are the file's own, the members of the form's _children: a
+' control's type is its _className, and its properties are its members but those whose names begin
+' with an underscore. The Properties panel shows the first control selected, or the form, by
+' category; the Toolbox has Pointer, CommandButton and TextBox in General. A selection or a
+' property set shows on the next Pump, and the server is told then; a property set is written into
+' the file's text. A Width or Height below 0 is refused, and a Name another control has.
 
 [COMCreatable(False)]
 Class StandinDesigner
     Public Server As IaServer
+    Public Work As StandinWork
 
+    ' The file shown, Nothing for none; its JSON, and the form in it.
+    Private mFile As StandinFile
+    Private mDocument As IaValue
+    Private mForm As IaValue
     Private mControls As New Collection
+    ' The names of the controls selected.
+    Private mSelected As New Collection
     ' The changes to show on the next Pump: "select" and the names, or "set", the control, the
     ' property and the value.
     Private mPending As New Collection
 
-    Private Sub Class_Initialize()
-        mControls.Add NewControl("Command1", "CommandButton", "Caption", "OK", 16, 16, 96, 28)
-        mControls.Add NewControl("Text1", "TextBox", "Text", "", 16, 56, 160, 24)
+    ' Shows the file's designer, or none for Nothing. The selection stays when the file is the one
+    ' shown already.
+    Public Sub Show(ByVal f As StandinFile)
+        If f Is Nothing And mFile Is Nothing Then Exit Sub
+        If Not f Is mFile Then
+            Set mSelected = New Collection
+            Set mPending = New Collection
+        End If
+        Set mFile = f
+        Read
+        Server.Changed "designer.get"
     End Sub
 
-    Private Function NewControl(ByVal name As String, ByVal kind As String, ByVal textName As String, ByVal textValue As String, _
-            ByVal x As Long, ByVal y As Long, ByVal w As Long, ByVal h As Long) As IaControl
+    ' Reads the controls from the file's text; none when it is not a designer file's JSON.
+    Private Sub Read()
+        Set mDocument = Nothing
+        Set mForm = Nothing
+        Set mControls = New Collection
+        If mFile Is Nothing Then Exit Sub
+        Dim problem As String
+        Dim doc As IaValue
+        If Not IaJson.TryParse(mFile.Text, doc, problem) Then Exit Sub
+        Set mDocument = doc
+        Set mForm = doc
+        If doc.Kind = iaArray Then
+            If doc.Count = 0 Then
+                Set mForm = Nothing
+                Exit Sub
+            End If
+            Set mForm = doc.ItemAt(0)
+        End If
+        If mForm.Kind <> iaObject Then
+            Set mForm = Nothing
+            Exit Sub
+        End If
+        Dim list As IaValue = mForm.Member("_children")
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> iaArray Then Exit Sub
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            mControls.Add NewControl(list.ItemAt(i))
+        Next
+    End Sub
+
+    Private Function NewControl(ByVal entry As IaValue) As IaControl
         Dim c As New IaControl
-        c.Name = name
-        c.ControlType = kind
+        c.Name = TextOf(entry, "Name")
+        c.ControlType = TextOf(entry, "_className")
         Dim p As IaValue = IaJson.NewObject()
-        p.SetMember "Name", IaJson.NewString(name)
-        p.SetMember textName, IaJson.NewString(textValue)
-        p.SetMember "Left", IaJson.NewInt(x)
-        p.SetMember "Top", IaJson.NewInt(y)
-        p.SetMember "Width", IaJson.NewInt(w)
-        p.SetMember "Height", IaJson.NewInt(h)
+        Dim i As Long
+        For i = 0 To entry.Count - 1
+            If Left$(entry.KeyAt(i), 1) <> "_" Then p.SetMember entry.KeyAt(i), entry.ItemAt(i)
+        Next
         Set c.Properties = p
-        Place c
+        ' the form is drawn at (200, 100)
+        Set c.Bounds = New IaRect
+        c.Bounds.SetTo 200 + NumberOf(entry, "Left"), 100 + NumberOf(entry, "Top"), NumberOf(entry, "Width"), NumberOf(entry, "Height")
+        Dim n As Variant
+        For Each n In mSelected
+            If n = c.Name Then c.Selected = True
+        Next
         Return c
     End Function
 
-    ' The control's bounds from its Left, Top, Width and Height, inside the form at (200, 100).
-    Private Sub Place(ByVal c As IaControl)
-        Dim p As IaValue = c.Properties
-        Set c.Bounds = New IaRect
-        c.Bounds.SetTo 200 + p.Member("Left").DblValue, 100 + p.Member("Top").DblValue, p.Member("Width").DblValue, p.Member("Height").DblValue
-    End Sub
+    Private Function TextOf(ByVal obj As IaValue, ByVal key As String) As String
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then Return ""
+        If v.Kind <> iaString Then Return ""
+        Return v.StrValue
+    End Function
+
+    Private Function NumberOf(ByVal obj As IaValue, ByVal key As String) As Double
+        Dim v As IaValue = obj.Member(key)
+        If v Is Nothing Then Return 0
+        If v.Kind <> iaNumber Then Return 0
+        Return v.DblValue
+    End Function
+
+    Public Function Kind() As String
+        If mFile Is Nothing Then Return ""
+        If LCase$(Right$(mFile.Name, 9)) = ".tbreport" Then Return "report"
+        Return "form"
+    End Function
+
+    Public Function File() As String
+        If mFile Is Nothing Then Return ""
+        Return mFile.IdePath
+    End Function
+
+    Public Function DesignerId() As String
+        If mForm Is Nothing Then Return ""
+        Return TextOf(mForm, "FormDesignerId")
+    End Function
+
+    Public Function Grid() As Boolean
+        If mForm Is Nothing Then Return False
+        Dim o As IaValue = mForm.Member("__IDEOptions")
+        If o Is Nothing Then Return True
+        Dim v As IaValue = o.Member("showGrid")
+        If v Is Nothing Then Return True
+        If v.Kind <> iaBool Then Return True
+        Return v.BoolValue
+    End Function
 
     Public Function Controls() As Collection
         Return mControls
@@ -80,13 +164,14 @@ Class StandinDesigner
             If c.Selected And shown Is Nothing Then Set shown = c
         Next
         Dim r As New Collection
+        If mFile Is Nothing Then Return r
         Dim cat As New IaTreeRow
         cat.Name = "Misc"
         cat.HasChildren = True
         cat.Expanded = True
         Dim ch As IaTreeRow
         If shown Is Nothing Then
-            Set ch = cat.AddChild("Name", "Form1", "String")
+            Set ch = cat.AddChild("Name", FormName(), "String")
             ch.Editable = True
         Else
             Dim i As Long
@@ -120,33 +205,48 @@ Class StandinDesigner
         Return r
     End Function
 
+    Private Function FormName() As String
+        If mForm Is Nothing Then Return ""
+        Return TextOf(mForm, "Name")
+    End Function
+
     ' Shows the changes asked for since the last Pump.
     Public Sub Pump()
         If mPending.Count = 0 Then Exit Sub
         Dim todo As Collection = mPending
         Set mPending = New Collection
         Dim e As Variant
-        Dim c As IaControl
         For Each e In todo
             If e(0) = "select" Then
-                Dim names As Collection = e(1)
-                Dim n As Variant
-                For Each c In mControls
-                    c.Selected = False
-                    For Each n In names
-                        If n = c.Name Then c.Selected = True
-                    Next
-                Next
+                Set mSelected = e(1)
+                Read
+                Server.Changed "designer.get"
             Else
-                Set c = ControlOf(e(1))
-                If Not c Is Nothing Then
-                    Dim v As IaValue = e(3)
-                    c.Properties.SetMember e(2), v
-                    If e(2) = "Name" Then c.Name = v.StrValue
-                    Place c
-                End If
+                SetNow e(1), e(2), e(3)
             End If
         Next
-        Server.Changed "designer.get"
+    End Sub
+
+    ' Writes the property into the file's text, which shows the designer again (Show).
+    Private Sub SetNow(ByVal controlName As String, ByVal propertyName As String, ByVal value As IaValue)
+        If mForm Is Nothing Then Exit Sub
+        Dim list As IaValue = mForm.Member("_children")
+        If list Is Nothing Then Exit Sub
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            If TextOf(list.ItemAt(i), "Name") = controlName Then
+                list.ItemAt(i).SetMember propertyName, value
+                If propertyName = "Name" Then
+                    Dim names As New Collection
+                    Dim n As Variant
+                    For Each n In mSelected
+                        names.Add IIf(n = controlName, value.StrValue, n)
+                    Next
+                    Set mSelected = names
+                End If
+                Work.DesignerEdited mFile, IaJson.Serialize(mDocument)
+                Exit Sub
+            End If
+        Next
     End Sub
 End Class

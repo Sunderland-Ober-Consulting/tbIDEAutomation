@@ -61,6 +61,7 @@ to the page; none of that survives the move. This repository holds:
   package-server request and link), and the project, explorer, editor, language service, problems, compiler, build
   and console over the fixture project `fixture/ConformanceDemo` (an unpacked project folder, copied into the temp
   folder and given on the command line or to `project.open`), each skipped when the IDE does not list what it needs.
+  The designer's cases open a second fixture, `fixture/DesignerDemo`, whose form has two controls.
   The protocol's names come from `IaCatalogue.twin` and SPEC.md section 10 (`lib/catalogue.mjs`).
 - **`test/standin/`**: a stand-in IDE, a built exe over the library whose backend serves the
   lifecycle, the registry tree, a project and an editor held in memory (`Work.twin`), a
@@ -135,6 +136,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   27): `addinsRoots: string[]`, the `--addins` folders in order, in protocol 1.2, with
   `addinsRoot` kept as the first one's `<arch>` subfolder. Each add-in naming the folder or file
   it came from is to follow, once tblaunch can pair an add-in's name with its file.
+- **`editor.open` opens a designer, and the open designer is the active tab's** (owner,
+  2026-12-29; `spec/DESIGN.md` decision 29): no `designer.open`, and the protocol stays at 1.3.
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.

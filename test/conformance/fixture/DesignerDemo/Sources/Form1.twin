@@ -1,0 +1,9 @@
+[Description("")]
+[FormDesignerId("D2B7E6C4-1F58-4A93-8E0D-6B3A95C7F214")]
+[PredeclaredId]
+Class Form1
+
+    Sub New()
+    End Sub
+
+End Class

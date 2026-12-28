@@ -1,0 +1,5 @@
+Module Main
+    Public Sub Main()
+        Form1.Show vbModal
+    End Sub
+End Module
