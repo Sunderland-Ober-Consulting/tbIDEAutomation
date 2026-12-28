@@ -765,8 +765,23 @@ watched by the client.
 
 `build.start` is answered once the build has started, not once it has ended: `build.ended` tells
 the end. A build that ends before it is said to start is answered first, then `build.ended`
-follows. The IDE raises `build.started` and `build.ended` for every build, those it starts on its
-own included (its Build button, `[RunAfterBuild]`).
+follows. The IDE raises `build.started` and `build.ended` for every build, those started with its
+own Build button included.
+
+**A build with a `[RunAfterBuild]` procedure.** The IDE runs the procedure once the output is
+written, and the build can still be refused then, before the procedure's first statement. So
+`build.ended` comes once the build can no longer be refused: at the refusal, or at the first of
+the procedure's first output (a clear of the console included), a pause, and the run's end.
+`run.started` with `what: "runAfterBuild"` follows it, never comes before it, and `run.ended`
+tells the run's end. A refused build has `ok: false` and the reason in `refusal`; its `output`
+still names the file if one was written, and no `run.*` event follows. `log` holds the build's own
+lines, not the procedure's.
+
+A procedure that prints nothing and does not pause holds `build.ended` until its run ends. The
+IDE sets no limit of its own, so a client that builds such a project sets one.
+
+`run.started` and `run.ended` are not raised for `console.execute`, whose answer tells how its run
+went.
 
 ### 5.11 `console`
 

@@ -17,8 +17,11 @@
 ' it too.
 '
 ' The backend calls Started and Ended for every build, those the IDE starts itself included
-' (a press of the Build button, [RunAfterBuild]); Ended keeps the result for build.get. It calls
-' RunStarted and RunEnded for each run of the program the IDE starts.
+' (a press of the Build button); Ended keeps the result for build.get. It calls RunStarted and
+' RunEnded for each run of the program the IDE starts, but not for console.execute's. A build with
+' a [RunAfterBuild] procedure ends once it can no longer be refused: at the refusal, or at the
+' first of the procedure's first output, a pause and the run's end. RunStarted comes after Ended,
+' and never for a refused build.
 
 ' A phase of a build and how long it took.
 [COMCreatable(False)]

@@ -138,6 +138,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   it came from is to follow, once tblaunch can pair an add-in's name with its file.
 - **`editor.open` opens a designer, and the open designer is the active tab's** (owner,
   2026-12-29; `spec/DESIGN.md` decision 29): no `designer.open`, and the protocol stays at 1.3.
+- **`build.ended` comes once a build can no longer be refused, and `run.started` follows it**
+  (owner, 2026-12-29; `spec/DESIGN.md` decision 30): for a `[RunAfterBuild]` procedure, at its
+  refusal, first output, pause or end.
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.

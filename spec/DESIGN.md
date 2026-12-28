@@ -1261,6 +1261,18 @@ ones marked **asks the launcher session** need that session's work and so the ow
     (`gotInitialFormData`) and the RESYNC cover is hidden. A change of the screen's scale
     brings that cover back over an open designer. No shape changes, so the protocol's version
     stays.
+30. **`build.ended` waits until the build can no longer be refused, and `run.started` follows it**
+    (`SPEC.md` section 5.10). **Taken (owner, 2026-12-29).** The compiler can refuse a build when
+    it starts the `[RunAfterBuild]` procedure: BETA 1064 prints LLVM's refusal after
+    `[BUILD] Executing` and after the run's `continued` event, before the procedure's first line
+    (tbLauncher's `jobs/build-facts.job.json`). The alternatives weighed: an end at `Executing`
+    or at `continued` (it says ok for a build that is then refused); a quiet period in the IDE
+    (it can say the same on a slow machine); an end with the run, always (a program that keeps
+    running holds the verdict after it has printed). The cost is a procedure that prints nothing
+    and never ends, which holds `build.ended` until the run is stopped; the client's own limit
+    covers it. A refused build raises no `run.*` event, since none of the procedure ran.
+    `console.execute` raises none either, since its answer tells how its run went. No shape
+    changes, so the protocol's version stays.
 
 ## 14. Open questions, for the lead and for Wayne
 
