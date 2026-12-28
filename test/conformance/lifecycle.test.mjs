@@ -6,11 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { connect, openPipe, pipePath } from "./lib/client.mjs";
-import { startIde, stopIde, exitCode, visibleWindows, freeProfile, readyIde, READY_MS, END_MS } from "./lib/ide.mjs";
+import { startIde, stopIde, exitCode, visibleWindows, freeProfile, readyIde, ideSpec, READY_MS, END_MS } from "./lib/ide.mjs";
 
 test("hello is the first line, and names the protocol, the IDE and what it serves", { timeout: 60000 }, async () => {
   const ide = await startIde();
@@ -201,20 +201,98 @@ function userState() {
   return { registry: q.status === 0 ? q.stdout : "", files };
 }
 
-test("the real registry and the user's profile are the same after a run as before it", { timeout: 120000 }, async () => {
-  const before = userState();
-  const run = await readyIde({});
+// The programs that could write the user's state, sampled every 500 ms from start() to stop(): every
+// process named twinBASIC* or tblaunch*, or as the IDE under test is, with its parent. stop()
+// answers the ones outside the tree of the pid given it, as "name pid".
+function watchOthers() {
+  const image = path.win32.basename(ideSpec().exe).replaceAll("'", "''");
+  const filter = `Name like 'twinBASIC%' or Name like 'tblaunch%' or Name = '${image}'`;
+  const script =
+    `while ($true) { Get-CimInstance Win32_Process -Filter "${filter}" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }; '--'; ` +
+    "[Console]::Out.Flush(); Start-Sleep -Milliseconds 500 }";
+  const ps = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true });
+  const seen = new Map();
+  let text = "";
+  let samples = 0;
+  const waiters = [];
+  ps.stdout.setEncoding("utf8");
+  ps.stdout.on("data", (d) => {
+    text += d;
+    let i;
+    while ((i = text.indexOf("\n")) >= 0) {
+      const line = text.slice(0, i).trim();
+      text = text.slice(i + 1);
+      if (line === "--") {
+        samples++;
+        for (const w of waiters.splice(0)) w();
+        continue;
+      }
+      const m = /^(\d+) (\d+) (.+)$/.exec(line);
+      if (m) seen.set(Number(m[1]), { parent: Number(m[2]), name: m[3] });
+    }
+  });
+  // Resolves once a sample has been taken after the call.
+  const sample = () => {
+    const want = samples + 1;
+    return new Promise((resolve) => {
+      const check = () => (samples >= want ? resolve() : waiters.push(check));
+      check();
+    });
+  };
+  return {
+    sample,
+    stop(pid) {
+      ps.kill();
+      const ours = (p) => {
+        for (let n = 0; n < 64 && p; n++) {
+          if (p === pid) return true;
+          p = seen.get(p)?.parent;
+        }
+        return false;
+      };
+      return [...seen].filter(([p]) => !ours(p)).map(([p, v]) => `${v.name} ${p}`);
+    },
+  };
+}
+
+// One run, from start to quit: what changed in the user's state, and the programs outside the
+// IDE's tree that ran meanwhile.
+async function aRun() {
+  const watch = watchOthers();
+  let pid = 0;
   try {
-    const q = await run.c.request("quit", { code: 0 });
-    assert.deepEqual(q.result, {}, JSON.stringify(q));
-    assert.equal(await exitCode(run.ide, END_MS), 0);
-    await freeProfile(run.ide);
-  } finally {
-    run.c.close();
-    await stopIde(run.ide);
+    await watch.sample();
+    const before = userState();
+    const run = await readyIde({});
+    pid = run.ide.pid;
+    try {
+      const q = await run.c.request("quit", { code: 0 });
+      assert.deepEqual(q.result, {}, JSON.stringify(q));
+      assert.equal(await exitCode(run.ide, END_MS), 0);
+      await freeProfile(run.ide);
+    } finally {
+      run.c.close();
+      await stopIde(run.ide);
+    }
+    const after = userState();
+    await watch.sample();
+    const changed = Object.keys({ ...before.files, ...after.files }).filter((p) => before.files[p] !== after.files[p]);
+    if (after.registry !== before.registry) changed.unshift("the real registry's twinBASIC_IDE key");
+    return { changed, others: watch.stop(pid) };
+  } catch (e) {
+    watch.stop(pid);
+    throw e;
   }
-  const after = userState();
-  assert.equal(after.registry, before.registry, "the real registry's twinBASIC_IDE key changed");
-  const changed = Object.keys({ ...before.files, ...after.files }).filter((p) => before.files[p] !== after.files[p]);
-  assert.deepEqual(changed, [], "files of the user's twinBASIC folders changed");
+}
+
+// The machine may be shared: a change while another twinBASIC program ran is not the IDE's for
+// certain, so the case runs again, up to three runs, and skips when no run had the machine alone.
+test("the real registry and the user's profile are the same after a run as before it", { timeout: 360000 }, async (t) => {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { changed, others } = await aRun();
+    if (!changed.length) return;
+    if (!others.length) assert.deepEqual(changed, [], "the user's state changed, and no other twinBASIC program ran");
+    t.diagnostic(`run ${attempt}: ${changed.length} change(s) while others ran: ${others.join(", ")}`);
+  }
+  t.skip("every run changed the user's state while another twinBASIC program ran");
 });
