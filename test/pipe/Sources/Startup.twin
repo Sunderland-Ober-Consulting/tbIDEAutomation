@@ -7,6 +7,11 @@ Module Startup
     Private Declare PtrSafe Sub ExitProcess Lib "kernel32" (ByVal uExitCode As Long)
 
     Public Sub Main()
+        ' IA_BENCH set: the console's timings (Bench.twin) in place of the cases
+        If Len(Environ$("IA_BENCH")) > 0 Then
+            Bench.Run
+            ExitProcess 0
+        End If
         Dim names As Variant = Array( _
             "Pipe_HelloReachesTheClient", _
             "Pipe_ARequestIsAnswered", _

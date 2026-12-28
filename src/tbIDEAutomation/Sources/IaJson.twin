@@ -518,6 +518,7 @@ Module IaJson
 
     [MustBeQualified]
     Public Function Quote(ByVal s As String) As String
+        If Plain(s) Then Return """" & s & """"
         Dim b As New IaBuf
         WriteString b, s
         Return b.Value()
@@ -565,6 +566,12 @@ Module IaJson
         Dim start As Long = 1
         Dim n As Long = Len(s)
         b.Append """"
+        ' most text needs no escape: found by the bytes, it goes in whole
+        If Plain(s) Then
+            b.Append s
+            b.Append """"
+            Exit Sub
+        End If
         For i = 1 To n
             c = AscW(Mid$(s, i, 1)) And &HFFFF&
             If c < 32 Or c = 34 Or c = 92 Then
@@ -593,6 +600,22 @@ Module IaJson
         If n >= start Then b.Append Mid$(s, start, n - start + 1)
         b.Append """"
     End Sub
+
+    ' Whether s holds no character JSON escapes: none below 32, no " and no \.
+    Private Function Plain(ByVal s As String) As Boolean
+        If Len(s) = 0 Then Return True
+        Dim u() As Byte
+        u = s
+        Dim i As Long
+        Dim lo As Byte
+        For i = 0 To UBound(u) Step 2
+            If u(i + 1) = 0 Then
+                lo = u(i)
+                If lo < 32 Or lo = 34 Or lo = 92 Then Return False
+            End If
+        Next
+        Return True
+    End Function
 
     ' Val reads "." as the decimal point whatever the locale. A number too large for a Double is
     ' held as the largest Double of its sign.

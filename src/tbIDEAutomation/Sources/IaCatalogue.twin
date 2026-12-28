@@ -183,12 +183,12 @@ Module IaCatalogue
     ' section 5 whose result carries a version.
     [MustBeQualified]
     Public Function IsView(ByVal name As String) As Boolean
-        Dim v As Variant
-        For Each v In Split("ide.get window.get settings.get element.items command.list dialog.list layout.get " & _
-                "project.get explorer.get editor.get editor.text problems.get compiler.get console.lines " & _
-                "debugger.get designer.get options.get", " ")
-            If v = name Then Return True
-        Next
+        Select Case name
+            Case "ide.get", "window.get", "settings.get", "element.items", "command.list", "dialog.list", "layout.get", _
+                    "project.get", "explorer.get", "editor.get", "editor.text", "problems.get", "compiler.get", "console.lines", _
+                    "debugger.get", "designer.get", "options.get"
+                Return True
+        End Select
         Return False
     End Function
 

@@ -1,0 +1,131 @@
+' Timings of IaConsole.AddLine and its parts, in a built exe, for 20,000 lines: run when the
+' environment variable IA_BENCH is set (Startup.Main), in place of the cases. Each line says the
+' total and the time per line. A measure, not a test: nothing here fails on a slow machine.
+
+Module Bench
+    Private Declare PtrSafe Function QueryPerformanceCounter Lib "kernel32" (ByRef c As LongLong) As Long
+    Private Declare PtrSafe Function QueryPerformanceFrequency Lib "kernel32" (ByRef f As LongLong) As Long
+
+    Private Const N As Long = 20000
+
+    Private Function Ms() As Double
+        Dim c As LongLong
+        Dim f As LongLong
+        QueryPerformanceCounter c
+        QueryPerformanceFrequency f
+        Return CDbl(c) * 1000# / CDbl(f)
+    End Function
+
+    Private Sub Say(ByVal what As String, ByVal t0 As Double)
+        Dim t As Double = Ms() - t0
+        Report.Line "BENCH " & what & ": " & Format$(t, "0.0") & " ms, " & Format$(t * 1000# / N, "0.00") & " us each"
+    End Sub
+
+    Public Sub Run()
+        Dim i As Long
+        Dim t0 As Double
+        Dim text As String = "line of text number 1234567 with some words in it"
+
+        Kit.BeginBuild
+        t0 = Ms()
+        For i = 1 To N
+            Kit.Server.Console.AddLine "print", text
+        Next
+        Say "AddLine, not subscribed (sink)", t0
+
+        Kit.BeginBuild
+        Kit.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""console.*""]}}"
+        t0 = Ms()
+        For i = 1 To N
+            Kit.Server.Console.AddLine "print", text
+        Next
+        Say "AddLine, subscribed (sink)", t0
+
+        t0 = Ms()
+        Kit.Send "{""id"":2,""method"":""console.lines""}"
+        Say "console.lines of N lines (sink), total", t0
+
+        Kit.BeginBuild
+        Kit.Send "{""id"":3,""method"":""console.execute"",""params"":{""text"":""Flood""}}"
+        For i = 1 To N
+            Kit.Server.Console.AddLine "print", text
+        Next
+        t0 = Ms()
+        Kit.BuildFake.LastOp.Complete
+        Say "console.execute's answer of N lines (sink)", t0
+        Report.Line "BENCH answer length " & Len(Kit.Sink.LastLine) & ": " & Left$(Kit.Sink.LastLine, 120)
+
+        t0 = Ms()
+        For i = 1 To N
+            Kit.Server.Changed "console.lines"
+        Next
+        Say "IaServer.Changed", t0
+
+        t0 = Ms()
+        For i = 1 To N
+            Kit.Server.Emit "console.line", Nothing
+        Next
+        Say "IaServer.Emit, subscribed, no params (sink)", t0
+
+        Dim l As New IaConsoleLine
+        l.Id = 5
+        l.Kind = "print"
+        l.Text = text
+        Dim ev As New IaEventStream
+        t0 = Ms()
+        For i = 1 To N
+            Dim p As IaValue = IaJson.NewObject()
+            p.SetMember "line", l.ToJson()
+            Dim s As String = ev.NextLine("console.line", p)
+        Next
+        Say "event JSON built and serialised", t0
+
+        t0 = Ms()
+        For i = 1 To N
+            Dim v As IaValue = Kit.Server.StateView()
+        Next
+        Say "IaServer.StateView", t0
+
+        t0 = Ms()
+        For i = 1 To N
+            Dim q As String = IaJson.Quote(text)
+        Next
+        Say "IaJson.Quote of a 50-char line", t0
+
+        t0 = Ms()
+        For i = 1 To N
+            Dim b() As Byte = IaLines.Frame("{""event"":""console.line"",""seq"":12,""params"":{""line"":{""id"":5,""kind"":""print"",""time"":"""",""text"":""" & text & """}}}")
+        Next
+        Say "IaLines.Frame of an event line", t0
+        ' through a real pipe host, the client subscribed, the lines read after
+        Dim fake As New FakeBuildConsole
+        Dim name As String = PipeKit.NewName()
+        Dim host As New IaPipeHost
+        PipeKit.Track host
+        Dim server As IaServer = New IaServer(fake, host)
+        Dim why As String
+        Dim inUse As Boolean
+        If Not host.Open(server, name, why, inUse) Then Err.Raise 5, "Bench", why
+        Dim client As New PipeClient
+        If client.Connect(name) <> 0 Then Err.Raise 5, "Bench", "no connection"
+        Dim line As String
+        client.ReadLine host, 5000, line
+        client.Send "{""id"":0,""method"":""configure""}"
+        client.ReadLine host, 5000, line
+        client.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""console.*""]}}"
+        client.ReadLine host, 5000, line
+        t0 = Ms()
+        For i = 1 To N
+            server.Console.AddLine "print", text
+        Next
+        Say "AddLine, subscribed (pipe host)", t0
+        t0 = Ms()
+        Dim got As Long
+        Do While got < N
+            If Not client.ReadLine(host, 5000, line) Then Exit Do
+            If InStr(line, "console.line") > 0 Then got = got + 1
+        Loop
+        Say "the client reading the lines (" & got & ")", t0
+        PipeKit.ShutdownAll
+    End Sub
+End Module

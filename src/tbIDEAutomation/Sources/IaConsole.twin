@@ -55,6 +55,12 @@ Class IaConsoleLine
         v.SetMember "text", IaJson.NewString(Text)
         Return v
     End Function
+
+    ' ToJson's object as JSON text.
+    Public Function JsonText() As String
+        Return "{""id"":" & CStr(Id) & ",""kind"":" & IaJson.Quote(Kind) & ",""time"":" & IaJson.Quote(Time) & _
+            ",""text"":" & IaJson.Quote(Text) & "}"
+    End Function
 End Class
 
 ' What a backend gives of its console's controls.
@@ -179,9 +185,7 @@ Class IaConsole
         mLines.Add l
         mActivityMs = mClock.NowMs()
         mServer.Changed "console.lines"
-        Dim p As IaValue = IaJson.NewObject()
-        p.SetMember "line", l.ToJson()
-        mServer.Emit "console.line", p
+        If mServer.Wants("console.line") Then mServer.EmitJson "console.line", "{""line"":" & l.JsonText() & "}"
         Look l
         Return l.Id
     End Function
@@ -197,10 +201,12 @@ Class IaConsole
         l.Text = l.Text & text
         mActivityMs = mClock.NowMs()
         mServer.Changed "console.lines"
-        Dim p As IaValue = IaJson.NewObject()
-        p.SetMember "id", IaJson.NewInt(l.Id)
-        p.SetMember "text", IaJson.NewString(text)
-        mServer.Emit "console.appended", p
+        If mServer.Wants("console.appended") Then
+            Dim p As IaValue = IaJson.NewObject()
+            p.SetMember "id", IaJson.NewInt(l.Id)
+            p.SetMember "text", IaJson.NewString(text)
+            mServer.Emit "console.appended", p
+        End If
         Look l
     End Sub
 
@@ -465,15 +471,27 @@ Class IaConsole
             End If
         Next
         If c.Finished Then Exit Sub
-        Dim r As IaValue = IaJson.NewObject()
-        r.SetMember "lines", LinesJson(mark, -1)
-        r.SetMember "paused", IaJson.NewBool(op.Paused)
+        ' written as text, since a run can print hundreds of thousands of lines
+        Dim b As New IaBuf
+        b.Append "{""lines"":["
+        Dim l As IaConsoleLine
+        Dim first As Boolean = True
+        For Each l In mLines
+            If l.Id > mark Then
+                If Not first Then b.Append ","
+                first = False
+                b.Append l.JsonText()
+            End If
+        Next
+        b.Append "],""paused"":"
         If op.Paused Then
-            r.SetMember "reason", IaJson.NewString(op.Reason)
+            b.Append "true,""reason"":"
+            b.Append IaJson.Quote(op.Reason)
         Else
-            r.SetMember "reason", IaJson.NewNull()
+            b.Append "false,""reason"":null"
         End If
-        c.Respond r
+        b.Append "}"
+        c.RespondJson b.Value()
     End Sub
 End Class
 

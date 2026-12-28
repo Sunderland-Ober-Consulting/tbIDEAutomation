@@ -1749,8 +1749,7 @@ Class IaPipeHost
     End Function
 
     Private Sub Publish()
-        Dim text As String = IaJson.Serialize(mServer.StateView())
-        If Len(text) > 2 Then text = Mid$(text, 2, Len(text) - 2) Else text = ""
+        Dim text As String = mServer.StateText()
         If text <> mPublished Or Len(mPublished) = 0 Then
             mPublished = text
             IaPipeWorker.IaPwPublish mSlot, text

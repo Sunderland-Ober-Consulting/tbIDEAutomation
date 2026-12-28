@@ -78,6 +78,14 @@ Class IaCall
         Finish IaWire.ResultLine(mId, result), True
     End Sub
 
+    ' The answer {id, result}, the result given as JSON text, an object: for an answer too large
+    ' to build as values first (console.execute's lines). A view's answer goes through Respond,
+    ' so that the substitutions apply to it.
+    Public Sub RespondJson(ByVal resultJson As String)
+        If IaCatalogue.IsView(mMethod) Then Err.Raise 5, "IaCall", "a view's answer goes through Respond: " & mMethod
+        Finish IaWire.ResultLineJson(mId, resultJson), True
+    End Sub
+
     ' The answer {id, error: {code, message, data?}}, with a code of SPEC.md section 2.1.
     Public Sub Fail(ByVal code As String, ByVal message As String, Optional ByVal data As IaValue = Nothing)
         Finish IaWire.ErrorLine(mId, code, message, data), False
@@ -236,6 +244,11 @@ Class IaServer
     ' The names of the library's domains the backend withholds (IaWithheld), each item its own
     ' name: hello does not list them, a request for one is unsupported, and no such event is sent.
     Private mWithheld As Collection
+    ' KnowEmit's answers for the last event's name.
+    Private mEmitKnown As Boolean
+    Private mEmitName As String
+    Private mEmitWithheld As Boolean
+    Private mEmitWritten As Boolean
 
     Public Sub New(ByVal backend As IaIdeBackend, ByVal output As IaOutput, Optional ByVal clock As IaClock = Nothing)
         Set mBackend = backend
@@ -251,6 +264,7 @@ Class IaServer
         Set mWithheld = New Collection
         Set mWaits = New Collection
         Set mViews = New Collection
+        mEmitKnown = False
         Set mConfig = New IaConfig
         Set mClipboard = New IaClipboard
         Set mHeld = New Collection
@@ -396,6 +410,7 @@ Class IaServer
                 Next
             End If
         End If
+        mEmitKnown = False
         ' the private clipboard's store is the library's, but only a backend whose copy and paste
         ' use it can claim it (SPEC.md section 3.2, clipboard)
         mPrivateClipboard = False
@@ -699,13 +714,50 @@ Class IaServer
     ' An event, written when the client has subscribed to it (SPEC.md section 2,
     ' "Subscriptions"), and always for hello, ready and exiting.
     Public Sub Emit(ByVal name As String, Optional ByVal params As IaValue = Nothing)
-        If Not IaCatalogue.IsEvent(name) Then Err.Raise 5, "IaServer.Emit", "not an event of the protocol: " & name
+        KnowEmit name
         If mEnded Or Not mStarted Then Exit Sub
         ' an event the backend withholds is not served
-        If Contains(mWithheld, name) Then Exit Sub
-        If Subscribed(name) Then mOut.WriteLine mEvents.NextLine(name, params)
+        If mEmitWithheld Then Exit Sub
+        If mEmitWritten Then mOut.WriteLine mEvents.NextLine(name, params)
         ' wait.event sees every event, subscribed or not
         EventCame name, params
+    End Sub
+
+    ' Emit with the params given as JSON text, an object, for a caller that makes many events: the
+    ' params are parsed only for a wait.event.
+    Public Sub EmitJson(ByVal name As String, ByVal paramsJson As String)
+        KnowEmit name
+        If mEnded Or Not mStarted Then Exit Sub
+        If mEmitWithheld Then Exit Sub
+        If mEmitWritten Then mOut.WriteLine mEvents.NextLineJson(name, paramsJson)
+        If mWaits.Count > 0 Then EventCame name, IaJson.Parse(paramsJson)
+    End Sub
+
+    ' Whether an Emit of the event now would reach anyone: the client, subscribed to it, or a
+    ' wait.event on it. A caller that makes many events (a flood of console lines) builds the
+    ' params only when it would.
+    Public Function Wants(ByVal name As String) As Boolean
+        KnowEmit name
+        If mEnded Or Not mStarted Or mEmitWithheld Then Return False
+        If mEmitWritten Then Return True
+        Dim w As IaWait
+        For Each w In mWaits
+            If w.Kind = "event" And w.EventName = name Then Return True
+        Next
+        Return False
+    End Function
+
+    ' The checks of Emit for the event, kept for the last event's name until the subscriptions
+    ' change, since a missed Collection key costs a raised error each time.
+    Private Sub KnowEmit(ByVal name As String)
+        If mEmitKnown Then
+            If StrComp(name, mEmitName, vbBinaryCompare) = 0 Then Exit Sub
+        End If
+        If Not IaCatalogue.IsEvent(name) Then Err.Raise 5, "IaServer.Emit", "not an event of the protocol: " & name
+        mEmitName = name
+        mEmitWithheld = Contains(mWithheld, name)
+        mEmitWritten = Subscribed(name)
+        mEmitKnown = True
     End Sub
 
     ' ---- views and their versions (SPEC.md section 4, Version) -------------------------------
@@ -729,6 +781,7 @@ Class IaServer
         If view = "dialog.list" And mStarted Then mDialogs.Look
         If view = "layout.get" And Not mLayouts Is Nothing Then Emit "layout.changed"
         If mEnded Then Exit Sub
+        If mWaits.Count = 0 Then Exit Sub
         Dim w As IaWait
         For Each w In Snapshot()
             If w.Kind = "change" And w.View = view Then
@@ -1870,6 +1923,7 @@ Class IaServer
                 mSubs.Remove name
             End If
         Next
+        mEmitKnown = False
         mOut.WriteAnswer mLineNo, IaWire.ResultLine(req.Id, Nothing)
     End Sub
 
@@ -1972,6 +2026,15 @@ Class IaServer
         End If
         v.SetMember "version", IaJson.NewInt(Version("ide.get"))
         Return v
+    End Function
+
+    ' StateView's members as JSON text, without the braces: what the pipe publishes for the
+    ' worker's ide.get before each line it writes. StateView serialises the view already.
+    Friend Function StateText() As String
+        StateView
+        Dim inner As String
+        If Len(mIdeText) > 2 Then inner = Mid$(mIdeText, 2, Len(mIdeText) - 2) & ","
+        Return inner & """version"":" & CStr(Version("ide.get"))
     End Function
 
     ' Whether a wait.change on the ide view waits: Tick reads the view while one does.

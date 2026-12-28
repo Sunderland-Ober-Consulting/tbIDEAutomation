@@ -2,6 +2,7 @@
 '
 '   IaWire.ReadRequest   a line -> IaRequest, or why it is not one
 '   IaWire.ResultLine    the answer {id, result}
+'   IaWire.ResultLineJson  the same, its result given as JSON text
 '   IaWire.ErrorLine     the answer {id, error: {code, message, data?}}
 '   IaEventStream        events {event, seq, params}, seq from 1 and gapless on one connection
 '
@@ -37,6 +38,13 @@ Class IaEventStream
         If params Is Nothing Then Set params = IaJson.NewObject()
         e.SetMember "params", params
         Return IaJson.Serialize(e)
+    End Function
+
+    ' The line of the next event, its params given as JSON text, an object: what NextLine
+    ' writes, without building the params as values.
+    Public Function NextLineJson(ByVal name As String, ByVal paramsJson As String) As String
+        mSeq = mSeq + 1
+        Return "{""event"":" & IaJson.Quote(name) & ",""seq"":" & CStr(mSeq) & ",""params"":" & paramsJson & "}"
     End Function
 End Class
 
@@ -227,6 +235,13 @@ Module IaWire
         Dim data As IaValue = IaJson.NewObject()
         data.SetMember "member", IaJson.NewString(req.ProblemMember)
         Return ErrorLine(req.Id, req.Problem, req.Message, data)
+    End Function
+
+    ' {id, result}, the result given as JSON text, an object.
+    [MustBeQualified]
+    Public Function ResultLineJson(ByVal id As IaValue, ByVal resultJson As String) As String
+        If id Is Nothing Then Set id = IaJson.NewNull()
+        Return "{""id"":" & IaJson.Serialize(id) & ",""result"":" & resultJson & "}"
     End Function
 
     ' {id, result}. id Nothing is a JSON null; result Nothing is an empty object.
