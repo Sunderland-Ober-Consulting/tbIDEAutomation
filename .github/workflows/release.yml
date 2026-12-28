@@ -27,7 +27,7 @@ jobs:
     env:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 1
@@ -37,7 +37,7 @@ jobs:
       - name: Fetch the tag object
         run: git fetch --depth 1 --force origin "refs/tags/$TAG:refs/tags/$TAG"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
