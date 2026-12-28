@@ -470,7 +470,7 @@ allow-list of domains. This is the one place the API carries another protocol, a
 deliberate: web content is a DOM and the DevTools protocol is its model; a second element
 model for it would be a translation Wayne would have to write and we would have to trust. The
 allow-list keeps the owner's rule: `Runtime`, `Debugger`, `Page.addScriptToEvaluateOnNewDocument`
-and anything else that runs script are refused with `unsupported`. Input to a frame goes
+and anything else that runs script are refused with `webRefused` (SPEC.md section 5.16). Input to a frame goes
 through `web.devtools` as `Input.*` at the frame's own coordinates, which the IDE translates
 from client coordinates when the client asks `element.click` on an element inside the frame;
 a raster capture composites the frame's pixels; a vector capture of a target that holds a

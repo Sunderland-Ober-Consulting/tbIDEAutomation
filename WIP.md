@@ -123,6 +123,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   26 (a wait on an unresponsive UI thread answers `timeout`; a bad line is answered `badLine`
   before the close; menu paths ignore case and `&`; `except` for `wait.idle` and `wait.change`;
   the text's version is the file's own) were taken on 2026-12-27.
+- **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
+  the reading the library and the suite follow is now the protocol's. One example is
+  `compiler.crashed`'s `restarts` as the Safe Mode count.
 - **The specification is not published, and does not go to Wayne, until both hold**: the
   implementation on the current IDE runs, and the documentation's tools operate the IDE through the
   protocol alone, with no CDP left. Then it becomes public and properly documented.
@@ -241,7 +244,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.0, every owner decision taken.
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.1, every owner decision taken, and
+   its readings approved (owner, 2026-12-28).
 4. The library here, and the `WebViewBackend` in tblaunch.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP.
