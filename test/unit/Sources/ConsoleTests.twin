@@ -184,8 +184,25 @@ Module ConsoleTests
         Kit.Server.Console.AddLine "ide", "(time taken: 0.0001s)"
         Kit.BuildFake.LastOp.Complete
         Assert.Strict.AreEqual "2:Hello 3:Hello 4:(time taken: 0.0001s) ", Texts(Kit.Sink.LastLine, "result.lines")
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.paused")
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.reason")
         Request "console.execute", "{}", 2
         Assert.Strict.AreEqual """text""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+    End Sub
+
+    [TestCase]
+    Public Sub Execute_AnswersAtAPauseWithItsReason()
+        Kit.BeginBuild
+        Request "console.execute", "{""text"":""Fails""}"
+        Assert.Strict.AreEqual "execute Fails", Kit.BuildFake.TakeLog()
+        Kit.Server.Console.AddLine "input", "Fails"
+        Kit.Server.Console.AddLine "print", "failing"
+        Kit.BuildFake.LastOp.Paused = True
+        Kit.BuildFake.LastOp.Reason = "error"
+        Kit.BuildFake.LastOp.Complete
+        Assert.Strict.AreEqual "1:Fails 2:failing ", Texts(Kit.Sink.LastLine, "result.lines")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.paused")
+        Assert.Strict.AreEqual """error""", Kit.Field(Kit.Sink.LastLine, "result.reason")
     End Sub
 
     [TestCase]

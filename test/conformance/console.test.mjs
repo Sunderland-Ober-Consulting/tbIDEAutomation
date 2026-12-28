@@ -8,7 +8,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, loadedProject } from "./lib/project.mjs";
+import { stageProject } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
 const RUN_MS = 60000;
@@ -22,8 +22,8 @@ before(async () => {
   stage = stageProject();
   try {
     run = await readyIde({}, { project: stage.open });
-    if (!lacks(run.hello, "project.get", "project.files", "console.lines", "console.line").length) {
-      await loadedProject(run.c);
+    if (!lacks(run.hello, "console.lines", "console.line").length) {
+      projectReady();
       assert.deepEqual((await run.c.request("subscribe", { events: ["console.*"] })).result, {});
       if (!lacks(run.hello, "compiler.get").length) {
         const r = await run.c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
@@ -41,8 +41,13 @@ after(async () => {
   stage?.remove();
 });
 
+// ready waits for a project named on the command line to load (SPEC.md 3.4), and names it.
+function projectReady() {
+  assert.ok(typeof run.ready?.project === "string" && run.ready.project !== "", `ready names no project: ${JSON.stringify(run.ready)}`);
+}
+
 function skipUnless(t, ...names) {
-  return skipsFor(t, run?.hello, failed, "project.get", "project.files", "console.lines", "console.line", ...names);
+  return skipsFor(t, run?.hello, failed, "console.lines", "console.line", ...names);
 }
 
 function shapeOfLine(l) {
@@ -80,7 +85,14 @@ test("console.execute answers the lines the run added, Hello's print among them,
   const { c } = run;
   const mark = (await lines(c)).last;
   const from = c.log.length;
-  const got = await hello(c);
+  const r = await c.request("console.execute", { text: "Hello" }, { timeout: RUN_MS });
+  assert.ok(Array.isArray(r.result?.lines), JSON.stringify(r));
+  if (run.hello.params.protocol.minor >= 3) {
+    // a run that ends (SPEC.md 5.11; paused and reason are protocol 1.3's)
+    assert.equal(r.result.paused, false, JSON.stringify(r.result));
+    assert.equal(r.result.reason, null, JSON.stringify(r.result));
+  }
+  const got = r.result.lines;
   got.forEach(shapeOfLine);
   assert.ok(got.every((l) => l.id > mark), JSON.stringify({ mark, got }));
   assert.ok(got.some((l) => l.kind === "print" && l.text === "Hello"), JSON.stringify(got));

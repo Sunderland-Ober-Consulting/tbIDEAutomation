@@ -8,7 +8,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, loadedProject, mainPath, lf } from "./lib/project.mjs";
+import { stageProject, mainPath, lf } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
 const BUILD_MS = 120000;
@@ -22,9 +22,9 @@ before(async () => {
   stage = stageProject();
   try {
     run = await readyIde({}, { project: stage.open });
-    if (!lacks(run.hello, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended").length) {
-      await loadedProject(run.c);
-      main = await mainPath(run.c);
+    if (!lacks(run.hello, "build.start", "build.get", "build.started", "build.ended").length) {
+      projectReady();
+      if (!lacks(run.hello, "project.files").length) main = await mainPath(run.c);
       assert.deepEqual((await run.c.request("subscribe", { events: ["build.*"] })).result, {});
       await compilerIdle(run.c);
     }
@@ -39,8 +39,13 @@ after(async () => {
   stage?.remove();
 });
 
+// ready waits for a project named on the command line to load (SPEC.md 3.4), and names it.
+function projectReady() {
+  assert.ok(typeof run.ready?.project === "string" && run.ready.project !== "", `ready names no project: ${JSON.stringify(run.ready)}`);
+}
+
 function skipUnless(t, ...names) {
-  return skipsFor(t, run?.hello, failed, "project.get", "project.files", "build.start", "build.get", "build.started", "build.ended", ...names);
+  return skipsFor(t, run?.hello, failed, "build.start", "build.get", "build.started", "build.ended", ...names);
 }
 
 // wait.idle for the compiler, when the IDE has a compiler condition to give.
@@ -110,7 +115,7 @@ test("a clean answers started and ends with kind clean", async (t) => {
 });
 
 test("a build of a project with an error ends with ok false and no output", async (t) => {
-  if (skipUnless(t, "editor.open", "editor.text", "editor.replace", "editor.undoTo")) return;
+  if (skipUnless(t, "project.files", "editor.open", "editor.text", "editor.replace", "editor.undoTo")) return;
   const { c } = run;
   const o = await c.request("editor.open", { file: main }, { timeout: 30000 });
   assert.ok(o.result, `editor.open: ${JSON.stringify(o)}`);

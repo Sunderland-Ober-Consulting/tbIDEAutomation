@@ -442,7 +442,7 @@ node: { handle, id, role, name, text, bounds: {x, y, w, h} (client px, 1x),
 | `editor` | the active editor: file, text, cursor, selection, focus, scroll position, visible range; the tabs (name, file, selected, dirty, loading, bounds); markers, decorations, folding and breakpoints by line; the position of a line and column on screen (`editor.positionRect`); the open widgets (hover text and links, signature help, the completion rows, add-in widgets) | `editor.open {file, line, column}` (returns once the cursor is final), `editor.setCursor`, `editor.setSelection`, `editor.replace {range, text}`, `editor.setText`, `editor.undoTo {version}`, `editor.closeTab`, `editor.revealLine`, `editor.command {id}` (an editor's own command by id) |
 | `language` | the compiler's answers as the IDE asks them: `language.hover`, `language.definition`, `language.completion` (lazy too), `language.signatureHelp`, each at `{file, line, column}`; pending requests | |
 | `problems` | the counts (four severities) and every row (severity, code, message, file, line, column), one answer, with the compile's sequence number | the filters (`showHints`, `showInfos`) |
-| `console` | every line with a monotonic id, its kind (colour class: print, IDE, error, link), its time and its text as printed, whitespace exact; `console.lines {since: id}`; an appended line keeps its id and raises `console.appended` | `console.clear`, `console.execute {text}` (returns when the run has printed its "time taken" line), `console.setTimestamps`; events `console.line`, `console.cleared {lines}` with the lines erased |
+| `console` | every line with a monotonic id, its kind (colour class: print, IDE, error, link), its time and its text as printed, whitespace exact; `console.lines {since: id}`; an appended line keeps its id and raises `console.appended` | `console.clear`, `console.execute {text}` (returns when the run ends or first pauses; decision 28), `console.setTimestamps`; events `console.line`, `console.cleared {lines}` with the lines erased |
 | `compiler` | state (idle, compiling, down, safeMode), pid, arch, the services badge (OPERATIONAL, LIMITED, ... with its tooltip), licence (set, edition), the last compile's seq and counts, the add-in list as the compiler reports it and the add-in root folder; the request tap as events (`compiler.request/response {channel, id, method, ms}`) when subscribed | `compiler.restart`, `compiler.setTarget {arch | "nocompile"}` (Safe Mode on purpose, and off, with no project open) |
 | `build` | the last build: verdict, output file, refusal, phases, the `[RunAfterBuild]` run's phases | `build.start {kind: "build" | "clean"}`, refused with `licencePending` or `uiLocked`; events `build.started`, `build.ended {ok, output, refusal, log}`, `run.started/ended` |
 | `debugger` | running, paused, the stop place, the error panel (header, text, frame, buttons), the call stack, locals and watches as trees of `{name, value, type, expanded, children}`, the memory pane's rows, the breakpoints | `debugger.evaluate {expression, context: "repl" | "test"}` (the test context is `tbrun --tests`'s), `debugger.addWatch/clearWatches`, `debugger.setBreakpoint/clearBreakpoints {file, line}`, `debugger.expand {path}`, `debugger.setValue {path, value}`, `debugger.hover {file, line, column}`, `debugger.errorPanel.press {button}`, `debugger.memory.show {expression}`; the run and step commands through `command.execute` |
@@ -1234,6 +1234,19 @@ ones marked **asks the launcher session** need that session's work and so the ow
     folder of `addinsRoots` beside it, which shows where each loaded add-in was found rather
     than where the IDE was told to look. It waits on tblaunch: the compiler lists add-ins by
     name alone, and tblaunch cannot yet pair a name with its file.
+28. **`console.execute` answers when the run pauses, not only when it ends** (`SPEC.md` section
+    5.11, protocol 1.3): `paused: boolean` and `reason: string | null` in its result. **Taken
+    (owner, 2026-12-28).** A run that hits a runtime error stops at the error, paused, and
+    prints no "time taken" line until it is stopped. If the answer waited for the end, a client
+    running code that may fail would wait out its timeout, or would have to watch
+    `debugger.stopped` beside the request and stop the run itself. The documentation's tools
+    run examples whose errors are the result they want (`bug_repro`, `tbrun`). The answer at
+    the pause gives them the lines so far and why the run stopped, and leaves the run paused, so
+    that the client can read the error panel, the stack and the variables before it stops it.
+    The alternative weighed: answer only at the end, the reading the stand-in had (a pause is
+    not an end), with `timeout` for a client that stops nothing. `reason` takes the names
+    `debugger.stopped` gives, so that a client needs no second list. The two members are new,
+    and a minor version only adds (section 10 of `SPEC.md`).
 
 ## 14. Open questions, for the lead and for Wayne
 

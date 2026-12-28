@@ -498,7 +498,7 @@ Class StandinDebugger
     End Sub
 
     ' console.execute of a Sub's name: true when the project has the Sub, and the run has begun;
-    ' the debugger ends op at the run's end.
+    ' the debugger ends op at the run's first pause or at its end.
     Public Function StartFromConsole(ByVal name As String, ByVal op As IaOperation, ByVal startMs As Double) As Boolean
         If Not mRun Is Nothing Then Return False
         Dim run As New StandinRun
@@ -543,6 +543,15 @@ Class StandinDebugger
             mPanel.Buttons.Add "Stop"
             Set mPanel.Bounds = New IaRect
             mPanel.Bounds.SetTo 200, 600, 400, 90
+        End If
+        ' console.execute answers at the run's first pause (SPEC.md 5.11); Finish still writes the
+        ' time taken at the end.
+        If Not mExecOp Is Nothing Then
+            If Not mExecOp.Finished Then
+                mExecOp.Paused = True
+                mExecOp.Reason = why
+                mExecOp.Complete
+            End If
         End If
     End Sub
 

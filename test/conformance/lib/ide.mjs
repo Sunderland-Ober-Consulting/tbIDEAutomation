@@ -101,8 +101,8 @@ export async function readyIde(configure = {}, options = {}) {
     const params = typeof configure === "function" ? configure(hello) : configure;
     const configured = await c.request("configure", params);
     if (!configured.result) throw new Error(`configure failed: ${JSON.stringify(configured)}`);
-    await c.event("ready", { timeout: READY_MS });
-    return { ide, c, hello, configured };
+    const ready = (await c.event("ready", { timeout: READY_MS })).params;
+    return { ide, c, hello, configured, ready };
   } catch (e) {
     await stopIde(ide);
     if (hello && e && typeof e === "object") e.hello = hello;

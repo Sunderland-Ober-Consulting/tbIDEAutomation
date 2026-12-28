@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-28, protocol version 1.2; every owner decision taken.** A member
+**Status: draft 4, 2026-12-28, protocol version 1.3; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -141,7 +141,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 2}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 3}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -769,10 +769,19 @@ ConsoleLine = { id: int, kind: "print" | "ide" | "error" | "link" | "input" | "o
 |---|---|
 | `console.lines {since?: int, count?: int}` | `{ lines: ConsoleLine[], first: int, last: int, cleared: int, version }`: `since` is a line id (exclusive); `cleared` counts clears so far |
 | `console.clear {}` **A** | `{}` |
-| `console.execute {text}` **A** | `{ lines: ConsoleLine[] }` once the run has ended (the IDE's "time taken" line) |
+| `console.execute {text}` **A** | `{ lines: ConsoleLine[], paused: boolean, reason: string | null }` once the run has ended or has paused |
 | `console.setTimestamps {on}` **A** | `{}` |
 | `console.input {}` | `{ text, completion: {rows: string[], selected} | null }` |
 | `console.wait {since: int, pattern?: string, regex?: boolean, quietMs?: int, timeout?}` | `{ line: ConsoleLine | null, quiet: boolean }`: the first line after `since` matching `pattern`, or `quiet: true` once no line came for `quietMs` |
+
+`console.execute` answers when the run it started ends, or when it first pauses, whichever comes
+first. At an end, `paused` is false and `reason` null. At a pause (a breakpoint, a break, or a
+runtime error), `paused` is true and `reason` is the one `debugger.stopped` gives (section
+5.12); the run stays paused, and the client continues or stops it with the debugger's commands
+or `debugger.errorPanel.press`. A run that pauses gives no "time taken" line before the answer.
+After a pause, the run's later lines come as `console.line`, and its end as `debugger.changed`
+with `running` false. `lines` holds the lines added since the request, as `console.lines` holds
+them. `paused` and `reason` are protocol 1.3's: an IDE of 1.2 answers only at the end.
 
 `text` is exactly what was printed, white space kept. A line continued (`Debug.Print x;` then
 more) keeps its id and raises `console.appended`, whose `text` is the text appended, not the
@@ -1250,6 +1259,8 @@ and asserts, among the rest:
 - input: a click on a covered element is `covered`; `element.click` on the Build button starts a
   build; a key pair fires an add-in shortcut; a right click opens a context menu read by
   `menu.items`;
+- console: `console.execute` of a Sub that ends answers `paused: false`, and of one that raises an
+  error answers `paused: true` with `reason: "error"` and the lines it printed first;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`
   folder with it, and `addinsRoot` agrees with both;
 - isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is

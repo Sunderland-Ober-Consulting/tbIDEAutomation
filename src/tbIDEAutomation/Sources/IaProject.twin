@@ -64,6 +64,10 @@ Class IaOperation
     Public Evaluation As IaEvaluation
     ' web.devtools: the browser's result, an object; Nothing is {}.
     Public Result As IaValue
+    ' console.execute: whether the run has paused rather than ended, and the reason
+    ' debugger.stopped gives for the pause (SPEC.md 5.11).
+    Public Paused As Boolean
+    Public Reason As String
 
     Private mOwner As IaOperationOwner
     Private mCall As IaCall

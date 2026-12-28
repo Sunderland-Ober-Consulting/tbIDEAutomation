@@ -4,7 +4,8 @@
 // watches added and cleared; the requests that need a pause refused without one; and a run of Count
 // that stops at a breakpoint, its stack, variables (an array expanded), an edit of a local, its
 // hover, watch, evaluation and memory, then continues to its end; and a run of Fails that stops on
-// its error, whose panel's Stop ends the run. An IDE that does not list what a case needs skips it.
+// its error, whose panel's Stop ends the run; and console.execute of Fails, answered at the error's
+// pause with the line printed before it. An IDE that does not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -240,4 +241,24 @@ test("a run that raises an error stops with the error panel, and its Stop ends t
   await c.event("run.ended", { timeout: RUN_MS });
   const end = await debuggerWhen(c, (x) => !x.running, "the run's end");
   assert.equal(end.errorPanel, null, JSON.stringify(end));
+});
+
+test("console.execute of a Sub that raises an error answers at the pause, paused with reason error", async (t) => {
+  if (skipUnless(t, "console.execute", "debugger.errorPanel.press")) return;
+  if (run.hello.params.protocol.minor < 3) {
+    t.skip(`the IDE speaks protocol 1.${run.hello.params.protocol.minor}; console.execute's paused is 1.3's`);
+    return;
+  }
+  const { c } = run;
+  const r = await c.request("console.execute", { text: "Fails" }, { timeout: RUN_MS });
+  assert.ok(r.result, JSON.stringify(r));
+  assert.equal(r.result.paused, true, JSON.stringify(r.result));
+  assert.equal(r.result.reason, "error", JSON.stringify(r.result));
+  assert.ok(r.result.lines.some((l) => l.kind === "print" && l.text === "failing"), JSON.stringify(r.result.lines));
+  const g = await debuggerWhen(c, (x) => x.paused && x.errorPanel, "the error panel");
+  assert.equal(g.place?.line, 15, JSON.stringify(g));
+  const p = await c.request("debugger.errorPanel.press", { button: "Stop" });
+  assert.deepEqual(p.result, {}, JSON.stringify(p));
+  const end = await debuggerWhen(c, (x) => !x.running, "the run's end");
+  assert.equal(end.paused, false, JSON.stringify(end));
 });

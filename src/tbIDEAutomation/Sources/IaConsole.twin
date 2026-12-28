@@ -24,8 +24,9 @@
 ' console.clear and console.setTimestamps are answered, as problems.setFilters is
 ' (IaProblems.twin), once the change shows (a clear counted after the request; the timestamps as
 ' asked) and the ui condition has held for 100 ms. console.execute goes to the backend with an
-' IaOperation, which it completes once the run has ended (the IDE's "time taken" line); the answer
-' holds the lines added since the request, those still held.
+' IaOperation, which it completes once the run has ended, or once it first pauses, with Paused
+' and Reason set; the answer holds the lines added since the request, those still held, and
+' paused and reason (null at an end).
 '
 ' console.wait is the library's: the first held line above since whose text holds pattern (any
 ' line when pattern is not given), the line checked again when text is appended to it; or, with
@@ -64,7 +65,9 @@ Class IaConsoleModel
     End Sub
 
     ' Types text into the console's input and presses Enter. The backend completes op once the
-    ' run has ended, or fails it with a code of SPEC.md section 2.1.
+    ' run has ended, or once it first pauses (a breakpoint, a break, a runtime error) with
+    ' op.Paused true and op.Reason as debugger.stopped gives it, leaving the run paused; or it
+    ' fails op with a code of SPEC.md section 2.1.
     Public Sub Execute(ByVal text As String, ByVal op As IaOperation)
     End Sub
 
@@ -464,6 +467,12 @@ Class IaConsole
         If c.Finished Then Exit Sub
         Dim r As IaValue = IaJson.NewObject()
         r.SetMember "lines", LinesJson(mark, -1)
+        r.SetMember "paused", IaJson.NewBool(op.Paused)
+        If op.Paused Then
+            r.SetMember "reason", IaJson.NewString(op.Reason)
+        Else
+            r.SetMember "reason", IaJson.NewNull()
+        End If
         c.Respond r
     End Sub
 End Class
