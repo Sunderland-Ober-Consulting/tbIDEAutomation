@@ -210,6 +210,13 @@ documentation repository's `ide-automation` branch, where the design was done.
   capture, the events and the rounds are copied to `out/replay/`, which git ignores, since a
   capture holds the machine's paths. The replay models the compiler as busy while it sends
   within 22 ms (`Replayer`'s header), since a capture has no thread states.
+- **`jobs/release-check.job.json`** goes before every tag ([Releasing](#releasing)). It
+  stages the package from the commit's blobs (`tools/repack.py stage`, parameter `commit`,
+  default `HEAD`), has the compiler build it on win32 and win64 (`tblaunch build --register`, so
+  that `Settings` stays as committed: without it `build` adds `project.dllRegisterAfterBuild`),
+  and checks that `tools/repack.py pack` of the commit equals each built package byte for byte.
+  Its `ci` unit rehearses the workflow from a depth-1 fetch of the commit, so it passes only
+  once `tools/repack.py` is committed. `affected.mjs --since-tag` always runs it.
 
 ## Versions and tags
 
@@ -239,6 +246,26 @@ documentation repository's `ide-automation` branch, where the design was done.
   commit whose version (`IaLibrary.twin` and `Settings`) is one no tag has yet, as soon as the
   commit is made, and says so. Pushing tags and branches to `origin` is the owner's, as pushing a
   commit is.
+
+## Releasing
+
+- **A GitHub release for each tag pushed** (`.github/workflows/release.yml`): the release holds
+  one file, `tbIDEAutomation-<version>.twinpack`, the library as a twinBASIC package.
+  `tools/repack.py pack` writes it on an Ubuntu runner, from the tag's blobs alone, with no
+  compiler. The release's text is the tag's message, the commit and the protocol version
+  (`repack.py notes`). The run fails when the tag's name is not the library's version.
+- **The packer writes what the compiler writes.** A package the compiler builds from
+  `src/tbIDEAutomation` uses impexp's container. Each folder lists its entries in the reverse of
+  impexp's order, and each file entry has revision 4. `Settings` is the blob as it is, since the
+  compiler writes it again only when the build changed a setting. Every other text file has CR LF
+  line ends.
+  The win32 and win64 builds write the same bytes, so one file serves both. Packing needs no
+  documentation checkout, no lock file and no submodule, unlike tbLauncher's `repack.py`.
+- **Before a tag**, on its commit: `affected.mjs --since-tag --run` (it includes
+  `jobs/release-check.job.json`); then the tag, pushed after `main`. The workflow uses the tag's
+  own `tools/repack.py`, so a tag whose commit has none (every tag up to `0.33.0`) is not
+  released by its push. A tag whose push started no run is released by hand:
+  `gh workflow run release -f tag=<tag>`, or Actions > release > Run workflow.
 
 ## Stages
 

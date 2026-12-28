@@ -21,6 +21,7 @@
 //   a suite file                     that file, on win64; the suite's lib, the files using it
 //   a unit fixture                   its cases, on both arches; the fakes, every case and the pipe
 //   SPEC.md                          the suite's framing file, which reads section 10
+//   the release's files              the release-check job (tools/repack.py, its job, the workflow)
 //   other prose                      nothing
 //
 // A domain's names are found in the files themselves: a unit fixture or suite file uses a domain
@@ -28,6 +29,9 @@
 // (an option named "editor.fontSize"), never on purpose one too few; but a file can depend on a
 // domain without naming it, so a run narrowed this way is for working, not a substitute for the
 // whole jobs.
+//
+// --since-tag also runs the release-check job, whatever changed: it goes before every tag (WIP.md,
+// "Releasing").
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -113,6 +117,7 @@ const pick = {
   allSuite: false,
   arches: new Set(), // "32", "64"
   replay: false,
+  release: false,
   why: [],
 };
 
@@ -123,6 +128,7 @@ function everything(why, replay = true) {
   pick.allSuite = true;
   pick.arches.add("32").add("64");
   if (replay) pick.replay = true;
+  pick.release = true;
   pick.why.push(why);
 }
 
@@ -240,6 +246,8 @@ function place(p) {
     return void ((pick.replay = true), pick.why.push(`${p}: the replay job`));
   if (p === "jobs/unit.job.json") return void (pick.unit.add(ALL), (pick.allCases = true), pick.why.push(`${p}: the unit job whole`));
   if (p === "jobs/conformance.job.json") return suite(ALL, ["32", "64"], `${p}: the conformance job whole`);
+  if (p === "tools/repack.py" || p === "jobs/release-check.job.json" || p === ".github/workflows/release.yml")
+    return void ((pick.release = true), pick.why.push(`${p}: the release-check job`));
   if (p === "jobs/tblaunch.job.json") return void pick.why.push(`${p}: nothing (it runs against an installed tblaunch, by hand)`);
   if (p === "spec/SPEC.md") return suite(["framing"], ["64"], `${p}: framing, which reads section 10's tokens`);
   if (/\.md$/.test(p) || p === ".gitignore" || p === ".gitattributes") return void pick.why.push(`${p}: nothing (prose)`);
@@ -254,6 +262,7 @@ else {
     ? given.split(",").map((p) => p.trim().replaceAll("\\", "/")).filter(Boolean)
     : [...new Set([...git("diff", "--name-only", since ?? "HEAD"), ...git("ls-files", "--others", "--exclude-standard")])].sort();
   for (const p of changed) place(p);
+  if (sinceTag && !pick.release) (pick.release = true), pick.why.push("--since-tag: the release-check job, which goes before a tag");
 }
 
 // The commands.
@@ -275,6 +284,7 @@ if (pick.arches.size && (pick.allSuite || pick.suite.size)) {
   jobs.push({ name: "conformance", args });
 }
 if (pick.replay) jobs.push({ name: "replay", args: ["../../../jobs/replay.job.json", "--param", docsArg] });
+if (pick.release) jobs.push({ name: "release-check", args: ["../../../jobs/release-check.job.json", "--param", docsArg] });
 
 console.log(all ? "change: --all" : given ? `change: ${changed.length} path(s) given` : `change against ${since ?? "HEAD"}: ${changed.length} path(s)`);
 for (const w of pick.why) console.log(`  ${w}`);

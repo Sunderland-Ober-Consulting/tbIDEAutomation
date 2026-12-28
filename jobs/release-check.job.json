@@ -1,0 +1,180 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "release-check",
+  "version": "0.2",
+  "params": {
+    "docs": null,
+    "commit": "HEAD"
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/release-check",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    }
+  ],
+  "processes": [
+    {
+      "name": "tblaunch",
+      "plain": true,
+      "cwd": "../ext/tbLauncher",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "build.mjs",
+        "launcher",
+        "--tblaunch",
+        "bootstrap\\tblaunch.exe",
+        "--out",
+        "{jobdir}\\tblaunch",
+        "--jobs",
+        "{n}"
+      ]
+    },
+    {
+      "name": "stage-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "python",
+        "tools/repack.py",
+        "stage",
+        "--commit",
+        "{commit}",
+        "--out",
+        "{jobdir}\\stage-32\\tbIDEAutomation"
+      ]
+    },
+    {
+      "name": "build-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch",
+        "stage-32"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "{jobdir}\\stage-32\\tbIDEAutomation",
+        "--register",
+        "--arch",
+        "win32"
+      ]
+    },
+    {
+      "name": "repack-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "build-32"
+      ],
+      "run": [
+        "python",
+        "tools/repack.py",
+        "pack",
+        "--commit",
+        "{commit}",
+        "--out",
+        "{jobdir}\\repack-32\\tbIDEAutomation.twinpack",
+        "--expect",
+        "{jobdir}\\stage-32\\Build\\tbIDEAutomation_win32.twinpack"
+      ]
+    },
+    {
+      "name": "stage-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "python",
+        "tools/repack.py",
+        "stage",
+        "--commit",
+        "{commit}",
+        "--out",
+        "{jobdir}\\stage-64\\tbIDEAutomation"
+      ]
+    },
+    {
+      "name": "build-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "tblaunch",
+        "stage-64"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{jobdir}\\tblaunch\\launcher\\tblaunch.exe",
+        "build",
+        "{jobdir}\\stage-64\\tbIDEAutomation",
+        "--register",
+        "--arch",
+        "win64"
+      ]
+    },
+    {
+      "name": "repack-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "build-64"
+      ],
+      "run": [
+        "python",
+        "tools/repack.py",
+        "pack",
+        "--commit",
+        "{commit}",
+        "--out",
+        "{jobdir}\\repack-64\\tbIDEAutomation.twinpack",
+        "--expect",
+        "{jobdir}\\stage-64\\Build\\tbIDEAutomation_win64.twinpack"
+      ]
+    },
+    {
+      "name": "ci",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "build-32"
+      ],
+      "run": [
+        "python",
+        "tools/repack.py",
+        "rehearse",
+        "--commit",
+        "{commit}",
+        "--work",
+        "{jobdir}\\ci",
+        "--expect",
+        "{jobdir}\\stage-32\\Build\\tbIDEAutomation_win32.twinpack"
+      ]
+    }
+  ]
+}

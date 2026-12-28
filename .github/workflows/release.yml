@@ -1,0 +1,54 @@
+# A GitHub release for each tag pushed (WIP.md, "Releasing"): the library's package, tbIDEAutomation-<version>.twinpack,
+# packed from the tag's blobs alone by tools/repack.py, laid out as the twinBASIC compiler writes it. Nothing is compiled
+# here: jobs/release-check.job.json, run on the commit before it is tagged, has the compiler build the same commit on
+# win32 and win64 and checks that this pack equals each package byte for byte.
+#
+# A tag whose commit has no tools/repack.py (every tag up to 0.33.0) fails here and gets no release. A tag whose push
+# started no run is released by hand: Actions > release > Run workflow, or `gh workflow run release -f tag=<tag>`. The
+# run uses this file as main has it, and checks out the tag it is given, whose own tools/repack.py packs it.
+name: release
+
+on:
+  push:
+    tags: ["*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release, such as 0.34.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      # the checkout may leave the tag as a plain ref; the release's text is the annotated tag's message
+      - name: Fetch the tag object
+        run: git fetch --depth 1 --force origin "refs/tags/$TAG:refs/tags/$TAG"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pack the library
+        run: python tools/repack.py pack --commit "refs/tags/$TAG" --out-dir dist
+
+      - name: The release's notes
+        run: python tools/repack.py notes --tag "$TAG" > notes.md
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$TAG" dist/*.twinpack --verify-tag --title "tbIDEAutomation $TAG" --notes-file notes.md
