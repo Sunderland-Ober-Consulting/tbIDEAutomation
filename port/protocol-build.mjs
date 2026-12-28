@@ -78,8 +78,8 @@ export function ideArgs(template, { pipe, profile, project }) {
   return args;
 }
 
-// Whether `ready`'s project is the one given. tblaunch packs a folder it is given into a cache of its
-// own and names the packed file, so the two are compared by name, the extension dropped.
+// Whether `ready`'s project is the one given, compared by name, the extension dropped. tblaunch 68.0
+// and later name the folder given; up to 67.0 they named a packed copy in a cache of their own.
 const projectName = (p) => path.basename(p, path.extname(p)).toLowerCase();
 const sameProject = (a, b) => projectName(a) === projectName(b);
 
