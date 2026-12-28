@@ -181,6 +181,7 @@ test("test.killCompiler is refused for a compiler with no pid, and ends one with
   const { c } = run;
   const before = (await c.request("compiler.get", {})).result;
   if (before.pid === null) {
+    t.diagnostic("the compiler has no pid: the refused path");
     const r = await act("test.killCompiler", {});
     assert.equal(r.error?.code, "refused", JSON.stringify(r));
     return;
@@ -194,6 +195,7 @@ test("test.killCompiler is refused for a compiler with no pid, and ends one with
     assert.equal(e.params.pid, before.pid, JSON.stringify(e));
     // Section 3.6: the crashes counted towards Safe Mode, this one included.
     assert.ok(Number.isInteger(e.params.restarts) && e.params.restarts >= 1, JSON.stringify(e));
+    t.diagnostic(`killed the compiler with pid ${before.pid}: restarts ${e.params.restarts}`);
   } finally {
     await c.request("unsubscribe", { events: ["compiler.crashed"] });
   }
