@@ -279,6 +279,11 @@ line on the pipe is `exiting {code, why: "quit" | "clientLeft" | "exit" | "failu
 | `ide.log` | `{line}` | a line of the IDE's own log |
 | `ide.exitRequested` | `{reason: "menu" | "closeBox" | "command"}` | under `exitRequests: "record"` |
 
+`restarts` is the number of crashes the IDE counts towards Safe Mode, this crash included. The
+IDE's own rule says which crashes it counts and what starts the count again, for example only
+crashes within a time of each other. `compiler.safeMode` follows the crash at which the IDE gives
+up.
+
 `ide.get` is answered from the channel's thread even when the UI thread does not respond, so a
 client can tell busy from dead.
 

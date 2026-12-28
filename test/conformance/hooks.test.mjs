@@ -192,6 +192,8 @@ test("test.killCompiler is refused for a compiler with no pid, and ends one with
     assert.deepEqual(r.result, { pid: before.pid }, JSON.stringify(r));
     const e = await c.event("compiler.crashed", { timeout: ACTION_MS });
     assert.equal(e.params.pid, before.pid, JSON.stringify(e));
+    // Section 3.6: the crashes counted towards Safe Mode, this one included.
+    assert.ok(Number.isInteger(e.params.restarts) && e.params.restarts >= 1, JSON.stringify(e));
   } finally {
     await c.request("unsubscribe", { events: ["compiler.crashed"] });
   }
