@@ -265,7 +265,10 @@ Module PipeTests
         Check.AreEqual 1&, Wakes(hWnd, 200)
         client.Send "{""id"":2,""method"":""ide.get""}"
         Check.AreEqual 0&, Wakes(hWnd, 200)
-        host.Pump
+        ' Pump on each message, as the host does: a slice that ends with a line left posts again.
+        Do
+            host.Pump
+        Loop While Wakes(hWnd, 0) > 0
         Check.IsTrue client.ReadLine(Nothing, 5000, line), "the answer to configure"
         Check.AreEqual "{""id"":1,""result"":{""applied"":[]}}", line
         Check.IsTrue client.ReadLine(Nothing, 5000, line), "the answer to ide.get"
@@ -640,14 +643,14 @@ Module PipeTests
         Check.AreEqual 0&, visitor.Connect(name)
         visitor.Disconnect
         Dim client As New PipeClient
-        Dim deadline As Long = 200
-        Do While client.Connect(name) <> 0 And deadline > 0
+        ' The pipe waits for its next client once the host has taken the visitor's going.
+        Dim deadline As LongLong = GetTickCount64() + 10000
+        Do While client.Connect(name) <> 0
+            Check.IsTrue GetTickCount64() < deadline, "the client connected within 10 s"
             host.Pump 10
-            deadline = deadline - 1
         Loop
-        Check.IsTrue deadline > 0
         Dim line As String
-        Check.IsTrue client.ReadLine(host, 5000, line)
+        Check.IsTrue client.ReadLine(host, 5000, line), "hello"
         Check.AreEqual """hello""", Kit.Field(line, "event")
         Check.AreEqual "1", Kit.Field(line, "seq")
         Check.AreEqual 1&, host.Visitors
