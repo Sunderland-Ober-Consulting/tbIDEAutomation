@@ -13,9 +13,13 @@
 //   * configure {}, then subscribe to the compile and crash events before `ready`, so that a
 //     crash in the first compile is not missed;
 //   * `ready {project}` is the project open (the CDP code's projectOpen phase);
+//   * the first compile.ended, the compile the project opened with, within the compile's limit;
 //   * compiler.setTarget {target: arch}, which answers once the compile under that target has
-//     ended, the current target included (section 5.9); then wait.idle for the compiler, when
-//     the IDE lists it;
+//     ended, the current target included (section 5.9), within a limit of its own: over CDP the
+//     switch's compile has its own limit too (setBuildTarget), after up to RESTART_MS for the
+//     compiler's restart (awaitNewCompiler). One limit for both gave a batch of 400 probes
+//     switched to win64 too little time where CDP compiled it. Then wait.idle for the compiler,
+//     when the IDE lists it;
 //   * the rows and counts of the last compile.ended of that compiler, as `{SEVERITY} file
 //     [line,column]: message` strings and [errors, warnings, hints, infos], the forms the CDP
 //     code reads from the problems panel and the status bar;
@@ -45,7 +49,7 @@ const { launchOnDesktop, killTree } = await import(pathToFileURL(path.join(docs,
 /** The names this needs the IDE to list in hello. */
 export const NEEDS = ["configure", "subscribe", "quit", "compiler.setTarget", "compile.ended"];
 /** The names used when the IDE lists them: an IDE whose compiler cannot crash (the stand-in) need not raise the crash events. */
-export const USES = ["compiler.crashed", "compiler.safeMode", "wait.idle"];
+export const USES = ["compiler.crashed", "compiler.safeMode", "wait.idle", "compiler.get"];
 
 const READY_MS = 60000;
 const END_MS = 30000;
@@ -53,6 +57,11 @@ const DEFAULT_COMPILE_MS = 120000;
 // After a crash, how long to collect further crashes and Safe Mode before answering: the CDP code
 // waits for the crash record to name its file; here each crashed event names its own.
 const CRASH_SETTLE_MS = 1500;
+// What the CDP code allows a compiler's restart, after a switch of target, before its compile's own
+// limit starts (awaitNewCompiler in tb-ide.mjs).
+const RESTART_MS = 60000;
+// How long a wait.idle that ended at once on a stopped compiler waits for the crash event.
+const CRASH_WAIT_MS = 10000;
 
 const LABEL = { 1: "{ERROR}", 2: "{WARNING}", 3: "{INFO}", 4: "{HINT}" };
 
@@ -89,12 +98,17 @@ const sameProject = (a, b) => projectName(a) === projectName(b);
  * @param {{exe: string, args?: string[]}} o.ide  the IDE and its arguments' template (SPEC.md section 1's by default)
  * @param {object} [o.slot]    the caller's slot (leaseSlot in tb-ide.mjs), whose desktop the IDE goes on
  * @param {string} [o.arch]    win32 or win64 (default win32)
- * @param {number} [o.timeout] ms for the compile, from ready to the compile ended
+ * @param {number} [o.timeout] ms for each compile: the opening one, from ready, and the one under
+ *   the target, from the compiler's restart, which has RESTART_MS more
+ * @param {(c: object, caps: Set<string>) => Promise<void>} [o.onReady]  for tests: called once the
+ *   project is open and its first compile has ended, before compiler.setTarget, with the client
+ *   and the names hello listed; the self-test ends the compiler there with test.killCompiler to
+ *   reach code 4
  * @returns {Promise<{code: number, message: string, rows: string[], counts: number[], crashFiles: string[],
  *   arch: string, idePid: number | null, opened: boolean, how: "protocol", problems: object[], exit: number | null}>}
  *   as compileProject's result; `problems` are the rows as the protocol gives them, and `exit` the IDE's exit code
  */
-export async function compileProject({ project, ide, slot = null, arch = "win32", timeout = DEFAULT_COMPILE_MS }) {
+export async function compileProject({ project, ide, slot = null, arch = "win32", timeout = DEFAULT_COMPILE_MS, onReady = null }) {
   const pipe = `tbia-port-${process.pid}-${randomBytes(4).toString("hex")}`;
   const profile = mkdtempSync(path.join(tmpdir(), "tbia-port-profile-"));
   const template = ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"];
@@ -146,7 +160,7 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
 
     // Everything below races the crash and Safe Mode events.
     const crashed = c.take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", {
-      timeout: READY_MS + timeout + 60000,
+      timeout: READY_MS + 2 * timeout + RESTART_MS + 60000,
       what: "a crash",
     }).catch(() => null);
     const outcome = await Promise.race([
@@ -156,16 +170,32 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
         if (!ready) return { code: 3, message: `the IDE never reported ${project} as open within ${READY_MS / 1000} s` };
         opened = !!ready.params.project && sameProject(ready.params.project, project);
         if (!opened) return { code: 3, message: `the IDE opened ${ready.params.project ?? "no project"}, not ${project}` };
-        const t = await c.request("compiler.setTarget", { target: arch, timeout }, { timeout: timeout + 5000 }).catch(() => null);
-        if (!t) return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
+        // The opening compile's event stays in the log for the rows below.
+        const first = await c.event("compile.ended", { timeout }).catch(() => null);
+        if (!first) return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
+        if (onReady) await onReady(c, caps);
+        const limit = timeout + RESTART_MS;
+        const switchTimedOut = `timeout: the compile of ${project} for ${arch} did not end within ${timeout / 1000} s of the compiler's restart`;
+        const t = await c.request("compiler.setTarget", { target: arch, timeout: limit }, { timeout: limit + 5000 }).catch(() => null);
+        if (!t) return { code: 3, message: switchTimedOut };
         if (!t.result) {
-          if (t.error?.code === "timeout")
-            return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
+          if (t.error?.code === "timeout") return { code: 3, message: switchTimedOut };
           return { code: 2, message: `compiler.setTarget: ${JSON.stringify(t.error)}` };
         }
         if (caps.has("wait.idle")) {
+          const asked = Date.now();
           const w = await c.request("wait.idle", { for: ["compiler"], timeout }, { timeout: timeout + 5000 }).catch(() => null);
-          if (!w?.result?.idle) return { code: 3, message: `timeout: the compiler was not idle within ${timeout / 1000} s: ${JSON.stringify(w)}` };
+          if (!w?.result?.idle) {
+            // A compiler down or in Safe Mode ends the wait at once (SPEC.md section 6): a crash
+            // after setTarget answered. Its event may still be on its way, and the race above takes
+            // it if it comes within CRASH_WAIT_MS.
+            if (w?.result && Date.now() - asked < timeout) {
+              await sleep(CRASH_WAIT_MS);
+              const g = caps.has("compiler.get") ? (await c.request("compiler.get", {}).catch(() => null))?.result : null;
+              return { code: 3, message: `the compiler stopped (${g?.state ?? "its state unknown"}) and no crash was reported: ${JSON.stringify(w)}` };
+            }
+            return { code: 3, message: `timeout: the compiler was not idle within ${timeout / 1000} s: ${JSON.stringify(w)}` };
+          }
         }
         return { pid: t.result.pid };
       })(),

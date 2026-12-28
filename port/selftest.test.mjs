@@ -1,6 +1,7 @@
 // port/protocol-build.mjs against an IDE: the conformance fixture compiles clean (code 0), and the
 // fixture with a call of an undefined procedure on line 3 of Main.twin gives code 1, with an error
-// row at that line in the problems panel's form. PORT_EXE names the IDE, PORT_ARGS its arguments'
+// row at that line in the problems panel's form; and the compiler ended by test.killCompiler gives
+// code 4. PORT_EXE names the IDE, PORT_ARGS its arguments'
 // template as JSON (SPEC.md section 1's by default), PORT_ARCH the target (default win32).
 
 import { test } from "node:test";
@@ -61,6 +62,39 @@ test("a call of an undefined procedure: code 1, an error row at its line", async
     assert.ok(row, `no error row at Main.twin line 3: ${JSON.stringify(r.rows)}`);
     console.log(`# the error row: ${row}`);
     console.log(`# as the protocol gives it: ${JSON.stringify(r.problems.find((p) => p.severity === 1))}`);
+  } finally {
+    s.remove();
+  }
+});
+
+// The compiler ended once the project is open and compiled, as a crash would: code 4. It needs
+// test.killCompiler and compiler.crashed, and a compiler of the IDE's own; the stand-in has none,
+// so it skips there.
+test("the compiler ended by test.killCompiler: code 4, the crash reported", async (t) => {
+  const s = stage(null);
+  let skip = null;
+  let killed = null;
+  const onReady = async (c, caps) => {
+    const lacking = ["test.killCompiler", "compiler.crashed"].filter((n) => !caps.has(n));
+    if (lacking.length) {
+      skip = `the IDE does not list ${lacking.join(", ")}`;
+      return;
+    }
+    // The compiler may not have started when `ready` comes: wait for its pid where compiler.get says it.
+    if (caps.has("compiler.get")) {
+      const until = Date.now() + 30000;
+      while (Date.now() < until && (await c.request("compiler.get", {})).result?.pid == null) await new Promise((r) => setTimeout(r, 250));
+    }
+    const k = await c.request("test.killCompiler", {}, { timeout: 30000 });
+    if (!k.result) skip = `test.killCompiler: ${JSON.stringify(k.error)}`;
+    else killed = k.result.pid;
+  };
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, onReady });
+    if (skip) return t.skip(skip);
+    assert.equal(r.code, 4, JSON.stringify(r));
+    assert.match(r.message, /the compiler crashed|Safe Mode/);
+    console.log(`# killed the compiler ${killed}: ${r.message.replace(/\n/g, " | ")}`);
   } finally {
     s.remove();
   }
