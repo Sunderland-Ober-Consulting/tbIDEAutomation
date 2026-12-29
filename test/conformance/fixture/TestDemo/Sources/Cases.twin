@@ -1,0 +1,34 @@
+[TestFixture]
+Module Cases
+    [TestCase]
+    Public Sub Passes()
+        Debug.Print "case: passes"
+    End Sub
+
+    [TestCase]
+    Public Sub Asserts()
+        Debug.Print "case: asserts"
+        Assert.Strict.AreEqual 1, 2
+        Debug.Print "case: after the assertion"
+    End Sub
+
+    [TestCase]
+    Public Sub Raises()
+        Debug.Print "case: raises"
+        Err.Raise 5
+        Debug.Print "case: after the error"
+    End Sub
+
+    [TestCase]
+    Public Sub Lasts()
+        Pause 3
+        Debug.Print "case: lasted"
+    End Sub
+
+    Private Sub Pause(ByVal seconds As Double)
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < seconds
+            DoEvents
+        Loop
+    End Sub
+End Module

@@ -1296,6 +1296,24 @@ ones marked **asks the launcher session** need that session's work and so the ow
     others, and a test of what opens at the start needs it). An answer sent before the open is held
     waits for it, since a client can subscribe to `project.opening` only once `configure` is
     answered, and may miss it. No shape changes, so the protocol's version stays.
+33. **`debugger.evaluate` in the `test` context gets exact answers** (`SPEC.md` section 5.12).
+    **Taken (owner, 2026-12-29).** `tbrun --tests` needs this call and no other. Its row said only
+    that it runs a `[TestCase]` "as the test runner does", which does not tell a client how a failed
+    case, a missing one and one that never ends are answered. The compiler's test mode gives the
+    rules: BETA 1067 answers a failed assertion and a run-time error with their line and goes on to
+    the next case, and passes over a `Stop`. Now and then it refuses a case with "main thread is
+    busy", which is why a case that did not run is told apart from one that failed. The IDE does not
+    list the cases: a client finds them in the sources, as the documentation's `tb-tests.mjs` does.
+    Its compile cases need no call either, since they are judged from `compile.ended`'s rows. The
+    alternatives weighed: a `test.runCase` (a second name for one action, in a domain that holds
+    hooks for states no action reaches); a `test.runAll` with an event for each case (the IDE would
+    need rules for finding, choosing and ordering cases, which each runner has of its own);
+    `ok: true` with an `error` for a failed case, as the compiler answers it (a client that reads
+    `ok` alone takes a failure for a pass). No shape changes, so the protocol's version stays.
+    Not measured: whether a breakpoint pauses a case, and which debugger events the compiler sends
+    during one; an IDE that serves this keeps them from its view. Open: whether `compiler.restart`
+    should run while a case that timed out holds the actions, which would free the IDE without a
+    `quit`.
 
 ## 14. Open questions, for the lead and for Wayne
 

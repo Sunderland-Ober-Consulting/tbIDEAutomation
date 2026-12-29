@@ -62,6 +62,7 @@ to the page; none of that survives the move. This repository holds:
   and console over the fixture project `fixture/ConformanceDemo` (an unpacked project folder, copied into the temp
   folder and given on the command line or to `project.open`), each skipped when the IDE does not list what it needs.
   The designer's cases open a second fixture, `fixture/DesignerDemo`, whose form has two controls;
+  `evaluate.test.mjs` opens `fixture/TestDemo`, whose test cases `debugger.evaluate` runs (decision 33);
   the build's and the debugger's open `fixture/BuildDemo`; and `afterbuild.test.mjs` opens the four
   `fixture/AfterBuild*`, one for each way a build with a `[RunAfterBuild]` procedure ends (decision
   30). **A fixture that an IDE builds is first built with tblaunch**, since the stand-in does not check it
@@ -155,6 +156,9 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`project.proceed` and `project.cancel` run before `ready`** (owner, 2026-12-29;
   `spec/DESIGN.md` decision 32): under `projectOpens: "hold"` the command line's open is held too,
   and `ready` waits for the answer to it.
+- **`debugger.evaluate` in the `test` context has exact answers** (owner, 2026-12-29;
+  `spec/DESIGN.md` decision 33): a case that failed has an `error`, one that did not run a
+  `message`, and one that outlasts its `timeout` keeps the actions `busy` until it ends.
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.

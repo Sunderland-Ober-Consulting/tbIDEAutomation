@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 import { readPng } from "./lib/png.mjs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -202,7 +203,9 @@ test("a transparent background without capture.alpha is unsupported", async (t) 
 test("the SVG at scale 1 and the PNG at scale 2 agree to a loose bar", { timeout: 180000 }, async (t) => {
   if (skipUnless(t, "capture.vector", "capture.raster")) return;
   const lib = (...p) => pathToFileURL(path.join(process.env.TB_DOCS, "scripts", ...p)).href;
-  const { withBrowser } = await import(lib("lib", "browser.mjs"));
+  // the documentation's engine moved to modules/twinDocs, browser.mjs with it; an older checkout has it in scripts/lib
+  const moved = path.join(process.env.TB_DOCS, "modules", "twinDocs", "scripts", "lib", "browser.mjs");
+  const { withBrowser } = await import(existsSync(moved) ? pathToFileURL(moved).href : lib("lib", "browser.mjs"));
   const { diffSvg } = await import(lib("svgshot", "diff.mjs"));
   await still(run.c);
   const v = await capture(run.c, "capture.vector", WINDOW);

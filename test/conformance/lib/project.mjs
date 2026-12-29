@@ -1,5 +1,5 @@
 // The projects the cases open: fixture/ConformanceDemo, and fixture/DesignerDemo, which has a form,
-// for the designer's cases (section 5.13), fixture/BuildDemo for what builds or runs, and the four fixture/AfterBuild* projects, each with a
+// for the designer's cases (section 5.13), fixture/BuildDemo for what builds or runs, fixture/TestDemo for its test cases (section 5.12), and the four fixture/AfterBuild* projects, each with a
 // [RunAfterBuild] procedure, for afterbuild.test.mjs (section 5.10). Each is a project folder as
 // tblaunch unpacks one (Settings and Sources), copied into the temp folder for each IDE,
 // so that a save never writes into the repository. When TBIA_PROJECT_FILE names ConformanceDemo
@@ -26,6 +26,10 @@ export const DESIGNER_PROJECT = "DesignerDemo";
 // the Sub, so this one's is Startup; and Main calls Hello, since an error in a Sub that nothing calls
 // does not fail a build.
 export const BUILD_PROJECT = "BuildDemo";
+
+// The project with test cases, in the module Cases, for debugger.evaluate's `test` context: one that
+// passes, two that fail, and one that lasts 3 s.
+export const TEST_PROJECT = "TestDemo";
 
 // A copy of the project named: {open, main, remove}, where `open` is what the IDE is given, the folder or
 // the packed file, and `main` Main.twin's text in the fixture.

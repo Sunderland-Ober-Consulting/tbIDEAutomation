@@ -864,7 +864,7 @@ TreeRow = { path: string[], name, value: string, type: string, expanded: boolean
 | `debugger.setValue {panel, path, value}` **A** | `{ row }` |
 | `debugger.breakpoints {}` | `{ breakpoints: Place[] }` |
 | `debugger.setBreakpoint {file, line}` **A**, `debugger.clearBreakpoint {file, line}` **A**, `debugger.clearBreakpoints {}` **A** | `{ breakpoints }` once the editor's margin shows it |
-| `debugger.evaluate {expression, context: "repl" | "test"}` **A** | `{ ok: boolean, value?: string, message?: string, error?: {description, lineNumber?} }`; `test` runs a `[TestCase]` as the test runner does |
+| `debugger.evaluate {expression, context: "repl" | "test"}` **A** | `{ ok: boolean, value?: string, message?: string, error?: {description, lineNumber?} }`; `test` runs a `[TestCase]`, as below |
 | `debugger.hover {file, line, column}` **A** | `{ text: string | null }`: the debug hover's value at a place while paused |
 | `debugger.errorPanel.press {button}` **A** | `{}` after the panel has stopped moving |
 | `debugger.memory.show {expression}` **A** | `{ rows: {address, bytes: string, text}[] }` |
@@ -887,6 +887,23 @@ that name, or its parent shows its children and none of them has the name.
 pause. `setValue` of a row that is not `editable` is `refused`. `setValue` answers the row as the
 panel shows it once the value is taken, or `row: null` when the row has gone. `debugger.evaluate`
 is `compilerDown` while the compiler is not running or is in Safe Mode.
+
+In the `test` context, `expression` is `<Module>.<Sub>`, a Sub without parameters, and the IDE runs
+it in the compiler's test mode. The answer comes when the case has ended:
+
+- it passed: `{ok: true}`;
+- it failed: `{ok: false, error: {description, lineNumber?}}`, for a failed assertion, an unhandled
+  run-time error and an access violation alike. `lineNumber` is left out when the compiler gives no
+  line;
+- it did not run: `{ok: false, message}`, with no `error`. No such Sub exists, for example, or the
+  compiler was busy, and then the client can send it again.
+
+A failure ends its own case only, and the next one runs. A case never pauses the debugger or shows
+the error panel, and it raises no `run.*` event. What it prints goes to the console.
+
+The compiler cannot be asked to stop a case. One still running at the request's `timeout` is
+answered `timeout` and stays the running action, so that every later action is `busy` until the case
+ends. A client whose case never ends quits the IDE.
 
 `debugger.addWatch` answers once the Watches panel shows a new row for the expression, and
 `debugger.clearWatches` once it shows none. Each then waits for the `ui` condition to hold for
@@ -1309,6 +1326,8 @@ and asserts, among the rest:
 - build: with a `[RunAfterBuild]` procedure, `build.ended` comes at the procedure's first output, at
   its pause, or at its end when it prints nothing, and `run.started` follows it; a build refused as
   the procedure starts ends with `ok: false`, the `refusal` and no `run.*` event;
+- debugger: `debugger.evaluate` in the `test` context answers a case that passes, one that fails, one
+  that does not exist and one that outlasts its `timeout` as section 5.12 has them;
 - designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
   `designer.get` gives the form's controls at once; with a code tab active it gives none;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`

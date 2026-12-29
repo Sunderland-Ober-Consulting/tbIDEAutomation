@@ -159,7 +159,10 @@ Class IaMemoryRow
     End Function
 End Class
 
-' What debugger.evaluate answers. The backend fills it before it completes the operation.
+' What debugger.evaluate answers. The backend fills it before it completes the operation. In the
+' "test" context (SPEC.md section 5.12) a case that passed has Ok alone; one that failed, HasError
+' and the error; one that did not run (no such Sub, or the compiler was busy), HasMessage and the
+' message, without HasError.
 [COMCreatable(False)]
 Class IaEvaluation
     Public Ok As Boolean
@@ -258,7 +261,9 @@ Class IaDebuggerModel
     End Sub
 
     ' Evaluates the expression in context "repl" (the console's) or "test" (a [TestCase], as the
-    ' test runner runs it). The backend fills op.Evaluation, then completes op.
+    ' test runner runs it: it never pauses, and raises no run.* event). The backend fills
+    ' op.Evaluation, then completes op once the case has ended, however late: the library answers
+    ' the timeout, and keeps the action running until then.
     Public Sub Evaluate(ByVal expression As String, ByVal context As String, ByVal op As IaOperation)
     End Sub
 

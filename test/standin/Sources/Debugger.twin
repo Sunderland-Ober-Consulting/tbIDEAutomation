@@ -23,8 +23,9 @@
 ' Pump. The error panel slides up 50 pixels a Pump, from y 600 to 450, before it stands still;
 ' Try Again runs the statement again, Ignore passes over it, Stop ends the run.
 '
-' debugger.evaluate in "repl" gives a local's value or a literal's; in "test" it runs the Sub
-' named to its end, breakpoints passed over, ok unless it raised an error. The hover gives
+' debugger.evaluate in "repl" gives a local's value or a literal's; in "test" it runs the Sub named
+' <Module>.<Sub> to its end, breakpoints and Stop passed over and a Pause waited for, ok unless it
+' raised an error or its Assert.Strict.AreEqual of two literals failed. The hover gives
 ' "<name> = <value>" of the local under the place; the memory pane shows a Long local's four bytes,
 ' given as <name> or VarPtr(<name>).
 
@@ -44,8 +45,10 @@ Class StandinRun
     Public Arrays As New Collection
     ' The error a stop on an error raised.
     Public ErrorNumber As Long
-    ' Whether a run of the test runner: prints go nowhere.
-    Public Quiet As Boolean
+    ' What the error says, of a failed assertion; "" for a run-time error.
+    Public ErrorText As String
+    ' Whether a run of a test case: it ends no build.
+    Public IsTest As Boolean
 
     ' How long the Pause the run stopped at waits.
     Public WaitMs As Double
@@ -72,16 +75,24 @@ Class StandinRun
         Return False
     End Function
 
-    ' Finds the Sub named in the project; false when it has none.
+    ' Finds the Sub named in the project, <Sub> or <Module>.<Sub>; false when it has none.
     Public Function Find(ByVal work As StandinWork, ByVal name As String) As Boolean
+        Dim inModule As String
+        Dim dot As Long = InStr(name, ".")
+        If dot > 0 Then
+            inModule = Left$(name, dot - 1)
+            name = VBA.Mid$(name, dot + 1)
+        End If
         If Len(name) = 0 Or Not work.Loaded Then Return False
         Dim f As StandinFile
         Dim i As Long
         Dim j As Long
         For Each f In work.SourceFiles()
             mLines = Split(f.Text, vbLf)
+            Dim here As Boolean = Len(inModule) = 0
+            If Not here Then here = StrComp(ModuleOf(f), inModule, vbTextCompare) = 0
             For i = 0 To UBound(mLines)
-                If StrComp(SubNameOf(Statement(mLines(i))), name, vbTextCompare) = 0 Then
+                If here And StrComp(SubNameOf(Statement(mLines(i))), name, vbTextCompare) = 0 Then
                     Set File = f
                     SubName = SubNameOf(Statement(mLines(i)))
                     ModuleName = ModuleOf(f)
@@ -108,7 +119,7 @@ Class StandinRun
     End Function
 
     ' Runs until the run stops: "end", "breakpoint", "step", "error" or "stop", or until it waits:
-    ' "wait", for WaitMs, which a step and a run of the test runner pass over. breaks holds the
+    ' "wait", for WaitMs, which a step passes over; a test case passes over Stop. breaks holds the
     ' breakpoints (IaPlace); resuming passes over a breakpoint on the first statement; stepOne
     ' pauses before the statement after the first.
     Public Function Advance(ByVal breaks As Collection, ByVal resuming As Boolean, ByVal stepOne As Boolean) As String
@@ -126,8 +137,8 @@ Class StandinRun
                 ran = ran + 1
             End If
             Pc = Pc + 1
-            If result = "stop" Then Return "stop"
-            If result = "wait" And Not stepOne And Not Quiet Then Return "wait"
+            If result = "stop" And Not IsTest Then Return "stop"
+            If result = "wait" And Not stepOne Then Return "wait"
         Loop
     End Function
 
@@ -148,9 +159,13 @@ Class StandinRun
         ElseIf Left$(lower, 12) = "debug.print " Then
             PrintOut VBA.Mid$(s, 13)
         ElseIf lower = "debug.cls" Then
-            If Not Quiet Then
-                Build.Settle
-                Build.ClearByProgram
+            If Not IsTest Then Build.Settle
+            Build.ClearByProgram
+        ElseIf Left$(lower, 23) = "assert.strict.areequal " Then
+            Dim two() As String = Split(VBA.Mid$(s, 24), ",")
+            If Trim$(two(0)) <> Trim$(two(1)) Then
+                ErrorText = "ASSERTION FAILED: the two values are not equal. Expected: " & Trim$(two(0)) & " Actual: " & Trim$(two(1))
+                Return "error"
             End If
         ElseIf Left$(lower, 10) = "err.raise " Then
             ErrorNumber = Val(VBA.Mid$(s, 11))
@@ -207,8 +222,7 @@ Class StandinRun
     End Sub
 
     Private Sub PrintOut(ByVal expr As String)
-        If Quiet Then Exit Sub
-        Build.Settle
+        If Not IsTest Then Build.Settle
         Dim e As String = Trim$(expr)
         Dim keepOpen As Boolean
         If Right$(e, 1) = ";" Then
@@ -370,6 +384,10 @@ Class StandinDebugger
     ' How the run began: console.execute's operation and its start, or Nothing.
     Private mExecOp As IaOperation
     Private mExecStartMs As Double
+    ' The test case under way, its operation, and when its Pause ends, or Nothing.
+    Private mTest As StandinRun
+    Private mTestOp As IaOperation
+    Private mTestUntilMs As Double
     ' The command to run on the next Pump; "" for none.
     Private mCommand As String
     ' The error panel's button to press on the next Pump, and its operation.
@@ -428,7 +446,7 @@ Class StandinDebugger
 
     ' The debugger condition of wait.idle: not between a command and its stop or end.
     Public Function IdleSince() As Double
-        If Len(mCommand) > 0 Or Len(mPress) > 0 Or mWaiting Then Return iaHeldNot
+        If Len(mCommand) > 0 Or Len(mPress) > 0 Or mWaiting Or Not mTest Is Nothing Then Return iaHeldNot
         Return mRestMs
     End Function
 
@@ -460,6 +478,12 @@ Class StandinDebugger
             mWaiting = False
             Go False, False
             moved = True
+        End If
+        If Not mTest Is Nothing Then
+            If mClock.NowMs() >= mTestUntilMs Then
+                AdvanceTest
+                mRestMs = mClock.NowMs()
+            End If
         End If
         If Not mPanel Is Nothing Then
             If mPanel.Bounds.Y > 450 Then
@@ -851,21 +875,36 @@ Class StandinDebugger
         End If
         Dim run As New StandinRun
         Set run.Build = Build
-        run.Quiet = True
+        run.IsTest = True
         If Not run.Find(Work, expression) Then
             ev.Ok = False
-            ev.HasError = True
-            ev.ErrorDescription = "'" & expression & "' is not defined"
+            ev.Message = "'" & expression & "' is not defined"
+            ev.HasMessage = True
             op.Complete
             Exit Sub
         End If
-        If run.Advance(Nothing, False, False) = "error" Then
-            ev.Ok = False
-            ev.HasError = True
-            ev.ErrorDescription = "Run-time error " & run.ErrorNumber
-            ev.ErrorLine = run.Pc + 1
-        Else
-            ev.Ok = True
+        ' it runs on the next Pump, and past each Pause on a later one
+        Set mTest = run
+        Set mTestOp = op
+        mTestUntilMs = 0
+    End Sub
+
+    ' Runs the test case to its next Pause or its end, which answers debugger.evaluate.
+    Private Sub AdvanceTest()
+        Dim why As String = mTest.Advance(Nothing, False, False)
+        If why = "wait" Then
+            mTestUntilMs = mClock.NowMs() + mTest.WaitMs
+            Exit Sub
+        End If
+        Dim run As StandinRun = mTest
+        Dim op As IaOperation = mTestOp
+        Set mTest = Nothing
+        Set mTestOp = Nothing
+        op.Evaluation.Ok = why <> "error"
+        If why = "error" Then
+            op.Evaluation.HasError = True
+            op.Evaluation.ErrorDescription = IIf(Len(run.ErrorText) > 0, run.ErrorText, "Run-time error " & run.ErrorNumber)
+            op.Evaluation.ErrorLine = run.Pc + 1
         End If
         op.Complete
     End Sub
