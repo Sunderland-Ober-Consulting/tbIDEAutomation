@@ -192,6 +192,12 @@ documentation repository's `ide-automation` branch, where the design was done.
   names, never a branch, so that a build here names the tblaunch it used. The submodule is
   read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
   here on the owner's word.
+- **When a tblaunch newer than `58.0` is needed, it is a released one, fixed by its version and its
+  SHA-256** (owner, 2026-12-29), not a move of the submodule's pin: from 58.2 on, tblaunch compiles
+  this library in, and the sources would then depend on each other in a circle. The submodule comes
+  back into use once tbLauncher can build a core without its IDE mode, and so without this library.
+  Releases carry the `.twinproj` alone so far; how the exe comes from one is still to be settled
+  ([topics/tblaunch.md](topics/tblaunch.md)).
 - **PicoLanes is a submodule at `ext/PicoLanes`**, from its GitHub origin, pinned at its release
   tag `spec-0.32.0`. As with tbLauncher, the pin is a tag the owner names, the submodule is
   read-only from here, and moving the pin is a commit here on the owner's word. The Lanes session
@@ -212,6 +218,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   names the tblaunch it used: the tag of the pin. The build needs the documentation repository
   (for `impexp` and the broker's sources), given as the job's `docs` parameter, the checkout that
   `LOCAL.md` lists: `--param docs=<checkout>`.
+- **Change nothing in the checkout while a job runs**, a submodule included: the units read the
+  sources, the scripts and Drover from it as they start. Jobs of this checkout take turns.
+- **A job file's `version` is the version of Lanes' specification it is written for**, not the
+  job's own: `lanes` and `busy` of a service need `0.10`.
 - **`tools/affected.mjs` runs what a change needs**, since the machine is shared with other
   projects' work: `node tools/affected.mjs` maps the changed paths (the working tree against
   `HEAD`, or `--since <rev>`) to the jobs, the units (Drover's `--only`, which brings each
@@ -319,11 +329,13 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.2, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.4, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
-4. The library here, and the `WebViewBackend` in tblaunch.
+4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
+   domain after another.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
-   each run compared with its CDP run, until no tool uses CDP.
+   each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
+   `tbbuild` and `probe_build_twice`. `tbrun` is next, and `bug_repro` runs through it.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

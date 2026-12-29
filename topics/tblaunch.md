@@ -63,3 +63,34 @@ handling), since the protocol's front end serves a pipe too.
   `docs.path` must name the checkout listed in `LOCAL.md`.
 - **tblaunch consumes this library by a path it is given**, never by a relative layout, as it
   already compiles sources from the documentation repository (`scripts/impexp/`, `scripts/broker/`).
+
+## A newer tblaunch than the submodule's
+
+The pin stays at `58.0`, from before 58.2, the first tblaunch with this library compiled in. A newer one
+is taken as a release, fixed by its version and SHA-256 (WIP.md, "Local checkouts and git").
+
+- **A release holds `tblaunch-<version>.twinproj` and no exe.** 58.0 could build it as a job's first
+  step; this has not been tried. The hash is then the `.twinproj`'s, since a build is not
+  repeatable byte for byte. tbLauncher's `build.mjs` also sets bits in the exe's header.
+- **The replay job needs more than an exe**: `tools/wire-replay.mjs` imports `probe/census.mjs` and
+  `probe/applayer.mjs`, and the job runs `experiments/webview-ide/run-tbide.mjs`, all from the
+  submodule.
+- **A core without the IDE mode** (tbLauncher-10's judgement from the 74.0 sources, nothing built):
+  small to make, as a second target of `build.mjs` that leaves out `Sources/Ide` and
+  `Sources/Automation`; outside them only `Launcher.twin` uses what is inside, in three places. The
+  lasting cost is building and checking both. The core still needs the documentation repository, for
+  `impexp` and the broker, so it is best made after `impexp` has moved to tbLauncher and the broker
+  to PicoLanes. The replay job would keep needing the IDE mode.
+
+## What the compiler does in a test case
+
+For the backend that serves `debugger.evaluate` in the `test` context (`spec/SPEC.md` section 5.12),
+over CDP in BETA 1064 on both arches, and told to tbLauncher-10:
+
+- The compiler sends `continued` and thread events for a case, which must not raise `run.started`.
+- A breakpoint does not pause a case, and no stop event comes. A `Stop` passes too (BETA 1067).
+- A failed assertion and a run-time error come with their line, and the next case runs.
+- "main thread is busy" is answered at once, as `success` false with that message, now and then for
+  a case that nothing blocks. The case did not run, and can be sent again.
+- The page's restart of the compiler takes about 2.6 s while a case loops, and the new compiler runs
+  the next case.
