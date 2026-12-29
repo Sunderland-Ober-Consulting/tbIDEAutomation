@@ -12,7 +12,8 @@
 //     print or erase belongs to the capture, so the quiet period ends it, as over CDP. BETA 1064
 //     runs nothing after the refusal; port/capture.test.mjs holds the case where a clear erases it;
 //   * run.ended ends the capture ("ended"), which has no counterpart over CDP: there, a run that
-//     ends without its marker line is noticed by the quiet period alone;
+//     ends without its marker line is noticed by the quiet period alone. The console is read a little
+//     longer first, since a compiler that crashed in the run prints its exception after the end;
 //   * a stop at the error panel is debugger.stopped with the reason `error`, and debugger.get gives
 //     the panel's text. An IDE that does not list them leaves that run to the quiet period, and
 //     `stopped` is null.
@@ -41,6 +42,8 @@ export const PRESS_MS = 60000;
 const DONE_GRACE_MS = 400;
 // How long the error panel's text is waited for after the stop.
 const PANEL_MS = 5000;
+// How long the console is read after a run's end that no `done` line announced.
+const END_GRACE_MS = 1500;
 
 const EXECUTING = /^\[BUILD\] Executing '/;
 
@@ -171,7 +174,14 @@ export async function captureRun(
       }
       ended = "done";
     } else if (stopped) ended = "stopped";
-    else if (runOver) ended = "ended";
+    else if (runOver) {
+      const until = now + END_GRACE_MS;
+      while (!c.closed && Date.now() < until) {
+        await more(c, next, until - Date.now());
+        await drain();
+      }
+      ended = "ended";
+    }
     else if (c.closed) throw new Error("the IDE closed the pipe during the run");
     else if (exec === null) {
       if (now - started >= buildMs) [ended, limitMs] = ["build-timeout", buildMs];

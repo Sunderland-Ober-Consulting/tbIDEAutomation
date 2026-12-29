@@ -160,7 +160,13 @@ async function build(c, { timeout, crashed }) {
     crashed.then((m) => (m ? { crash: m } : new Promise(() => {}))),
   ]);
   if (!ended) return failed(`timeout: the build started and did not end within ${timeout / 1000} s`);
-  if (ended.crash) return failed("the compiler crashed while building");
+  if (ended.crash) {
+    // The compiler's own words are in the console, not in the event.
+    await sleep(CRASH_SETTLE_MS);
+    const lines = ((await c.request("console.lines", {}).catch(() => null))?.result?.lines ?? []).map((l) => l.text.trim());
+    const log = lines.slice(Math.max(0, lines.lastIndexOf("[BUILD] Starting...")));
+    return failed(log.find((l) => /\bNATIVE EXCEPTION:/.test(l)) ?? "the compiler crashed while building", log);
+  }
   const { ok, output } = ended.params;
   // Trimmed, as linesSince trims the console's lines: LLVM's refusal ends in a line break.
   const refusal = ended.params.refusal?.trim();

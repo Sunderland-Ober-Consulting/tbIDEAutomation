@@ -61,6 +61,8 @@ if (!values.exe) {
   process.exit(2);
 }
 const IDE = findIde(values.ide || undefined);
+// Both sides run this install's compiler: tblaunch picks its own by TB_IDE, else the newest BETA.
+process.env.TB_IDE = IDE;
 const PROTOCOL_IDE = { exe: values.exe, ...(values.args ? { args: JSON.parse(values.args) } : {}) };
 const arch = values.arch;
 const csv = (v) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : null);

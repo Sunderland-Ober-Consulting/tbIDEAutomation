@@ -94,7 +94,10 @@ to the page; none of that survives the move. This repository holds:
   `tb-build.mjs`'s, and `compare-tools.mjs` runs each both ways and reports where they differ.
   `protocol-run.mjs` is `captureRun`, a `[RunAfterBuild]` procedure's output read from the console's
   events, and `tb-run-shim.mjs` gives `tbrun`, unchanged too, the steps it takes one at a time.
-  `capture.test.mjs` checks the capture over scripted events, with no IDE. A session, a kept or
+  `capture.test.mjs` checks the capture over scripted events, with no IDE. `compare-repro.mjs` runs
+  `bug_repro verify` both ways, on a copy of the reproducers that ask for a compile, a build or a run.
+  `interface-extends-itself` differs by design: its compile never ends, which CDP takes for a clean
+  one and the protocol for a timeout. A session, a kept or
   shown IDE and the `[TestCase]` Subs of `tbrun --tests` are not ported, and a stop at the error
   panel is told only by an IDE that lists `debugger.stopped`.
 
@@ -260,8 +263,11 @@ documentation repository's `ide-automation` branch, where the design was done.
   `findIde` picks (parameter `ide` to name one) over `batches` batches (default 4); its reports go
   to `out/port/`, which git ignores. Run it by hand, as the tblaunch job is.
   **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs` the same way (parameters `tblaunch`
-  and `ide`), its cases split over ten units per arch, `tbrun`'s in the units `run-*`. `ide` names the BETA whose compiler the
-  installed tblaunch runs (`installed.json`), since `findIde` picks the newest.
+  and `ide`), its cases split over ten units per arch, `tbrun`'s in the units `run-*`. `ide` names the BETA that
+  both sides run: the comparisons give it to tblaunch as `TB_IDE`, without which tblaunch takes the
+  newest on the Desktop, whatever `installed.json` says, and two compilers are compared.
+  **`jobs/port-repro.job.json`** runs `port/compare-repro.mjs` the same way, in twelve shards;
+  `only`, comma-separated slugs, narrows it.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
@@ -341,7 +347,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
    `tbbuild`, `probe_build_twice`, and `tbrun` but for `--tests`. `bug_repro` runs through `tbbuild`
-   and `tbrun`.
+   and `tbrun`, and its compile, build and run reproducers have been compared.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

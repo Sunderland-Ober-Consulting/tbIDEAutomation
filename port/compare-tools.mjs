@@ -62,6 +62,8 @@ if (!values.exe) {
   process.exit(2);
 }
 const IDE = findIde(values.ide || undefined);
+// Both sides run this install's compiler: tblaunch picks its own by TB_IDE, else the newest BETA.
+process.env.TB_IDE = IDE;
 const arch = values.arch;
 
 // ------------------------------------------------------------------ the cases

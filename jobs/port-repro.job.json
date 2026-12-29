@@ -1,0 +1,308 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "port-repro",
+  "version": "0.10",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "ide": "",
+    "only": ""
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/port-repro",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {
+      "name": "repro-01",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "1/12",
+        "--out",
+        "out\\port\\repro-01.json"
+      ]
+    },
+    {
+      "name": "repro-02",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "2/12",
+        "--out",
+        "out\\port\\repro-02.json"
+      ]
+    },
+    {
+      "name": "repro-03",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "3/12",
+        "--out",
+        "out\\port\\repro-03.json"
+      ]
+    },
+    {
+      "name": "repro-04",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "4/12",
+        "--out",
+        "out\\port\\repro-04.json"
+      ]
+    },
+    {
+      "name": "repro-05",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "5/12",
+        "--out",
+        "out\\port\\repro-05.json"
+      ]
+    },
+    {
+      "name": "repro-06",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "6/12",
+        "--out",
+        "out\\port\\repro-06.json"
+      ]
+    },
+    {
+      "name": "repro-07",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "7/12",
+        "--out",
+        "out\\port\\repro-07.json"
+      ]
+    },
+    {
+      "name": "repro-08",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "8/12",
+        "--out",
+        "out\\port\\repro-08.json"
+      ]
+    },
+    {
+      "name": "repro-09",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "9/12",
+        "--out",
+        "out\\port\\repro-09.json"
+      ]
+    },
+    {
+      "name": "repro-10",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "10/12",
+        "--out",
+        "out\\port\\repro-10.json"
+      ]
+    },
+    {
+      "name": "repro-11",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "11/12",
+        "--out",
+        "out\\port\\repro-11.json"
+      ]
+    },
+    {
+      "name": "repro-12",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-repro.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "{only}",
+        "--shard",
+        "12/12",
+        "--out",
+        "out\\port\\repro-12.json"
+      ]
+    }
+  ]
+}

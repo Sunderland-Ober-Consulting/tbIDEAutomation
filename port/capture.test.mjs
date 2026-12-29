@@ -62,6 +62,19 @@ test("a line continued, a second clear, and the times of the lines", async () =>
   assert.equal(r.console.text({ timestamps: true }), "10:00:00.000 a b");
 });
 
+test("a line that comes after the run's end, as a crashed compiler's does, is in the capture", async () => {
+  const c = client([line(2, EXECUTING), built(true), over]);
+  const run = captureRun(c, caps, limits);
+  setTimeout(() => {
+    c.log.push(line(3, "0001 10:00:00.000 NATIVE EXCEPTION: ACCESS_VIOLATION"));
+    c.at.push(Date.now());
+    for (const w of [...c.waiters]) w();
+  }, 600);
+  const r = await run;
+  assert.equal(r.ended, "ended");
+  assert.match(r.captured.at(-1), /NATIVE EXCEPTION/);
+});
+
 test("a stop at the error panel, where the IDE lists the debugger's names", async () => {
   const events = [line(2, EXECUTING), built(true), { event: "debugger.stopped", params: { reason: "error", place: null } }];
   const panel = { errorPanel: { header: "Run-time error 5", text: "Invalid" }, place: { file: "/P/Sources/Main.twin", line: 9 } };
