@@ -1289,6 +1289,9 @@ and asserts, among the rest:
   `menu.items`;
 - console: `console.execute` of a Sub that ends answers `paused: false`, and of one that raises an
   error answers `paused: true` with `reason: "error"` and the lines it printed first;
+- build: with a `[RunAfterBuild]` procedure, `build.ended` comes at the procedure's first output, at
+  its pause, or at its end when it prints nothing, and `run.started` follows it; a build refused as
+  the procedure starts ends with `ok: false`, the `refusal` and no `run.*` event;
 - designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
   `designer.get` gives the form's controls at once; with a code tab active it gives none;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`

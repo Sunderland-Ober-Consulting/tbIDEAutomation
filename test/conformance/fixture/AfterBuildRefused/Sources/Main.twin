@@ -1,0 +1,30 @@
+Module Startup
+    Public Type Buffers
+        Active As Integer
+        Buffer(0 To 1) As String
+    End Type
+
+    Public Sub Main()
+    End Sub
+
+    ' LLVM does not support the Mid$ statement on a Type's array element, so it refuses PutText, which
+    ' only AfterBuild reaches: the exe is built, and the run of AfterBuild is refused.
+    Private Sub PutText(ByRef b As Buffers, ByRef s As String)
+        With b
+            Mid$(.Buffer(.Active), 1, Len(s)) = s
+        End With
+    End Sub
+
+    Private Sub UsePutText()
+        Dim b As Buffers
+        b.Buffer(0) = String$(8, "x")
+        PutText b, "abc"
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub AfterBuild()
+        Debug.Print "after: first"
+        UsePutText
+        Debug.Print "after: last"
+    End Sub
+End Module

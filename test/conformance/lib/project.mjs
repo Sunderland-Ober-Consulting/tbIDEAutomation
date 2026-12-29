@@ -1,9 +1,10 @@
 // The projects the cases open: fixture/ConformanceDemo, and fixture/DesignerDemo, which has a form,
-// for the designer's cases (section 5.13). Each is a project folder as
+// for the designer's cases (section 5.13), fixture/BuildDemo for what builds or runs, and the four fixture/AfterBuild* projects, each with a
+// [RunAfterBuild] procedure, for afterbuild.test.mjs (section 5.10). Each is a project folder as
 // tblaunch unpacks one (Settings and Sources), copied into the temp folder for each IDE,
 // so that a save never writes into the repository. When TBIA_PROJECT_FILE names ConformanceDemo
 // packed into a file (run.mjs --project-file), the copy is of the file, and the IDE is given it
-// instead; DesignerDemo's is then the file of its name beside it.
+// instead; another project's is then the file of its name beside it.
 
 import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,12 @@ export const PROJECT_NAME = "ConformanceDemo";
 
 // The project with a form: Form1, with Command1 and Text1.
 export const DESIGNER_PROJECT = "DesignerDemo";
+
+// The project that builds and runs. ConformanceDemo compiles, but the compiler cannot build it: it has
+// no Sub Main, and no reference, so that Err and Timer are unknown to it. A module named Main hides
+// the Sub, so this one's is Startup; and Main calls Hello, since an error in a Sub that nothing calls
+// does not fail a build.
+export const BUILD_PROJECT = "BuildDemo";
 
 // A copy of the project named: {open, main, remove}, where `open` is what the IDE is given, the folder or
 // the packed file, and `main` Main.twin's text in the fixture.

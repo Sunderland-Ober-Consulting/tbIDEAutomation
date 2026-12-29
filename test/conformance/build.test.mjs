@@ -1,14 +1,16 @@
-// The build domain (SPEC.md section 5.10), over the fixture project opened on the command line:
+// The build domain (SPEC.md section 5.10), over the fixture project BuildDemo, opened on the command line:
 // build.get before any build; build.start answered {started: true}, with build.started and
 // build.ended, and build.get's last equal to build.ended with its phases; a build of a project with
-// an error ends with ok false and no output; and a bad kind is invalidParams. An IDE that does not
-// list what a case needs skips it.
+// an error ends with ok false and no output; a bad kind is invalidParams; and console.execute raises
+// no run.* event. A build with a [RunAfterBuild] procedure is afterbuild.test.mjs's. An IDE that does
+// not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, mainPath, lf } from "./lib/project.mjs";
+import { stageProject, mainPath, lf, BUILD_PROJECT } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
 const BUILD_MS = 120000;
@@ -19,7 +21,7 @@ let failed = null;
 let main = null;
 
 before(async () => {
-  stage = stageProject();
+  stage = stageProject(BUILD_PROJECT);
   try {
     run = await readyIde({}, { project: stage.open });
     if (!lacks(run.hello, "build.start", "build.get", "build.started", "build.ended").length) {
@@ -48,9 +50,10 @@ function skipUnless(t, ...names) {
   return skipsFor(t, run?.hello, failed, "build.start", "build.get", "build.started", "build.ended", ...names);
 }
 
-// wait.idle for the compiler, when the IDE has a compiler condition to give.
+// wait.idle for what build.start needs: the compiler, and the licence, which can be validated after
+// the first compile has settled, and no box over the UI.
 async function compilerIdle(c) {
-  const r = await c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
+  const r = await c.request("wait.idle", { for: ["compiler", "licence", "unlocked"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
   assert.equal(r.result?.idle, true, JSON.stringify(r));
 }
 
@@ -138,4 +141,16 @@ test("a build of a project with an error ends with ok false and no output", asyn
     assert.equal(u.result?.version, before.version, JSON.stringify(u));
     await compilerIdle(c);
   }
+});
+
+test("console.execute raises no run.started and no run.ended", async (t) => {
+  if (skipUnless(t, "run.started", "run.ended", "console.execute")) return;
+  const { c } = run;
+  assert.deepEqual((await c.request("subscribe", { events: ["run.*"] })).result, {});
+  const r = await c.request("console.execute", { text: "Hello" }, { timeout: BUILD_MS });
+  assert.ok(r.result?.lines?.some((l) => l.text === "Hello"), JSON.stringify(r));
+  // the answer comes at the run's end; an event of the run would come by then or just after
+  await sleep(500);
+  const events = c.log.filter((m) => m.event?.startsWith("run."));
+  assert.deepEqual(events, []);
 });

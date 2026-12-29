@@ -8,11 +8,14 @@
 '   Debug.Cls                            clears the console
 '   Err.Raise <number>                   stops on an error, with the error panel
 '   Stop                                 pauses
+'   Pause <seconds>                      waits, as the fixtures' Sub Pause does; a step passes over it
 '
 ' and passes over any other line. A run pauses before a statement on a breakpoint's line, after a
 ' step, at Stop and at an error. console.execute of a Sub's name runs it, and its answer waits for
 ' the run's end; tbDebug_StartOrContinue starts the Sub the editor's cursor is in, or the
-' project's first Sub, and raises run.started and run.ended. The commands run on the next Pump.
+' project's first Sub, and raises run.started and run.ended. A build runs the project's
+' [RunAfterBuild] Sub (Build.twin), which settles the build at its first output, pause or end. The
+' commands run on the next Pump.
 '
 ' The panels: Variables holds the run's locals while it is paused; Watches an expression each,
 ' its value a local's or a literal's while paused, "<not available>" otherwise; Call Stack the one
@@ -44,7 +47,30 @@ Class StandinRun
     ' Whether a run of the test runner: prints go nowhere.
     Public Quiet As Boolean
 
+    ' How long the Pause the run stopped at waits.
+    Public WaitMs As Double
+
     Private mLines() As String
+
+    ' Finds the project's [RunAfterBuild] Sub; false when it has none.
+    Public Function FindAfterBuild(ByVal work As StandinWork) As Boolean
+        Dim f As StandinFile
+        Dim v As Variant
+        Dim s As String
+        Dim marked As Boolean
+        For Each f In work.SourceFiles()
+            marked = False
+            For Each v In Split(f.Text, vbLf)
+                s = Statement(CStr(v))
+                If StrComp(s, "[RunAfterBuild]", vbTextCompare) = 0 Then
+                    marked = True
+                ElseIf marked And Len(SubNameOf(s)) > 0 Then
+                    Return Find(work, SubNameOf(s))
+                End If
+            Next
+        Next
+        Return False
+    End Function
 
     ' Finds the Sub named in the project; false when it has none.
     Public Function Find(ByVal work As StandinWork, ByVal name As String) As Boolean
@@ -81,7 +107,8 @@ Class StandinRun
         Return p
     End Function
 
-    ' Runs until the run stops: "end", "breakpoint", "step", "error" or "stop". breaks holds the
+    ' Runs until the run stops: "end", "breakpoint", "step", "error" or "stop", or until it waits:
+    ' "wait", for WaitMs, which a step and a run of the test runner pass over. breaks holds the
     ' breakpoints (IaPlace); resuming passes over a breakpoint on the first statement; stepOne
     ' pauses before the statement after the first.
     Public Function Advance(ByVal breaks As Collection, ByVal resuming As Boolean, ByVal stepOne As Boolean) As String
@@ -100,6 +127,7 @@ Class StandinRun
             End If
             Pc = Pc + 1
             If result = "stop" Then Return "stop"
+            If result = "wait" And Not stepOne And Not Quiet Then Return "wait"
         Loop
     End Function
 
@@ -112,7 +140,7 @@ Class StandinRun
         Return False
     End Function
 
-    ' Runs one statement: "" or "stop" or "error".
+    ' Runs one statement: "", "stop", "wait" or "error".
     Private Function Run(ByVal s As String) As String
         Dim lower As String = LCase$(s)
         If Left$(lower, 4) = "dim " Then
@@ -120,12 +148,18 @@ Class StandinRun
         ElseIf Left$(lower, 12) = "debug.print " Then
             PrintOut VBA.Mid$(s, 13)
         ElseIf lower = "debug.cls" Then
-            If Not Quiet Then Build.ClearByProgram
+            If Not Quiet Then
+                Build.Settle
+                Build.ClearByProgram
+            End If
         ElseIf Left$(lower, 10) = "err.raise " Then
             ErrorNumber = Val(VBA.Mid$(s, 11))
             Return "error"
         ElseIf lower = "stop" Then
             Return "stop"
+        ElseIf Left$(lower, 6) = "pause " Then
+            WaitMs = Val(VBA.Mid$(s, 7)) * 1000
+            Return "wait"
         ElseIf InStr(s, "=") > 0 Then
             Dim target As String = Trim$(Left$(s, InStr(s, "=") - 1))
             Dim value As String
@@ -174,6 +208,7 @@ Class StandinRun
 
     Private Sub PrintOut(ByVal expr As String)
         If Quiet Then Exit Sub
+        Build.Settle
         Dim e As String = Trim$(expr)
         Dim keepOpen As Boolean
         If Right$(e, 1) = ";" Then
@@ -327,7 +362,12 @@ Class StandinDebugger
     Private mPaused As Boolean
     Private mReason As String
     Private mPanel As IaErrorPanel
-    ' How the run began: console.execute's operation and its start, or a command (Nothing).
+    ' Whether the run waits at a Pause, and until when.
+    Private mWaiting As Boolean
+    Private mWaitUntilMs As Double
+    ' What run.started and run.ended call the run: "debug" or "runAfterBuild".
+    Private mWhat As String
+    ' How the run began: console.execute's operation and its start, or Nothing.
     Private mExecOp As IaOperation
     Private mExecStartMs As Double
     ' The command to run on the next Pump; "" for none.
@@ -388,7 +428,7 @@ Class StandinDebugger
 
     ' The debugger condition of wait.idle: not between a command and its stop or end.
     Public Function IdleSince() As Double
-        If Len(mCommand) > 0 Or Len(mPress) > 0 Then Return iaHeldNot
+        If Len(mCommand) > 0 Or Len(mPress) > 0 Or mWaiting Then Return iaHeldNot
         Return mRestMs
     End Function
 
@@ -414,6 +454,11 @@ Class StandinDebugger
             Dim b As String = mPress
             mPress = ""
             PressNow b
+            moved = True
+        End If
+        If mWaiting And mClock.NowMs() >= mWaitUntilMs Then
+            mWaiting = False
+            Go False, False
             moved = True
         End If
         If Not mPanel Is Nothing Then
@@ -470,7 +515,7 @@ Class StandinDebugger
             Case "tbDebug_Stop"
                 If Not mRun Is Nothing Then Finish
             Case "tbDebug_BreakInto"
-                ' a run never outlasts a Pump unpaused: nothing to break into
+                ' only a run at a Pause outlasts a Pump unpaused, and the stand-in does not break into it
             Case "tbDebug_ToggleBreakpoint"
                 Dim es As IaEditorState = Work.EditorState()
                 If es.Kind <> "code" Then Exit Sub
@@ -493,7 +538,8 @@ Class StandinDebugger
         End If
         Set mRun = run
         Set mExecOp = Nothing
-        Server.Builds.RunStarted "debug"
+        mWhat = "debug"
+        Server.Builds.RunStarted mWhat
         Go False, False
     End Sub
 
@@ -513,6 +559,18 @@ Class StandinDebugger
         Return True
     End Function
 
+    ' Runs the [RunAfterBuild] Sub that run has found; Build raises run.started once the build has
+    ' ended (Build.Settle).
+    Public Sub StartAfterBuild(ByVal run As StandinRun)
+        Set run.Build = Build
+        Set mRun = run
+        Set mExecOp = Nothing
+        mWhat = "runAfterBuild"
+        Go False, False
+        mRestMs = mClock.NowMs()
+        Server.Debugger.Changed
+    End Sub
+
     ' Whether a run is under way, paused or not.
     Public Property Get Active() As Boolean
         Return Not mRun Is Nothing
@@ -531,6 +589,12 @@ Class StandinDebugger
             Finish
             Exit Sub
         End If
+        If why = "wait" Then
+            mWaiting = True
+            mWaitUntilMs = mClock.NowMs() + mRun.WaitMs
+            Exit Sub
+        End If
+        Build.Settle
         mPaused = True
         mReason = why
         If why = "error" Then
@@ -557,12 +621,14 @@ Class StandinDebugger
 
     ' The run has ended, or was stopped.
     Private Sub Finish()
+        Build.Settle
         Set mRun = Nothing
+        mWaiting = False
         mPaused = False
         mReason = ""
         Set mPanel = Nothing
         If mExecOp Is Nothing Then
-            Server.Builds.RunEnded "debug"
+            Server.Builds.RunEnded mWhat
         Else
             Dim op As IaOperation = mExecOp
             Set mExecOp = Nothing

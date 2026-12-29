@@ -1,0 +1,9 @@
+Module Startup
+    Public Sub Hello()
+        Debug.Print "Hello"
+    End Sub
+
+    Public Sub Main()
+        Hello
+    End Sub
+End Module

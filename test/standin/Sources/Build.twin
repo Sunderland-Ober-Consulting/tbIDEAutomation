@@ -7,6 +7,13 @@
 ' file and no program, and ends. A clean removes that file. Each step prints its line to the
 ' console, of kind "ide" ("error" for a failure), and the build's log holds them.
 '
+' When the project has a [RunAfterBuild] Sub, the build says "[BUILD] Executing" once its file is
+' written, and the debugger runs the Sub (Debugger.twin). The build ends at the first of the Sub's
+' first output, a pause and its end (Settle), and run.started follows. As LLVM does, the stand-in
+' refuses the run before the Sub's first statement when the project's compiler.debugOptions hold
+' +llvm and a line of it is a Mid$ statement: the build then ends with the refusal, and no run
+' starts. No build starts while a run is under way.
+'
 ' console.execute runs, on the next Pump:
 '
 '   ? <literal>     prints a string literal or a number
@@ -28,8 +35,8 @@ Class StandinBuild
 
     Private mClock As IaClock
 
-    ' The build in progress: its kind ("" for none), its step (1 to start, 2 started), its
-    ' result, and when it started.
+    ' The build in progress: its kind ("" for none), its step (1 to start, 2 started, 3 its
+    ' [RunAfterBuild] Sub runs and can still end it), its result, and when it started.
     Private mKind As String
     Private mStep As Long
     Private mResult As IaBuildResult
@@ -57,14 +64,18 @@ Class StandinBuild
             op.Fail IaWire.ErrRefused, "a build is running"
             Exit Sub
         End If
+        If Debugger.Active Then
+            op.Fail IaWire.ErrRefused, "a run is under way"
+            Exit Sub
+        End If
         mKind = kind
         mStep = 1
     End Sub
 
     ' A click on the toolbar's Build button (Screen.twin): a build as build.start {kind:
-    ' "build"} starts one, unless one is running.
+    ' "build"} starts one, unless a build or a run is under way.
     Public Sub StartFromButton()
-        If Not Work.Loaded Or Len(mKind) > 0 Then Exit Sub
+        If Not Work.Loaded Or Len(mKind) > 0 Or Debugger.Active Then Exit Sub
         mKind = "build"
         mStep = 1
     End Sub
@@ -108,7 +119,7 @@ Class StandinBuild
             Case 2
                 If mKind = "clean" Then
                     CleanNow
-                ElseIf Not Compiler.Busy Then
+                ElseIf Not Compiler.Busy And Not Debugger.Active Then
                     BuildNow
                 End If
         End Select
@@ -149,10 +160,57 @@ Class StandinBuild
         End If
         mResult.AddPhase "link", CLng(mClock.NowMs() - linkedMs)
         Say "ide", "[LINKER] SUCCESS created output file '" & path & "'"
-        Say "ide", "[BUILD] successful."
         mResult.Ok = True
         mResult.Output = path
+        Dim after As New StandinRun
+        If after.FindAfterBuild(Work) Then
+            RunAfter after
+            Exit Sub
+        End If
+        Say "ide", "[BUILD] successful."
         Finish
+    End Sub
+
+    ' Runs the [RunAfterBuild] Sub found, or refuses to.
+    Private Sub RunAfter(ByVal after As StandinRun)
+        Say "ide", "[BUILD] Executing '" & Work.ProjectName & "." & after.ModuleName & "." & after.SubName & "'..."
+        Dim refusal As String = LlvmRefusal()
+        If Len(refusal) > 0 Then
+            Say "error", refusal
+            mResult.Ok = False
+            mResult.Refusal = refusal
+            Finish
+            Exit Sub
+        End If
+        mStep = 3
+        Debugger.StartAfterBuild after
+    End Sub
+
+    ' The refusal of a run compiled by LLVM; "" for none.
+    Private Function LlvmRefusal() As String
+        Dim o As IaValue = Work.Settings().Member("compiler.debugOptions")
+        If o Is Nothing Then Return ""
+        If o.Kind <> iaString Then Return ""
+        If InStr(1, o.StrValue, "+llvm", vbTextCompare) = 0 Then Return ""
+        Dim helper As New StandinRun
+        Dim f As StandinFile
+        Dim v As Variant
+        For Each f In Work.SourceFiles()
+            For Each v In Split(f.Text, vbLf)
+                If StrComp(Left$(helper.Statement(CStr(v)), 5), "Mid$(", vbTextCompare) = 0 Then
+                    Return "LLVM compilation error in '" & f.Name & "': a feature used in your code is not yet supported with the LLVM compiler."
+                End If
+            Next
+        Next
+        Return ""
+    End Function
+
+    ' The [RunAfterBuild] Sub has printed, paused or ended: a build that waits for it ends, and
+    ' run.started follows. Does nothing for any other run, or once the build has ended.
+    Public Sub Settle()
+        If mStep <> 3 Then Exit Sub
+        Finish
+        Server.Builds.RunStarted "runAfterBuild"
     End Sub
 
     Private Sub Finish()
@@ -179,11 +237,11 @@ Class StandinBuild
 
     ' ---- the console -------------------------------------------------------------------------
 
-    ' A line of the console; a build's log holds it too.
+    ' A line of the console; the log of a build holds it too, but not once its procedure runs.
     Public Sub Say(ByVal kind As String, ByVal text As String)
         mOpen = False
         Server.Console.AddLine kind, text, Stamp()
-        If Not mResult Is Nothing Then mResult.AddLog text
+        If Not mResult Is Nothing And mStep <> 3 Then mResult.AddLog text
     End Sub
 
     ' Printed text: appended to an open line, or a new line; keepOpen leaves it open.

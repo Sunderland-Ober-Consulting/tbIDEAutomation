@@ -61,12 +61,17 @@ to the page; none of that survives the move. This repository holds:
   package-server request and link), and the project, explorer, editor, language service, problems, compiler, build
   and console over the fixture project `fixture/ConformanceDemo` (an unpacked project folder, copied into the temp
   folder and given on the command line or to `project.open`), each skipped when the IDE does not list what it needs.
-  The designer's cases open a second fixture, `fixture/DesignerDemo`, whose form has two controls.
+  The designer's cases open a second fixture, `fixture/DesignerDemo`, whose form has two controls;
+  the build's and the debugger's open `fixture/BuildDemo`; and `afterbuild.test.mjs` opens the four
+  `fixture/AfterBuild*`, one for each way a build with a `[RunAfterBuild]` procedure ends (decision
+  30). **A fixture that an IDE builds is first built with tblaunch**, since the stand-in does not check it
+  as the compiler does.
   The protocol's names come from `IaCatalogue.twin` and SPEC.md section 10 (`lib/catalogue.mjs`).
 - **`test/standin/`**: a stand-in IDE, a built exe over the library whose backend serves the
   lifecycle, the registry tree, a project and an editor held in memory (`Work.twin`), a
   compiler of its own over them (`Compiler.twin`: compile events, problems, restart, target), a
-  build and a console (`Build.twin`: build events, `console.execute` of a Sub's `Debug.Print`),
+  build and a console (`Build.twin`: build events, a `[RunAfterBuild]` Sub and its refusal,
+  `console.execute` of a Sub's `Debug.Print`),
   a debugger and its commands (`Debugger.twin`: a run of a Sub's statements that pauses at
   breakpoints and errors, its locals, watches and memory), a form designer (`Designer.twin`),
   options, keyboard shortcuts and themes (`Preferences.twin`), and captures of a window it draws

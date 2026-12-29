@@ -1,0 +1,16 @@
+Module Startup
+    Public Sub Main()
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub AfterBuild()
+        Pause 3
+    End Sub
+
+    Private Sub Pause(ByVal seconds As Double)
+        Dim t As Double = Timer
+        Do While Abs(Timer - t) < seconds
+            DoEvents
+        Loop
+    End Sub
+End Module

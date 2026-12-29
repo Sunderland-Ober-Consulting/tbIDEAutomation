@@ -6,8 +6,8 @@
 // default SPEC.md section 1's. A case that opens a project on the command line puts it where <args>
 // holds {project}, and before every argument when <args> holds none. The cases of sections 5.7 and 5.8 give the IDE the fixture project as
 // a folder (fixture/ConformanceDemo); --project-file gives it that project packed into <file>
-// instead (the conformance job packs one with tblaunch pack), and fixture/DesignerDemo as the file
-// DesignerDemo beside it with the same extension, for an IDE that opens only a packed
+// instead (the conformance job packs one with tblaunch pack), and every other fixture as the file
+// of its name beside it (DesignerDemo, AfterBuildPrints) with the same extension, for an IDE that opens only a packed
 // project. --addins names a folder whose win32\ and win64\ subfolders hold the suite's add-in
 // (addin/ConformanceAddin, which the conformance job builds), given to the IDE that addin.test.mjs
 // starts as --addins <dir> (SPEC.md section 1); without it that file's case skips. --files runs only the files named, comma-separated, each a file's name without

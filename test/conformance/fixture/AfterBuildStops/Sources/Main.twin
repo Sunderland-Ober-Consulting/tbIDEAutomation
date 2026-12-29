@@ -1,0 +1,9 @@
+Module Startup
+    Public Sub Main()
+    End Sub
+
+    [RunAfterBuild]
+    Public Sub AfterBuild()
+        Err.Raise 5
+    End Sub
+End Module

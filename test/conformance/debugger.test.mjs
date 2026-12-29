@@ -1,4 +1,4 @@
-// The debugger (SPEC.md section 5.12), over the fixture project opened on the command line, its
+// The debugger (SPEC.md section 5.12), over the fixture project BuildDemo, opened on the command line, its
 // Main.twin given two Subs through editor.setText: Count, with a Long and an array, and Fails, which
 // raises an error. debugger.get's shape at rest; breakpoints answered once the margin shows them;
 // watches added and cleared; the requests that need a pause refused without one; and a run of Count
@@ -10,7 +10,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
+import { stageProject, loadedProject, mainPath, BUILD_PROJECT } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
 const RUN_MS = 60000;
@@ -48,7 +48,7 @@ let main = null;
 const BASE = ["project.get", "project.files", "editor.open", "editor.setText", "debugger.get"];
 
 before(async () => {
-  stage = stageProject();
+  stage = stageProject(BUILD_PROJECT);
   try {
     run = await readyIde({}, { project: stage.open });
     if (!lacks(run.hello, ...BASE).length) {
