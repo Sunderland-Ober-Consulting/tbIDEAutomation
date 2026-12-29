@@ -71,10 +71,15 @@ Module Standin
         Dim state As IaPipeState
         Do
             state = host.Pump(50)
-            If backend.ReadyDue Then
+            If backend.StartDue Then
+                backend.StartDue = False
+                backend.Work.StartOpen project
+                backend.ReadyDue = True
+            End If
+            ' ready waits for the command line's project, held or not (SPEC.md section 3.4)
+            If backend.ReadyDue And Not backend.Work.OpenPending Then
                 backend.ReadyDue = False
                 server.SignalReady backend.ReadyParams()
-                backend.Work.StartOpen project
             End If
             backend.Compiler.Pump
             backend.Build.Pump
@@ -185,7 +190,9 @@ Class StandinBackend
     Public Project As String
     ' The --addins folders, for compiler.get's addinsRoots.
     Public AddinFolders As New Collection
-    ' Set once configure has been answered: the main loop raises ready then.
+    ' Set once configure has been answered: the main loop opens the command line's project then.
+    Public StartDue As Boolean
+    ' Set once that open has started: the main loop raises ready once it has ended.
     Public ReadyDue As Boolean
     Public EndedCount As Long
     Public EndedCode As Long
@@ -215,7 +222,7 @@ Class StandinBackend
         win.SetMember "clientSize", size
         win.SetMember "scale", IaJson.NewInt(1)
         Dim p As IaValue = IaJson.NewObject()
-        If Len(Project) = 0 Then p.SetMember "project", IaJson.NewNull() Else p.SetMember "project", IaJson.NewString(Project)
+        If Len(Project) = 0 Or Not Work.Loaded Then p.SetMember "project", IaJson.NewNull() Else p.SetMember "project", IaJson.NewString(Project)
         p.SetMember "window", win
         Return p
     End Function
@@ -279,7 +286,7 @@ Class StandinBackend
             Dim r As IaValue = IaJson.NewObject()
             r.SetMember "applied", applied
             c.Respond r
-            ReadyDue = True
+            StartDue = True
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub

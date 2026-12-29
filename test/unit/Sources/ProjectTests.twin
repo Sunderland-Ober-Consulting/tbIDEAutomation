@@ -29,6 +29,7 @@ Module ProjectTests
         Assert.Strict.AreEqual "{""id"":1,""result"":{""path"":""C:\\p\\Demo.twinproj"",""id"":""{ID}"",""loaded"":true," & _
             """dirty"":false,""closing"":false,""traceMode"":false,""target"":""win32"",""unsavedTransactions"":0,""version"":0}}", Kit.Sink.LastLine
         Kit.ProjectFake.St.Path = ""
+        Kit.ProjectFake.St.Loaded = False
         Kit.ProjectFake.St.Id = ""
         Kit.Server.Projects.DirtyChanged False
         Request "project.get", "{}", 2
@@ -117,6 +118,7 @@ Module ProjectTests
     Public Sub NoProject_ForWhatNeedsOne()
         Kit.BeginProject
         Kit.ProjectFake.St.Path = ""
+        Kit.ProjectFake.St.Loaded = False
         Dim m As Variant
         Dim id As Long
         For Each m In Array("project.settings", "project.files", "project.saveAll", "project.close")
@@ -247,6 +249,62 @@ Module ProjectTests
         Kit.Server.Projects.Opening "C:\p\A.twinproj", "startPage"
         Request "quit"
         Assert.Strict.AreEqual "decided C:\p\A.twinproj True", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_BeforeReadyTheAnswerRunsWithoutWaitingForIt()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}", False
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\A.twinproj", "commandLine")
+        Request "project.proceed", "{""waitReady"":false}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "decided C:\p\A.twinproj True", Kit.ProjectFake.TakeLog()
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\B.twinproj", "commandLine")
+        Request "project.cancel", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "decided C:\p\B.twinproj False", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_BeforeReadyAnAnswerWaitsForAnOpenToBeHeld()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}", False
+        Dim n As Long = Kit.Sink.Count
+        Request "project.get", "{}", 1
+        Request "project.proceed", "{}", 2
+        Kit.Server.Tick
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Assert.Strict.IsFalse Kit.Server.Projects.Opening("C:\p\A.twinproj", "commandLine")
+        ' the backend is not called back from its own report of the open
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "decided C:\p\A.twinproj True", Kit.ProjectFake.TakeLog()
+        ' what needs the UI still waits for ready
+        Assert.Strict.AreEqual n + 1, Kit.Sink.Count
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "id")
+    End Sub
+
+    [TestCase]
+    Public Sub Hold_BeforeReadyWithNoOpenHeld()
+        Kit.BeginProject "", "{""projectOpens"":""hold""}", False
+        Request "project.proceed", "{""waitReady"":false}"
+        Assert.Strict.AreEqual "notReady", Kit.LastCode()
+        Request "project.cancel", "{}", 2
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "id")
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub AProjectWithNoFileIsOpen()
+        Kit.BeginProject
+        Kit.ProjectFake.AutoComplete = True
+        Kit.ProjectFake.St.Path = ""
+        Request "project.saveAll"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Request "project.close", "{""discard"":true}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
     End Sub
 
     [TestCase]

@@ -90,7 +90,8 @@ export const END_MS = 30000;
 // An IDE, connected and configured, with ready read: {ide, c, hello, configured}, where
 // `configured` is configure's answer. `configure` is configure's params, or a function of hello
 // that answers them. A configure that fails is thrown, after the IDE is ended; the error's `hello`
-// is the IDE's hello when it sent one.
+// is the IDE's hello when it sent one. `options.beforeReady`, a function of the client, runs once
+// configure is answered, and ready is waited for after it.
 export async function readyIde(configure = {}, options = {}) {
   const { connect } = await import("./client.mjs");
   const ide = await startIde(options);
@@ -101,6 +102,7 @@ export async function readyIde(configure = {}, options = {}) {
     const params = typeof configure === "function" ? configure(hello) : configure;
     const configured = await c.request("configure", params);
     if (!configured.result) throw new Error(`configure failed: ${JSON.stringify(configured)}`);
+    if (options.beforeReady) await options.beforeReady(c);
     const ready = (await c.event("ready", { timeout: READY_MS })).params;
     return { ide, c, hello, configured, ready };
   } catch (e) {

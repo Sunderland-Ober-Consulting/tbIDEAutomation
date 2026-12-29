@@ -91,6 +91,11 @@ Class StandinWork
         End If
     End Sub
 
+    ' Whether an open waits for the client's answer.
+    Public Property Get OpenPending() As Boolean
+        Return Len(mPendingPath) > 0
+    End Property
+
     Public Function State() As IaProjectState
         Dim s As New IaProjectState
         s.Path = mPath

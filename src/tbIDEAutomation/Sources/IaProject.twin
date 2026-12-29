@@ -391,10 +391,11 @@ End Module
 ' The project as project.get gives it (SPEC.md section 5.7). The library adds version.
 [COMCreatable(False)]
 Class IaProjectState
-    ' The project's file on disk; "" (null) when no project is open.
+    ' The project's file on disk; "" (null) when no project is open, and for one that has no file yet.
     Public Path As String
     ' The project's id; "" (null) when it has none or none is open.
     Public Id As String
+    ' Whether a project is open and loaded: False when none is open.
     Public Loaded As Boolean
     Public Dirty As Boolean
     Public Closing As Boolean
@@ -403,9 +404,10 @@ Class IaProjectState
     Public Target As String
     Public UnsavedTransactions As Long
 
-    ' Whether a project is open: it has a path, loaded or still loading.
+    ' Whether a project is open: it is loaded, with a file or without one yet, or it has a path and
+    ' is still loading.
     Public Function IsOpen() As Boolean
-        Return Len(Path) > 0
+        Return Loaded Or Len(Path) > 0
     End Function
 
     Public Function ToJson(ByVal version As LongLong) As IaValue
@@ -447,7 +449,7 @@ End Class
 
 ' What a backend gives of its project and its Project Explorer.
 Class IaProjectModel
-    ' The project as it stands; Path "" when none is open.
+    ' The project as it stands; Path "" and Loaded False when none is open.
     Public Function State() As IaProjectState
     End Function
 
@@ -603,7 +605,10 @@ Class IaProjects
     ' An open is about to start, from any source: "commandLine", "menu", "recent", "startPage",
     ' "dragDrop" or "api". Raises project.opening. True: go on now. False: the open is held
     ' under projectOpens "hold", and the library calls IaProjectModel.OpeningDecided with the
-    ' client's answer.
+    ' client's answer, after this call has returned.
+    ' The command line's project is reported here too, once configure has been answered and before
+    ' IaServer.SignalReady, which the backend calls once that project is loaded, or once its open
+    ' has been cancelled or has failed.
     Public Function Opening(ByVal path As String, ByVal source As String) As Boolean
         If Not IaParams.Lists(Array("commandLine", "menu", "recent", "startPage", "dragDrop", "api"), source) Then
             Err.Raise 5, "IaProjects.Opening", "not a source of an open: " & source

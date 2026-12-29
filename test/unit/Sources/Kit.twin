@@ -147,7 +147,9 @@ Module Kit
 
     ' A started, configured (with the params given) and ready server whose backend has a
     ' project, an explorer and an editor, and serves the names in served.
-    Public Sub BeginProject(Optional ByVal served As String = "", Optional ByVal configureParams As String = "{}")
+    ' Without ready when ready is False: the case calls Server.SignalReady.
+    Public Sub BeginProject(Optional ByVal served As String = "", Optional ByVal configureParams As String = "{}", _
+            Optional ByVal ready As Boolean = True)
         Set ProjectFake = New FakeProject
         Set Backend = ProjectFake.Inner
         Dim n As Variant
@@ -161,7 +163,7 @@ Module Kit
         Set Server = New IaServer(ProjectFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure"",""params"":" & configureParams & "}"
-        Server.SignalReady
+        If ready Then Server.SignalReady
     End Sub
 
     ' A started, configured and ready server whose backend has a Problems panel and a compiler,

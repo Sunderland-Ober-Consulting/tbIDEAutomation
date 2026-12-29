@@ -5,6 +5,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, rowOf, lf, PROJECT_NAME } from "./lib/project.mjs";
 
@@ -147,6 +148,42 @@ test("under projectOpens \"hold\" an open waits for project.proceed, and project
     assert.equal((await c.request("project.get", {})).result.path, null);
     const none = await c.request("project.proceed", {});
     assert.ok(none.error, `project.proceed with no open held is an error: ${JSON.stringify(none)}`);
+  } finally {
+    other.c.close();
+    await stopIde(other.ide);
+  }
+});
+
+test("under projectOpens \"hold\" the command line's open waits for project.proceed, and ready for the project", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "projectOpens.hold", "project.proceed", "project.get")) return;
+  const other = await readyIde({ projectOpens: "hold" }, {
+    project: stage.open,
+    beforeReady: async (c) => {
+      // held, the project keeps ready back
+      await sleep(1500);
+      const view = await c.request("ide.get", {});
+      assert.equal(view.result?.ready, false, `ready with the open held: ${JSON.stringify(view)}`);
+      assert.deepEqual((await c.request("project.proceed", {}, { timeout: 60000 })).result, {});
+    },
+  });
+  try {
+    assert.ok(other.ready.project, `ready names no project: ${JSON.stringify(other.ready)}`);
+    assert.equal((await other.c.request("project.get", {})).result.loaded, true);
+  } finally {
+    other.c.close();
+    await stopIde(other.ide);
+  }
+});
+
+test("a project.cancel sent before the command line's open is held drops it, and ready names no project", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "projectOpens.hold", "project.cancel", "project.get")) return;
+  const other = await readyIde({ projectOpens: "hold" }, {
+    project: stage.open,
+    beforeReady: async (c) => assert.deepEqual((await c.request("project.cancel", {}, { timeout: 60000 })).result, {}),
+  });
+  try {
+    assert.equal(other.ready.project, null, JSON.stringify(other.ready));
+    assert.equal((await other.c.request("project.get", {})).result.path, null);
   } finally {
     other.c.close();
     await stopIde(other.ide);

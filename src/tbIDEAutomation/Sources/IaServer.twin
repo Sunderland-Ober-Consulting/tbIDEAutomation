@@ -945,6 +945,8 @@ Class IaServer
         Dim inNative As Boolean = mDialogs.NativeCount > 0
         If Not inNative And mHeld.Count > 0 Then RunHeld
         If mEnded Or mCalls.Count = 0 Then Exit Sub
+        If Not mReady And Not inNative Then RunOpenAnswers
+        If mEnded Then Exit Sub
         ' the ide view changes without the backend saying so: read it for a wait on it
         If WaitsOnIde() Then
             StateView
@@ -1166,6 +1168,8 @@ Class IaServer
             Exit Sub
         End If
         Dim waits As Boolean = m <> "configure" And Not mReady And Not IaCatalogue.IsChannelRead(m)
+        ' ready waits for the command line's project, so the answer to its held open cannot wait for ready
+        If waits And DecidesAnOpen(m) Then waits = Not OpenIsHeld()
         If waits And Not waitReady Then
             Reply req, IaWire.ErrNotReady, m & " needs the UI, which is not ready"
             Exit Sub
@@ -1197,6 +1201,33 @@ Class IaServer
         Else
             Run c
         End If
+    End Sub
+
+    ' project.proceed or project.cancel (SPEC.md section 5.7).
+    Private Function DecidesAnOpen(ByVal method As String) As Boolean
+        Return method = "project.proceed" Or method = "project.cancel"
+    End Function
+
+    Private Function OpenIsHeld() As Boolean
+        If mProjects Is Nothing Then Return False
+        Return mProjects.HeldCount > 0
+    End Function
+
+    ' Before ready: a project.proceed or project.cancel that came before an open was held runs once
+    ' one is. One answer runs at a time, so at most one waits. It runs on a tick, not from
+    ' IaProjects.Opening, so that the backend is not called back while it reports the open.
+    Private Sub RunOpenAnswers()
+        If Not OpenIsHeld() Then Exit Sub
+        Dim i As Long
+        Dim c As IaCall
+        For i = 1 To mQueue.Count
+            Set c = mQueue.Item(i)
+            If DecidesAnOpen(c.Method) Then
+                mQueue.Remove i
+                If Not c.TimedOut Then Run c
+                Exit Sub
+            End If
+        Next
     End Sub
 
     ' The calls held while a native call waited, in order of arrival, each under the one-action

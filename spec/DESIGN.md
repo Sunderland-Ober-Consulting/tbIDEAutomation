@@ -1287,6 +1287,15 @@ ones marked **asks the launcher session** need that session's work and so the ow
     is unknown (one member with two meanings); an index into `addinsRoots` (shorter, but a client
     has to look it up, and a log line does not read by itself). `root` is always present, `null`
     included, so that a client tells "cannot tell" from an IDE of protocol 1.3.
+32. **`project.proceed` and `project.cancel` run before `ready`** (`SPEC.md` sections 3.4 and 5.7).
+    **Taken (owner, 2026-12-29).** Under `projectOpens: "hold"`, a project on the command line is
+    held as an open from any other source is, and `ready` waits for that project. Were the
+    client's answer to wait for `ready`, neither would come. The alternatives weighed: `ready` with
+    the open still held and its project `null` (a client could no longer take `ready` to mean that
+    the project it named is there); the command line's open never held (it is a source like the
+    others, and a test of what opens at the start needs it). An answer sent before the open is held
+    waits for it, since a client can subscribe to `project.opening` only once `configure` is
+    answered, and may miss it. No shape changes, so the protocol's version stays.
 
 ## 14. Open questions, for the lead and for Wayne
 

@@ -258,10 +258,13 @@ itself. The IDE's own reads and writes go to the tree in either case.
 
 `{ project: string | null, window: {bounds: Rect, clientSize: {w: int, h: int}, scale} }` once
 the main window exists and the `ui` condition holds (section 6), and, for a project named on the command line,
-the `io` condition too: the project is loaded and its file tree complete. `clientSize` is in
+the `io` condition too: the project is loaded and its file tree complete. Under `projectOpens:
+"hold"` that open is held like any other, and `ready` waits for the client's answer to it; when it
+is cancelled, `ready` comes with `project: null`. `clientSize` is in
 whole units of `scale`, as `configure`'s is; `bounds` may hold fractions. The first compile is
 not waited for; `compile.ended` says when it has ended. A request that needs the UI before
 `ready` waits for it unless it says `waitReady: false`, in which case it is `notReady`.
+`project.proceed` and `project.cancel` do not wait for `ready` but for a held open (section 5.7).
 
 ### 3.5 `quit` (request) and `exiting` (event, unsubscribed)
 
@@ -604,6 +607,15 @@ discards them, `false` saves them, and no prompt is shown. Without `discard` the
 prompt as a dialog, which the client answers through the dialog domain (section 5.5); the
 request answers once the project has closed, and is `refused` when the prompt is cancelled. A
 project with no changes closes with no prompt.
+
+A project that has no file on disk yet, such as a new one never saved, is open: `project.get` has
+`loaded: true` and `path: null`, and no request answers it `noProject`.
+
+`project.proceed` and `project.cancel` answer the oldest open held, and are `refused` when none is.
+Before `ready` they run as soon as an open is held. One sent earlier waits for the open, so that a
+client that missed `project.opening`, since it can subscribe only once `configure` is answered,
+can still answer it; it is `refused` when `ready` comes first. With `waitReady: false` and no open
+held it is `notReady`.
 
 | event | params |
 |---|---|

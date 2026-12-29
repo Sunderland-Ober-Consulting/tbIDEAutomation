@@ -148,6 +148,9 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`build.ended` comes once a build can no longer be refused, and `run.started` follows it**
   (owner, 2026-12-29; `spec/DESIGN.md` decision 30): for a `[RunAfterBuild]` procedure, at its
   refusal, first output, pause or end.
+- **`project.proceed` and `project.cancel` run before `ready`** (owner, 2026-12-29;
+  `spec/DESIGN.md` decision 32): under `projectOpens: "hold"` the command line's open is held too,
+  and `ready` waits for the answer to it.
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.
