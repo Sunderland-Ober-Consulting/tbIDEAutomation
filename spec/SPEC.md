@@ -141,7 +141,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 3}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 4}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
