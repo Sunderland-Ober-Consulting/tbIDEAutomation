@@ -6,8 +6,10 @@
 //
 // bug_repro starts tbbuild and tbrun as programs of their own, so port/over-protocol.mjs reaches
 // them through NODE_OPTIONS. `bug_repro verify` runs on the reproducers whose repro.json asks for a
-// compile, a build or a run. The others do not go through what is ported: a lane, a probe or a cli
-// reproducer reaches the IDE or the compiler itself, and a test one needs tbrun --tests.
+// compile, a build, a run or a test. The others do not go through what is ported: a lane, a probe or a
+// cli reproducer reaches the IDE or the compiler itself. A test reproducer with a [TestCase] Sub needs
+// debugger.evaluate of the protocol's IDE, so it runs only when --only names it, until tblaunch serves
+// that; one with compile cases alone needs nothing more than the others.
 //
 // verify packs each project beside its sources, so it runs on a copy of the reproducers in the temp
 // folder (BUG_REPRO_BUGS), one for each side. Two verdicts agree when verify's line for the
@@ -26,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const docs = process.env.TB_DOCS;
 const { findIde } = await import(pathToFileURL(path.join(docs, "scripts", "lib", "tb-install.mjs")).href);
+const { findCases } = await import(pathToFileURL(path.join(docs, "scripts", "lib", "tb-tests.mjs")).href);
 
 const { values } = parseArgs({
   options: {
@@ -45,7 +48,7 @@ if (!values.exe || !(shard >= 1 && shard <= shards)) {
 const IDE = findIde(values.ide || undefined);
 // Both sides run this install's compiler: tblaunch picks its own by TB_IDE, else the newest BETA.
 process.env.TB_IDE = IDE;
-const MODES = ["compile", "build", "run"];
+const MODES = ["compile", "build", "run", "test"];
 
 const bugs = path.join(docs, "bugs");
 const all = ["", "filed"].flatMap((group) =>
@@ -60,7 +63,15 @@ if (unknown.length) {
   console.error(`no such reproducer of mode ${MODES.join(", ")}: ${unknown.join(", ")}`);
   process.exit(2);
 }
-const picked = ported.filter((r) => !only || only.includes(r.slug)).filter((_, i) => i % shards === shard - 1);
+const evaluates = ({ slug, group, mode }) => {
+  if (mode !== "test") return false;
+  const dir = path.join(bugs, group, slug);
+  const files = readdirSync(dir, { recursive: true }).filter((f) => f.toLowerCase().endsWith(".twin"));
+  return findCases(files.map((f) => ({ name: f, text: readFileSync(path.join(dir, f), "utf8") }))).tests.length > 0;
+};
+const left = only ? [] : ported.filter(evaluates);
+if (left.length) console.error(`${left.length} test reproducer(s) with a [TestCase] Sub left out: they need debugger.evaluate (--only takes them)`);
+const picked = ported.filter((r) => (only ? only.includes(r.slug) : !left.includes(r))).filter((_, i) => i % shards === shard - 1);
 
 if (!picked.length) {
   console.error("no reproducer in this shard");

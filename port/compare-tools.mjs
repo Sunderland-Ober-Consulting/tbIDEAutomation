@@ -24,11 +24,15 @@
 // BETA, the sizes of the two exes, the sections' line and the verdict agree, the verdict's counts
 // written as "#".
 //
-// tbrun runs with --json on each `run-` case, a source folder. Its two runs agree when the exit codes,
+// tbrun runs with --json on each `run-` and `tests-` case, a source folder. Its two runs agree when the exit codes,
 // standard error and the reports agree, but for idePid, the exe's folder, llvmCache, and times: those
 // in the build log, and those of --raw's timestamp column. An IDE that does not list debugger.stopped
 // cannot tell of a stop at the error panel, so there `stopped` and the last message, which names the
 // error over CDP, are not compared when only the CDP run has a `stopped`; the report's `known` says so.
+//
+// The `tests-` cases are tbrun's with --tests. tests-cases has [TestCase] Subs, which need
+// debugger.evaluate of the protocol's IDE, so it runs only when --only names it, until tblaunch serves
+// that.
 //
 // The exit code is 0 when every case agrees, 1 when one differs, 2 for a usage error.
 
@@ -141,6 +145,24 @@ const RUN_CASES = [
     ),
     flags: ["--exe"],
   },
+  {
+    // one compile case of each kind, and one that fails
+    name: "tests-compile",
+    src: fixture("BuildDemo"),
+    edit: inFile("Sources/Main.twin", (t) =>
+      t.replace(
+        /^( *)Debug\.Print "Hello"(?=\r?$)/m,
+        [
+          "$1Call ZzNoSuchProcedure ' CASE Undefined: error",
+          "$1Debug.Print \"Hello\" ' CASE Clean: none",
+          "$1Debug.Print \"again\" ' CASE Fails: TB5074",
+        ].join("\n"),
+      ),
+    ),
+    flags: ["--tests"],
+  },
+  // its last case never ends, so it meets the limit, which its case Lasts (3 s) does not
+  { name: "tests-cases", src: fixture("TestDemo"), flags: ["--tests", "--compiler-run-timeout", "10"], evaluates: true },
 ];
 const only = values.only ? values.only.split(",") : null;
 const unknown = (only ?? []).filter((n) => n !== "twice" && ![...CASES, ...RUN_CASES].some((c) => c.name === n));
@@ -148,7 +170,7 @@ if (unknown.length) {
   console.error(`no such case: ${unknown.join(", ")}`);
   process.exit(2);
 }
-const picked = (name) => !only || only.includes(name);
+const picked = (name) => (only ? only.includes(name) : !RUN_CASES.some((c) => c.name === name && c.evaluates));
 
 // ------------------------------------------------------------------ running a tool
 function run(tool, args, protocol) {
@@ -201,7 +223,7 @@ function runReportOf(r, c) {
     stderr,
     ...rest,
     exe: exe && stamp(exe),
-    lines: c.ticks ? [...new Set(lines)] : lines.map(stamp),
+    lines: c.ticks ? [...new Set(lines)] : lines?.map(stamp),
     exeRun: exeRun && { ...exeRun, file: stamp(exeRun.file) },
   };
 }

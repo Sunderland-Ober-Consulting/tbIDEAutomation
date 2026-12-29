@@ -4,13 +4,14 @@
 // is listed, so that one tbrun starts to import and this does not have is an error, not a mixture.
 //
 // The connection tbrun holds is openIde's answer (port/protocol-build.mjs). Not ported, and refused
-// with a message: an IDE kept or shown (--keep, --show), a DevTools port (--port), and the test cases
-// of --tests, whose compile cases are judged all the same.
+// with a message: an IDE kept or shown (--keep, --show), and a DevTools port (--port).
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { NEEDS, compileFor, endIdeSync, firstCompile, licenceOf, openIde } from "./protocol-build.mjs";
 import { RUN_NEEDS, captureRun as capture } from "./protocol-run.mjs";
+
+export { runTest } from "./protocol-tests.mjs";
 
 const lib = (name) => import(pathToFileURL(path.join(process.env.TB_DOCS, "scripts", "lib", name)).href);
 
@@ -55,7 +56,3 @@ export async function captureRun(ide, o) {
 export const readConsole = async (ide, o) => ide.console.text(o);
 
 export const shutdownIde = (ide) => ide && endIdeSync(ide);
-
-export async function runTest() {
-  throw new Error("not ported to the protocol: the [TestCase] Subs of --tests");
-}

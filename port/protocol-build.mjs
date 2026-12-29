@@ -244,6 +244,17 @@ export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
   }
 }
 
+// The promise's value, or null after `ms`. The timer goes with the answer: one left running keeps a
+// tool from ending until it fires.
+async function within(promise, ms) {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([promise, sleep(ms, null, { signal: timer.signal }).catch(() => null)]);
+  } finally {
+    timer.abort();
+  }
+}
+
 /** End the IDE: quit, then by its pid if it has not gone within END_MS. Its exit code, or null. */
 export async function endIde({ c, run, profile }) {
   let exit = null;
@@ -252,9 +263,9 @@ export async function endIde({ c, run, profile }) {
     c.close();
   }
   if (run) {
-    exit = await Promise.race([run.exited, sleep(END_MS).then(() => null)]);
+    exit = await within(run.exited, END_MS);
     if (exit === null) killTree(run.pid);
-    await Promise.race([run.finished.catch(() => null), sleep(10000)]);
+    await within(run.finished.catch(() => null), 10000);
   }
   removeProfile(profile);
   return exit;

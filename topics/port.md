@@ -1,0 +1,73 @@
+# The port of the documentation's tools
+
+Read this before changing `port/` or its jobs. [WIP.md](../WIP.md) has the rules; the specification
+sections named here are `spec/SPEC.md`'s.
+
+## The files
+
+| File | What it is |
+|---|---|
+| `protocol-build.mjs` | the documentation's `compileProject` (`scripts/lib/tb-build.mjs`), with `build`, `llvm` and `run`. Its steps are functions of their own: `openIde`, `firstCompile`, `compileFor`, `licenceOf`, `endIde`, `endIdeSync` |
+| `protocol-run.mjs` | `pressBuild` and `captureRun` (`tb-ide.mjs`, `tb-run.mjs`): a `[RunAfterBuild]` procedure's output, from the console's, build's and run's events |
+| `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
+| `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
+| `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
+| `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
+| `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs` | run the sweep's batches, the tools' cases and `bug_repro verify` both ways, and report the differences |
+| `selftest.test.mjs`, `tests.test.mjs`, `capture.test.mjs` | the port against one IDE; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
+
+`PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
+documentation's checkout.
+
+## What is ported
+
+| Tool | State |
+|---|---|
+| `sweep_attributes`, `tbbuild`, `probe_build_twice` | whole |
+| `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. The compile cases of `--tests` agree with CDP. Its `[TestCase]` Subs have run against the stand-in only, through `runTest` and not through `tbrun`, which gives the IDE a packed project |
+| `bug_repro` | its `compile`, `build` and `run` reproducers, and the 5 `test` ones that hold compile cases alone. The other 52 `test` ones wait for tblaunch to serve `debugger.evaluate`; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
+| `check_examples` | not tried. It calls `compileProject` with `run`, which is ported, and with a `session`, which is refused |
+
+**Once tblaunch serves `debugger.evaluate`** (its contract 76): run `tests-cases` of
+`compare-tools.mjs` and the 52 reproducers of `compare-repro.mjs`. Both scripts leave them out unless
+`--only` names them. When they agree, drop that rule (`evaluates` in each), and add `tests-cases` to
+the units `tests-*` of `jobs/port-tools.job.json`.
+
+## Differences that stay
+
+- **A stop at an unhandled error.** CDP names the error and its line. The port does so where the IDE
+  lists `debugger.stopped` and `debugger.get`, as the stand-in does. Elsewhere the quiet period ends
+  the run, with the same exit code 5. `compare-tools.mjs` calls this difference known (`run-stops`).
+- **`interface-extends-itself`** (`bug_repro`). Its compile never ends. The CDP code takes a page that
+  stands still for a finished compile, and exits 5 when the build does not start; the port waits for
+  `compile.ended` and exits 3 at the limit.
+- **A `[RunAfterBuild]` procedure that prints nothing and never ends** meets the build's limit under
+  `tbbuild` (code 5), where the CDP code takes the build as done after a quiet period.
+- **`private-desktop-window-activation-delay`** (`bug_repro`) measures a window's times in the built
+  exe, and changes its verdict from run to run on either side.
+- **A compiler that goes down in a test case** ends the cases at once, with "the compiler went down";
+  over CDP the case meets its limit. The cases after it are "not run" on both sides.
+- **The project's build path has to be outside its folder**: tblaunch opens a copy in its profile.
+
+## What the comparisons depend on
+
+- **Both sides must run one BETA.** tblaunch takes the install of `--ide`, else of `TB_IDE`, else the
+  newest BETA on the Desktop. The BETA that `installed.json` names is the one tblaunch was built with,
+  not the one it runs. The compare scripts set `TB_IDE` to the BETA of their `--ide` for both sides. With
+  two BETAs, `tbbuild` and `tbrun` still agreed on every case, and only `bug_repro` showed it: a
+  difference in a control's behaviour, or in an event's signature, is the sign.
+- **Jobs of this checkout take turns**, and one that waits 30 minutes gives up (exit 4, no unit run).
+  Start one after the other has ended; `port-repro` takes about 35 minutes.
+- **`--only` is one pattern**; give it once for each unit.
+- **`bug_repro verify` packs beside the sources**, so it runs on a copy (`BUG_REPRO_BUGS`), never on the
+  documentation's own `bugs/`.
+
+## What the capture has to get right
+
+- A compiler that crashes in a run prints its `NATIVE EXCEPTION` line after `run.ended`, so the console
+  is read 1.5 s longer when no marker line came. In a build, the line is read from `console.lines`
+  after `compiler.crashed`.
+- An LLVM refusal after `[BUILD] Executing` ends the build with no `run.*` event (section 5.10). The
+  quiet period ends that capture, as over CDP. BETA 1064 runs nothing of the procedure then, so the case
+  where the procedure's `Debug.Cls` erases the refusal is held by `capture.test.mjs` alone.
+- `tbrun` ends in `process.exit`, so it ends its IDE with `endIdeSync`, which sends `quit` and blocks.

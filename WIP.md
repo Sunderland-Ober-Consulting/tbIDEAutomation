@@ -12,6 +12,7 @@ loaded automatically**: open the one covering what you are about to change.
 | About to | Read first |
 |---|---|
 | work on the `WebViewBackend`, or anything tblaunch has to provide | [topics/tblaunch.md](topics/tblaunch.md) --- its control pipe, the prior art this protocol grew from, and how work with its session goes |
+| work on `port/`, or compare a tool over the protocol with its CDP run | [topics/port.md](topics/port.md) --- the port's files, what is ported, the differences that stay, and what a comparison depends on |
 
 **Where a note belongs: this file holds what every session must follow.** A rule or a fact that
 only one kind of work needs goes in the `topics/` file that work opens first, with a row in the
@@ -82,24 +83,10 @@ to the page; none of that survives the move. This repository holds:
   a save prompt and a native picker (`Screen.twin`), with no real window: what the suite runs
   against to test itself.
 - **`port/`**: the documentation's tools ported to the protocol (stage 5), prototyped here and
-  handed to the documentation repository once they agree with their CDP runs. Its first piece is
-  `protocol-build.mjs`, the documentation's `compileProject` (`scripts/lib/tb-build.mjs`) over the
-  protocol, which is all `sweep_attributes` needs: start, `ready`, `compiler.setTarget`, the last
-  `compile.ended`, and the crash events where the IDE lists them. Each `Problem` is written as the
-  CDP code reads the problems panel's row (`rowText`: the code before the message, whitespace
-  collapsed). `compare.mjs` builds batches of the sweep's own probes both ways and reports where
-  the answers differ; `selftest.test.mjs` checks the port against one IDE. It builds too
-  (`build`, `llvm`), which is all `tbbuild` and `probe_build_twice` need besides:
-  `over-protocol.mjs` runs either of them, unchanged, with this `compileProject` in place of
-  `tb-build.mjs`'s, and `compare-tools.mjs` runs each both ways and reports where they differ.
-  `protocol-run.mjs` is `captureRun`, a `[RunAfterBuild]` procedure's output read from the console's
-  events, and `tb-run-shim.mjs` gives `tbrun`, unchanged too, the steps it takes one at a time.
-  `capture.test.mjs` checks the capture over scripted events, with no IDE. `compare-repro.mjs` runs
-  `bug_repro verify` both ways, on a copy of the reproducers that ask for a compile, a build or a run.
-  `interface-extends-itself` differs by design: its compile never ends, which CDP takes for a clean
-  one and the protocol for a timeout. A session, a kept or
-  shown IDE and the `[TestCase]` Subs of `tbrun --tests` are not ported, and a stop at the error
-  panel is told only by an IDE that lists `debugger.stopped`.
+  handed to the documentation repository once they agree with their CDP runs. `over-protocol.mjs`
+  runs a tool unchanged, with `protocol-build.mjs` and `protocol-run.mjs` in place of the CDP code,
+  and the `compare*.mjs` run a tool both ways and report where the answers differ
+  ([topics/port.md](topics/port.md)).
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -256,18 +243,15 @@ documentation repository's `ide-automation` branch, where the design was done.
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
   `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
-- **`jobs/port.job.json`** runs `port/selftest.test.mjs` against the stand-in on win32 and win64,
-  and `port/capture.test.mjs`.
-  **`jobs/port-tblaunch.job.json`** runs it against an installed tblaunch (parameter `tblaunch`),
-  and then `port/compare.mjs` on both arches, against the twinBASIC.exe the documentation's
-  `findIde` picks (parameter `ide` to name one) over `batches` batches (default 4); its reports go
-  to `out/port/`, which git ignores. Run it by hand, as the tblaunch job is.
-  **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs` the same way (parameters `tblaunch`
-  and `ide`), its cases split over ten units per arch, `tbrun`'s in the units `run-*`. `ide` names the BETA that
-  both sides run: the comparisons give it to tblaunch as `TB_IDE`, without which tblaunch takes the
-  newest on the Desktop, whatever `installed.json` says, and two compilers are compared.
-  **`jobs/port-repro.job.json`** runs `port/compare-repro.mjs` the same way, in twelve shards;
-  `only`, comma-separated slugs, narrows it.
+- **`jobs/port.job.json`** runs `port/selftest.test.mjs` and `port/tests.test.mjs` against the
+  stand-in on win32 and win64, and `port/capture.test.mjs`. Three more run by hand, against an installed tblaunch (parameter
+  `tblaunch`), and write their reports to `out/port/`, which git ignores:
+  **`jobs/port-tblaunch.job.json`** runs the self-test and then `port/compare.mjs` on both arches,
+  over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
+  its cases split over eleven units per arch, `tbrun`'s in the units `run-*` and `tests-*`; and
+  **`jobs/port-repro.job.json`** runs `port/compare-repro.mjs` in twelve shards, which `only`,
+  comma-separated slugs, narrows. Their `ide` names the twinBASIC.exe of the BETA that both sides
+  run (default: the one the documentation's `findIde` picks, the newest).
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`
@@ -346,8 +330,9 @@ documentation repository's `ide-automation` branch, where the design was done.
    domain after another.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
-   `tbbuild`, `probe_build_twice`, and `tbrun` but for `--tests`. `bug_repro` runs through `tbbuild`
-   and `tbrun`, and its compile, build and run reproducers have been compared.
+   `tbbuild`, `probe_build_twice`, and `tbrun`, whose `[TestCase]` Subs wait for tblaunch to be compared.
+   `bug_repro` runs through `tbbuild` and `tbrun`, and all its reproducers that go through them have
+   been compared but those with such Subs.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

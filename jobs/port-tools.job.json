@@ -367,6 +367,27 @@
       ]
     },
     {
+      "name": "tests-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "tests-compile",
+        "--out",
+        "out\\port\\tools-tests-win32.json"
+      ]
+    },
+    {
       "name": "run-lines-64",
       "plain": true,
       "cwd": "..",
@@ -469,6 +490,27 @@
         "run-nohook,run-refused",
         "--out",
         "out\\port\\tools-run-builds-win64.json"
+      ]
+    },
+    {
+      "name": "tests-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "tests-compile",
+        "--out",
+        "out\\port\\tools-tests-win64.json"
       ]
     }
   ]

@@ -108,6 +108,23 @@
       ]
     },
     {
+      "name": "tests-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "standin-32"
+      ],
+      "env": {
+        "PORT_EXE": "{jobdir}\\standin\\Standin_win32.exe",
+        "PORT_ARCH": "win32"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\tests.test.mjs"
+      ]
+    },
+    {
       "name": "port-64",
       "plain": true,
       "cwd": "..",
@@ -122,6 +139,23 @@
         "node",
         "--test",
         "port\\selftest.test.mjs"
+      ]
+    },
+    {
+      "name": "tests-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "standin-64"
+      ],
+      "env": {
+        "PORT_EXE": "{jobdir}\\standin\\Standin_win64.exe",
+        "PORT_ARCH": "win64"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\tests.test.mjs"
       ]
     },
     {
