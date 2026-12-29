@@ -91,7 +91,8 @@ Module ProblemsTests
             """services"":{""text"":""OPERATIONAL"",""state"":""operational"",""tooltip"":""every service runs""}," & _
             """licence"":{""set"":true,""edition"":""Professional""}," & _
             """lastCompile"":{""seq"":3,""counts"":{""errors"":0,""warnings"":0,""infos"":0,""hints"":0},""ms"":120}," & _
-            """addins"":[{""name"":""Demo"",""file"":""C:\\addins\\Demo.dll"",""loaded"":false,""error"":""not signed""}]," & _
+            """addins"":[{""name"":""Demo"",""file"":""C:\\tb\\two\\win32\\Demo.dll"",""root"":""C:\\tb\\two""," & _
+            """loaded"":false,""error"":""not signed""},{""name"":""Unplaced"",""file"":"""",""root"":null,""loaded"":true}]," & _
             """addinsRoots"":[""C:\\tb\\one"",""C:\\tb\\two""],""addinsRoot"":""C:\\tb\\one\\win32"",""version"":0}}", Kit.Sink.LastLine
         Kit.CompilerFake.Pid = 0
         Kit.CompilerFake.State = "down"

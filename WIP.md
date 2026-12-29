@@ -139,8 +139,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   the text's version is the file's own) were taken on 2026-12-27.
 - **`compiler.get` lists the add-in folders** (owner, 2026-12-28; `spec/DESIGN.md` decision
   27): `addinsRoots: string[]`, the `--addins` folders in order, in protocol 1.2, with
-  `addinsRoot` kept as the first one's `<arch>` subfolder. Each add-in naming the folder or file
-  it came from is to follow, once tblaunch can pair an add-in's name with its file.
+  `addinsRoot` kept as the first one's `<arch>` subfolder.
+- **Each add-in in `compiler.get` names the folder it came from** (owner, 2026-12-29;
+  `spec/DESIGN.md` decision 31): `root`, an entry of `addinsRoots` or `null` when the IDE cannot
+  tell, beside `file`, in protocol 1.4. tblaunch does not serve it yet.
 - **`editor.open` opens a designer, and the open designer is the active tab's** (owner,
   2026-12-29; `spec/DESIGN.md` decision 29): no `designer.open`, and the protocol stays at 1.3.
 - **`build.ended` comes once a build can no longer be refused, and `run.started` follows it**

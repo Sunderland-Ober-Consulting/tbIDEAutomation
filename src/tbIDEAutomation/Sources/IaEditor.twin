@@ -24,6 +24,14 @@
 ' section 2.1. The library then answers with the editor's state, the text's version, or what the
 ' operation carries. The language requests are reads: several may be pending at once.
 '
+' The reads of a text and of what is drawn of it get an IaOperation too: editor.text,
+' editor.positionRect, editor.find, editor.decorations and editor.widgets, since an IDE may hold its
+' editor in another process and have the answer only after the call has returned. A backend that has
+' it at once completes the operation within the call. Reads run at any time, so several of these
+' operations can be open at once, and may finish in any order. The rest answers within the call:
+' State, Tabs, RecentlyClosed and PendingRequests, which the library also reads while it serves other
+' requests, and whose changes the backend reports, so that it can hold them.
+'
 ' The text's version (editor.text, editor.changed, editor.replace's answer, editor.undoTo's
 ' param) is the backend's own for each file, the one editor.undoTo goes back to. The version of
 ' editor.get, and wait.change's views editor.get and editor.text, are the server's
@@ -290,10 +298,11 @@ Class IaEditorModel
     Public Function State() As IaEditorState
     End Function
 
-    ' A file's text as the editor holds it, and its version; file "" is the active editor's.
-    ' False when the IDE holds no such file, or no editor is active for "".
-    Public Function Text(ByVal file As String, ByRef content As String, ByRef version As LongLong) As Boolean
-    End Function
+    ' A file's text as the editor holds it, in op.Text, and the version of that text, in op.Version;
+    ' file "" is the active editor's. Then op.Complete, within the call or later. op.NotFound when
+    ' the IDE holds no such file, or no editor is active for "".
+    Public Sub Text(ByVal file As String, ByVal op As IaOperation)
+    End Sub
 
     ' The tabs, as IaTab, in the order drawn.
     Public Function Tabs() As Collection
@@ -303,23 +312,26 @@ Class IaEditorModel
     Public Function RecentlyClosed() As Collection
     End Function
 
-    ' Where the place in the active editor is drawn, in client pixels at 1x, and whether it is in
-    ' view. False when no editor is active or the place is outside its text.
-    Public Function PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
-    End Function
+    ' Where the place in the active editor is drawn, in client pixels at 1x, in op.Rect, and whether
+    ' it is in view, in op.Visible; then op.Complete, within the call or later. op.NotFound when no
+    ' editor is active or the place is outside its text.
+    Public Sub PositionRect(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+    End Sub
 
-    ' The places of the text in the active editor's file, as IaPlace, in the order of the file;
-    ' an empty Collection when there is none or no editor is active.
-    Public Function Find(ByVal what As String) As Collection
-    End Function
+    ' Every place of the text in the active editor's file, in op.Places, in the order of the file;
+    ' then op.Complete, within the call or later. Nothing, or an empty Collection, when there is none
+    ' or no editor is active. The library picks the request's nth.
+    Public Sub Find(ByVal what As String, ByVal op As IaOperation)
+    End Sub
 
-    ' The lines firstLine to lastLine of the active editor, as IaLineDecoration; an empty
-    ' Collection when no editor is active.
-    Public Function Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
-    End Function
+    ' The lines firstLine to lastLine of the active editor, as IaLineDecoration, in op.Items; then
+    ' op.Complete, within the call or later. Nothing, or an empty Collection, when no editor is active.
+    Public Sub Decorations(ByVal firstLine As Long, ByVal lastLine As Long, ByVal op As IaOperation)
+    End Sub
 
-    Public Function Widgets() As IaEditorWidgets
-    End Function
+    ' The open widgets, in op.Widgets; then op.Complete, within the call or later.
+    Public Sub Widgets(ByVal op As IaOperation)
+    End Sub
 
     ' The requests sent to the compiler's language service and not answered yet.
     Public Function PendingRequests() As Long
@@ -476,20 +488,9 @@ Class IaEditors
                 c.Respond EditorView()
             Case "editor.text"
                 If Not IaParams.ReadString(c, pr, "file", "file", False, True, s) Then Exit Sub
-                Dim content As String
-                Dim version As LongLong
-                If Not mModel.Text(s, content, version) Then
-                    If Len(s) = 0 Then
-                        IaParams.NotFound c, "file", IaJson.NewNull(), "no editor is active"
-                    Else
-                        IaParams.NotFound c, "file", IaJson.NewString(s), "the IDE holds no file " & s
-                    End If
-                    Exit Sub
-                End If
-                Set r = IaJson.NewObject()
-                r.SetMember "text", IaJson.NewString(content)
-                r.SetMember "version", IaJson.NewInt(version)
-                c.Respond r
+                Dim textOp As IaOperation = NewOp(c)
+                textOp.Names "file", s, IIf(Len(s) = 0, "no editor is active", "the IDE holds no file " & s)
+                mModel.Text s, textOp
             Case "editor.tabs"
                 Dim tabs As IaValue = IaJson.NewArray()
                 Dim t As IaTab
@@ -502,32 +503,14 @@ Class IaEditors
                 c.Respond r
             Case "editor.positionRect"
                 If Not ReadLineColumn(c, pr, True, line, column) Then Exit Sub
-                Dim box As IaRect
-                Dim visible As Boolean
-                If Not mModel.PositionRect(line, column, box, visible) Then
-                    IaParams.Invalid c, "line", "the place is outside the active editor's text, or no editor is active"
-                    Exit Sub
-                End If
-                Set r = IaJson.NewObject()
-                r.SetMember "rect", IaParams.RectOrNull(box)
-                r.SetMember "visible", IaJson.NewBool(visible)
-                c.Respond r
+                Dim placeOp As IaOperation = NewOp(c)
+                placeOp.NamesPlace "line", "the place is outside the active editor's text, or no editor is active"
+                mModel.PositionRect line, column, placeOp
             Case "editor.find"
                 Dim nth As Long = -1
                 If Not IaParams.ReadString(c, pr, "text", "text", True, True, s) Then Exit Sub
                 If Not IaParams.ReadInt(c, pr, "nth", "nth", False, 0, nth) Then Exit Sub
-                Dim places As Collection = mModel.Find(s)
-                Dim pa As IaValue = IaJson.NewArray()
-                Dim i As Long
-                For i = 1 To places.Count
-                    If nth < 0 Or i = nth + 1 Then
-                        Set place = places(i)
-                        pa.AddItem place.ToJson()
-                    End If
-                Next
-                Set r = IaJson.NewObject()
-                r.SetMember "places", pa
-                c.Respond r
+                mModel.Find s, NewOp(c)
             Case "editor.decorations"
                 Dim firstLine As Long = 1
                 Dim lastLine As Long = mModel.State().LineCount
@@ -537,18 +520,10 @@ Class IaEditors
                     IaParams.Invalid c, "lastLine", "lastLine must not be before firstLine"
                     Exit Sub
                 End If
-                Dim lines As IaValue = IaJson.NewArray()
-                Dim d As IaLineDecoration
-                If lastLine >= firstLine Then
-                    For Each d In mModel.Decorations(firstLine, lastLine)
-                        lines.AddItem d.ToJson()
-                    Next
-                End If
-                Set r = IaJson.NewObject()
-                r.SetMember "lines", lines
-                c.Respond r
+                Dim linesOp As IaOperation = NewOp(c)
+                If lastLine >= firstLine Then mModel.Decorations firstLine, lastLine, linesOp Else linesOp.Complete
             Case "editor.widgets"
-                c.Respond mModel.Widgets().ToJson()
+                mModel.Widgets NewOp(c)
             Case "language.pending"
                 Set r = IaJson.NewObject()
                 r.SetMember "count", IaJson.NewInt(mModel.PendingRequests())
@@ -643,6 +618,24 @@ Class IaEditors
         Select Case c.Method
             Case "editor.open", "editor.setCursor", "editor.setSelection"
                 Set r = EditorView()
+            Case "editor.text"
+                r.SetMember "text", IaJson.NewString(op.Text)
+                r.SetMember "version", IaJson.NewInt(op.Version)
+            Case "editor.positionRect"
+                r.SetMember "rect", IaParams.RectOrNull(op.Rect)
+                r.SetMember "visible", IaJson.NewBool(op.Visible)
+            Case "editor.decorations"
+                Dim la As IaValue = IaJson.NewArray()
+                Dim d As IaLineDecoration
+                If Not op.Items Is Nothing Then
+                    For Each d In op.Items
+                        la.AddItem d.ToJson()
+                    Next
+                End If
+                r.SetMember "lines", la
+            Case "editor.widgets"
+                If op.Widgets Is Nothing Then Set op.Widgets = New IaEditorWidgets
+                Set r = op.Widgets.ToJson()
             Case "editor.replace", "editor.setText", "editor.undoTo"
                 r.SetMember "version", IaJson.NewInt(op.Version)
             Case "language.hover"
@@ -651,12 +644,19 @@ Class IaEditors
                 Else
                     r.SetMember "markdown", IaJson.NewNull()
                 End If
-            Case "language.definition"
+            Case "language.definition", "editor.find"
+                ' editor.find's nth, checked before the backend was asked; -1 is every place
+                Dim nth As Long = -1
+                If c.Method = "editor.find" Then
+                    If Not IaParams.ReadInt(c, c.Params, "nth", "nth", False, 0, nth) Then Exit Sub
+                End If
                 Dim pa As IaValue = IaJson.NewArray()
                 Dim p As IaPlace
+                Dim i As Long
                 If Not op.Places Is Nothing Then
                     For Each p In op.Places
-                        pa.AddItem p.ToJson()
+                        If nth < 0 Or i = nth Then pa.AddItem p.ToJson()
+                        i = i + 1
                     Next
                 End If
                 r.SetMember "places", pa

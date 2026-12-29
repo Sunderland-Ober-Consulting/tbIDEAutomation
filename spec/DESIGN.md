@@ -1232,8 +1232,9 @@ ones marked **asks the launcher session** need that session's work and so the ow
     subfolder, since a minor version only adds (section 10 of `SPEC.md`).
     **Later (owner, 2026-12-28): each add-in names where it came from**, its `file` filled or a
     folder of `addinsRoots` beside it, which shows where each loaded add-in was found rather
-    than where the IDE was told to look. It waits on tblaunch: the compiler lists add-ins by
-    name alone, and tblaunch cannot yet pair a name with its file.
+    than where the IDE was told to look. Decision 31 has its shape. Serving it waits on
+    tblaunch: the compiler lists add-ins by name alone, and tblaunch cannot yet pair a name with
+    its file.
 28. **`console.execute` answers when the run pauses, not only when it ends** (`SPEC.md` section
     5.11, protocol 1.3): `paused: boolean` and `reason: string | null` in its result. **Taken
     (owner, 2026-12-28).** A run that hits a runtime error stops at the error, paused, and
@@ -1273,6 +1274,19 @@ ones marked **asks the launcher session** need that session's work and so the ow
     covers it. A refused build raises no `run.*` event, since none of the procedure ran.
     `console.execute` raises none either, since its answer tells how its run went. No shape
     changes, so the protocol's version stays.
+31. **Each add-in names the folder it came from, `root`, beside its `file`** (`SPEC.md` section
+    5.9, protocol 1.4). **Taken (owner, 2026-12-29)**, as decision 27 foresaw. `root` is an entry
+    of `addinsRoots`, or `null` when the IDE cannot tell; `file` stays as it is, `""` when the IDE
+    cannot tell. The two are apart because an IDE can know the first without the second. The
+    compiler lists add-ins by name alone, but it loads the folders one request at a time, and each
+    request adds to what is loaded (tbLauncher's `plan/PLAN-addins.md`, facts 5 and 9). An IDE that
+    asks for the list after each folder can tell which names that folder added; whether the list
+    is in step there has not been measured. The file needs more: a folder with several DLLs does
+    not say which name is whose. The alternatives weighed: `file` alone (it stays `""` until names
+    pair with files, so a client learns nothing before then); `file` holding a folder when the file
+    is unknown (one member with two meanings); an index into `addinsRoots` (shorter, but a client
+    has to look it up, and a log line does not read by itself). `root` is always present, `null`
+    included, so that a client tells "cannot tell" from an IDE of protocol 1.3.
 
 ## 14. Open questions, for the lead and for Wayne
 

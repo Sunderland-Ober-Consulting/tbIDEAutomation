@@ -1297,7 +1297,8 @@ Class FakeProject
     Implements IaProjectModel
     Implements IaEditorModel
 
-    ' project.settings and project.readFile keep their operations in Reads, for the case to finish.
+    ' The reads that get an operation (project.settings, project.readFile, editor.text, positionRect,
+    ' find, decorations and widgets) keep it in Reads, for the case to finish.
     Public HoldReads As Boolean
     Public Reads As New Collection
     Public Inner As New FakeBackend
@@ -1607,13 +1608,20 @@ Class FakeProject
         Return Ed
     End Function
 
-    Private Function IaEditorModel_Text(ByVal file As String, ByRef text As String, ByRef version As LongLong) As Boolean
-        If file <> "" And file <> Ed.File Then Return False
-        If Ed.File = "" Then Return False
-        text = Content
-        version = TextVersion
-        Return True
-    End Function
+    ' The end of a read of the editor's: now, or by the case with HoldReads.
+    Private Sub EndRead(ByVal op As IaOperation)
+        If HoldReads Then Reads.Add op Else op.Complete
+    End Sub
+
+    Private Sub IaEditorModel_Text(ByVal file As String, ByVal op As IaOperation)
+        If Not HoldReads And (Ed.File = "" Or (file <> "" And file <> Ed.File)) Then
+            op.NotFound
+            Exit Sub
+        End If
+        op.Text = Content
+        op.Version = TextVersion
+        EndRead op
+    End Sub
 
     Private Function IaEditorModel_Tabs() As Collection
         Return TabList
@@ -1625,26 +1633,31 @@ Class FakeProject
         Return c
     End Function
 
-    Private Function IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
-        If line > Ed.LineCount Then Return False
-        Set r = MakeRect(40 + (column - 1) * 8, 20 + (line - 1) * 16, 8, 16)
-        visible = line <= Ed.LastVisibleLine
-        Return True
-    End Function
+    Private Sub IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        If Not HoldReads And line > Ed.LineCount Then
+            op.NotFound
+            Exit Sub
+        End If
+        Set op.Rect = MakeRect(40 + (column - 1) * 8, 20 + (line - 1) * 16, 8, 16)
+        op.Visible = line <= Ed.LastVisibleLine
+        EndRead op
+    End Sub
 
-    Private Function IaEditorModel_Find(ByVal what As String) As Collection
-        Dim c As New Collection
-        If what <> "Module" Then Return c
-        Dim p As New IaPlace
-        p.SetTo Ed.File, 1, 1
-        c.Add p
-        Set p = New IaPlace
-        p.SetTo Ed.File, 2, 5
-        c.Add p
-        Return c
-    End Function
+    ' Nothing for a text it does not have, as a backend may leave it.
+    Private Sub IaEditorModel_Find(ByVal what As String, ByVal op As IaOperation)
+        If what = "Module" Then
+            Set op.Places = New Collection
+            Dim p As New IaPlace
+            p.SetTo Ed.File, 1, 1
+            op.Places.Add p
+            Set p = New IaPlace
+            p.SetTo Ed.File, 2, 5
+            op.Places.Add p
+        End If
+        EndRead op
+    End Sub
 
-    Private Function IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
+    Private Sub IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long, ByVal op As IaOperation)
         Log.Add "decorations " & firstLine & " " & lastLine
         Dim c As New Collection
         Dim i As Long
@@ -1659,12 +1672,14 @@ Class FakeProject
             End If
             c.Add d
         Next
-        Return c
-    End Function
+        Set op.Items = c
+        EndRead op
+    End Sub
 
-    Private Function IaEditorModel_Widgets() As IaEditorWidgets
-        Return Wid
-    End Function
+    Private Sub IaEditorModel_Widgets(ByVal op As IaOperation)
+        Set op.Widgets = Wid
+        EndRead op
+    End Sub
 
     Private Function IaEditorModel_PendingRequests() As Long
         Return Pending
@@ -1893,9 +1908,15 @@ Class FakeCompiler
         Dim c As New Collection
         Dim a As New IaAddinInfo
         a.Name = "Demo"
-        a.File = "C:\addins\Demo.dll"
+        a.File = "C:\tb\two\win32\Demo.dll"
+        a.Root = "C:\tb\two"
         a.Loaded = False
         a.LoadError = "not signed"
+        c.Add a
+        ' one whose folder and file the IDE cannot tell
+        Set a = New IaAddinInfo
+        a.Name = "Unplaced"
+        a.Loaded = True
         c.Add a
         Return c
     End Function

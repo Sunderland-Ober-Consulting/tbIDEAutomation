@@ -82,7 +82,12 @@ End Class
 [COMCreatable(False)]
 Class IaAddinInfo
     Public Name As String
+    ' Its file as a full path, under Root and the compiler's arch when Root is given; "" when the
+    ' IDE cannot tell.
     Public File As String
+    ' The --addins folder it was loaded from, as AddinsRoots gives it; "" (null) when the IDE cannot
+    ' tell.
+    Public Root As String
     Public Loaded As Boolean
     ' Why it did not load; "" writes no error member.
     Public LoadError As String
@@ -91,6 +96,7 @@ Class IaAddinInfo
         Dim v As IaValue = IaJson.NewObject()
         v.SetMember "name", IaJson.NewString(Name)
         v.SetMember "file", IaJson.NewString(File)
+        v.SetMember "root", IaParams.StringOrNull(Root)
         v.SetMember "loaded", IaJson.NewBool(Loaded)
         If Len(LoadError) > 0 Then v.SetMember "error", IaJson.NewString(LoadError)
         Return v

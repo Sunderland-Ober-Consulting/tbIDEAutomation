@@ -768,9 +768,17 @@ Class StandinBackend
         Return Work.EditorState()
     End Function
 
-    Private Function IaEditorModel_Text(ByVal file As String, ByRef content As String, ByRef version As LongLong) As Boolean
-        Return Work.Text(file, content, version)
-    End Function
+    Private Sub IaEditorModel_Text(ByVal file As String, ByVal op As IaOperation)
+        Dim content As String
+        Dim version As LongLong
+        If Not Work.Text(file, content, version) Then
+            op.NotFound
+            Exit Sub
+        End If
+        op.Text = content
+        op.Version = version
+        op.Complete
+    End Sub
 
     Private Function IaEditorModel_Tabs() As Collection
         Return Work.Tabs()
@@ -780,21 +788,31 @@ Class StandinBackend
         Return Work.RecentlyClosed()
     End Function
 
-    Private Function IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByRef r As IaRect, ByRef visible As Boolean) As Boolean
-        Return Work.PositionRect(line, column, r, visible)
-    End Function
+    Private Sub IaEditorModel_PositionRect(ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
+        Dim r As IaRect
+        Dim visible As Boolean
+        If Not Work.PositionRect(line, column, r, visible) Then
+            op.NotFound
+            Exit Sub
+        End If
+        Set op.Rect = r
+        op.Visible = visible
+        op.Complete
+    End Sub
 
-    Private Function IaEditorModel_Find(ByVal what As String) As Collection
-        Return Work.Find(what)
-    End Function
+    Private Sub IaEditorModel_Find(ByVal what As String, ByVal op As IaOperation)
+        Set op.Places = Work.Find(what)
+        op.Complete
+    End Sub
 
-    Private Function IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long) As Collection
-        Return Work.Decorations(firstLine, lastLine)
-    End Function
+    Private Sub IaEditorModel_Decorations(ByVal firstLine As Long, ByVal lastLine As Long, ByVal op As IaOperation)
+        Set op.Items = Work.Decorations(firstLine, lastLine)
+        op.Complete
+    End Sub
 
-    Private Function IaEditorModel_Widgets() As IaEditorWidgets
-        Return New IaEditorWidgets
-    End Function
+    Private Sub IaEditorModel_Widgets(ByVal op As IaOperation)
+        op.Complete
+    End Sub
 
     Private Function IaEditorModel_PendingRequests() As Long
         Return 0

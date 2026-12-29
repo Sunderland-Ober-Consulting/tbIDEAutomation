@@ -48,18 +48,25 @@ Class IaOperation
     ' project.new: the new project's path.
     Public Path As String
     ' language.hover: the markdown, when HasText. project.readFile: the file's text, when SetData was
-    ' not called.
+    ' not called. editor.text: the text.
     Public Text As String
     Public HasText As Boolean
     ' project.export: the files written; language.signatureHelp: the signatures. As strings.
     Public Strings As Collection
-    ' language.definition: IaPlace.
+    ' language.definition, editor.find: IaPlace.
     Public Places As Collection
-    ' language.completion: IaCompletionItem, and whether the list is incomplete.
+    ' language.completion: IaCompletionItem, and whether the list is incomplete. editor.decorations:
+    ' IaLineDecoration.
     Public Items As Collection
     Public Incomplete As Boolean
-    ' editor.replace, editor.setText, editor.undoTo: the text's version after the edit.
+    ' editor.replace, editor.setText, editor.undoTo: the text's version after the edit. editor.text:
+    ' the version of the text given.
     Public Version As LongLong
+    ' editor.positionRect: where the place is drawn, and whether it is in view.
+    Public Rect As IaRect
+    Public Visible As Boolean
+    ' editor.widgets: the open widgets; Nothing is none.
+    Public Widgets As IaEditorWidgets
     ' language.signatureHelp: the active signature and parameter, from 0.
     Public Active As Long
     Public Parameter As Long
@@ -84,6 +91,8 @@ Class IaOperation
     ' What NotFound answers: the request's member that names the thing, its value, and the message.
     Private mNamesKey As String
     Private mNamesValue As String
+    ' Whether the thing is a place, which NotFound answers with invalidParams.
+    Private mNamesPlace As Boolean
     Private mNamesMessage As String
 
     Friend Sub Init(ByVal owner As IaOperationOwner, ByVal c As IaCall)
@@ -91,11 +100,17 @@ Class IaOperation
         Set mCall = c
     End Sub
 
-    ' The request names a thing that the backend may not have.
+    ' The request names a thing that the backend may not have; value "" is null in the answer.
     Friend Sub Names(ByVal key As String, ByVal value As String, ByVal message As String)
         mNamesKey = key
         mNamesValue = value
         mNamesMessage = message
+    End Sub
+
+    ' The request names a place that may lie outside the text; key is the member at fault.
+    Friend Sub NamesPlace(ByVal key As String, ByVal message As String)
+        Names key, "", message
+        mNamesPlace = True
     End Sub
 
     ' project.readFile: the file is not text; its bytes, data(0 To count - 1), which are copied.
@@ -142,13 +157,19 @@ Class IaOperation
         If Not mCall.Finished Then mCall.Fail code, message, data
     End Sub
 
-    ' There is no such thing as the request names: noSuchElement, which the library writes. Only for
-    ' an operation whose model's method says so (project.readFile).
+    ' There is no such thing as the request names: noSuchElement, or invalidParams for a place, which
+    ' the library writes. Only for an operation whose model's method says so (project.readFile,
+    ' editor.text, editor.positionRect).
     Public Sub NotFound()
         If Len(mNamesKey) = 0 Then Err.Raise 5, "IaOperation", mCall.Method & " names nothing that NotFound can answer for"
         Ends
         Set mOwner = Nothing
-        If Not mCall.Finished Then IaParams.NotFound mCall, mNamesKey, IaJson.NewString(mNamesValue), mNamesMessage
+        If mCall.Finished Then Exit Sub
+        If mNamesPlace Then
+            IaParams.Invalid mCall, mNamesKey, mNamesMessage
+        Else
+            IaParams.NotFound mCall, mNamesKey, IaParams.StringOrNull(mNamesValue), mNamesMessage
+        End If
     End Sub
 
     Private Sub Ends()

@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-28, protocol version 1.3; every owner decision taken.** A member
+**Status: draft 4, 2026-12-29, protocol version 1.4; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -680,7 +680,7 @@ Counts = { errors, warnings, infos, hints }
 |---|---|
 | `problems.get {}` | `{ counts: Counts, rows: Problem[], seq: int, filters: {hints, infos}, version }`: counts and rows from one state |
 | `problems.setFilters {hints?, infos?}` **A** | `{}` |
-| `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, loaded: boolean, error?: string}[], addinsRoots: string[], addinsRoot: string, version }` |
+| `compiler.get {}` | `{ state: "starting" | "idle" | "compiling" | "down" | "safeMode", pid, arch, services: {text, state: "operational" | "limited" | "unavailable", tooltip}, licence: {set: boolean, edition: string | null}, lastCompile: {seq, counts, ms} | null, addins: {name, file, root: string | null, loaded: boolean, error?: string}[], addinsRoots: string[], addinsRoot: string, version }` |
 | `compiler.restart {}` **A** | `{ pid }` once the new compiler has compiled the project |
 | `compiler.setTarget {target: "win32" | "win64" | "nocompile"}` **A** | `{ pid }` once compiled; `nocompile` with no project open puts the IDE in Safe Mode on purpose, and a target with none takes it out |
 | `compiler.tapDetail {on: boolean}` *capability `compiler.tap`* | `{}`: whether the tap's events carry the request's `params` and the answer's `body` (as JSON from a JSON channel, as base64 from a binary one) |
@@ -688,8 +688,13 @@ Counts = { errors, warnings, infos, hints }
 Rows of files with the same base name are ordered by their full names; every other row keeps
 the IDE's order. The invariant: `rows.length` equals the sum of `counts`, filters aside.
 
-`addins` lists the add-ins the main compiler has loaded or tried to load, as it reports them;
-`file` is the add-in's file as a full path, or `""` when the IDE cannot tell which file it is.
+`addins` lists the add-ins the main compiler has loaded or tried to load, as it reports them.
+`root` is the folder the add-in came from: the entry of `addinsRoots` as it stands there, or `null`
+when the IDE cannot tell. `file` is the add-in's file as a full path, or `""` when the IDE cannot
+tell which file it is. A `file` that is given lies in its `root`'s subfolder named by `arch`, and
+`root` is then given too. Both name the client's own folder, never a copy or a link that the IDE
+loads the add-in through. Two add-ins of one name from two folders are two entries, each with its
+own `root`. `root` is protocol 1.4's: an IDE of 1.3 has no such member.
 `addinsRoots` lists the folders the IDE loads add-ins from: the full path of each `--addins`
 folder (section 1), in the order given, without a trailing separator, and `[]` when none was
 given. The compiler loads those of each folder's subfolder named by its `arch`. `addinsRoot` is
@@ -1295,7 +1300,8 @@ and asserts, among the rest:
 - designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
   `designer.get` gives the form's controls at once; with a code tab active it gives none;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`
-  folder with it, and `addinsRoot` agrees with both;
+  folder with it, and `addinsRoot` agrees with both; an add-in's `root` is `null` or an entry of
+  `addinsRoots`, and a `file` that is given lies under it;
 - isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is
   `network.requested` and nothing leaves; with `shell: "intercept"` a link (`test.openLink`) is
   `shell.requested`; a `SaveIDESetting` the

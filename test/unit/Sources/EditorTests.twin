@@ -94,6 +94,66 @@ Module EditorTests
     End Sub
 
     [TestCase]
+    Public Sub Reads_FindOfNothingAndNoWidgetsAnswerEmpty()
+        Kit.BeginProject
+        Request "editor.find", "{""text"":""Nowhere""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""places"":[]}}", Kit.Sink.LastLine
+        Set Kit.ProjectFake.Wid = Nothing
+        Request "editor.widgets", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""addin"":[]}}", Kit.Sink.LastLine
+        ' an editor with no line has no line to ask the backend for
+        Kit.ProjectFake.Ed.LineCount = 0
+        Request "editor.decorations", "{}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""lines"":[]}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "", Kit.ProjectFake.TakeLog()
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_AreAnsweredLaterAndInAnyOrder()
+        Kit.BeginProject
+        Kit.ProjectFake.HoldReads = True
+        Dim n As Long = Kit.Sink.Count
+        Request "editor.text", "{}", 1
+        Request "editor.positionRect", "{""line"":2,""column"":3}", 2
+        Request "editor.find", "{""text"":""Module"",""nth"":1}", 3
+        Request "editor.decorations", "{""firstLine"":2,""lastLine"":2}", 4
+        Request "editor.widgets", "{}", 5
+        Request "editor.text", "{""file"":""/Demo/Nope.twin""}", 6
+        Request "editor.positionRect", "{""line"":9,""column"":1}", 7
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Assert.Strict.AreEqual 7, Kit.ProjectFake.Reads.Count
+        ' a read open does not keep an action waiting
+        Request "editor.revealLine", "{""line"":3}", 8
+        Assert.Strict.AreEqual "decorations 2 2" & vbLf & "reveal 3 ", Kit.ProjectFake.TakeLog()
+        Dim op As IaOperation = Kit.ProjectFake.Reads(7)
+        op.NotFound
+        Assert.Strict.AreEqual "7", Kit.Field(Kit.Sink.LastLine, "id")
+        Assert.Strict.AreEqual "invalidParams", Kit.LastCode()
+        Assert.Strict.AreEqual "{""member"":""line""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Set op = Kit.ProjectFake.Reads(6)
+        op.NotFound
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""file"":""/Demo/Nope.twin""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Set op = Kit.ProjectFake.Reads(5)
+        op.Complete
+        Assert.Strict.AreEqual """Sub Main()""", Kit.Field(Kit.Sink.LastLine, "result.hover.text")
+        Set op = Kit.ProjectFake.Reads(4)
+        op.Complete
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "result.lines.0.line")
+        Set op = Kit.ProjectFake.Reads(3)
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""places"":[{""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":5}]}}", Kit.Sink.LastLine
+        Set op = Kit.ProjectFake.Reads(2)
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""rect"":{""x"":56,""y"":36,""w"":8,""h"":16},""visible"":true}}", Kit.Sink.LastLine
+        Set op = Kit.ProjectFake.Reads(1)
+        op.Text = "late"
+        op.Version = 9
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":""late"",""version"":9}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
     Public Sub Open_IsAnsweredWithTheStateOnceCompleted()
         Kit.BeginProject
         Dim n As Long = Kit.Sink.Count

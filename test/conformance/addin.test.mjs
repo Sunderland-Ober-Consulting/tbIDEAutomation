@@ -1,7 +1,8 @@
 // compiler.get's add-in folders (SPEC.md section 5.9, and section 11's add-ins item): an IDE
 // started with --addins <dir> names that folder in addinsRoots, as a full path without a trailing
 // separator, and addinsRoot is its subfolder of the compiler's arch. The stand-in names it too,
-// though it loads no add-in.
+// though it loads no add-in. Each add-in listed names the folder it was loaded from (root) and its
+// file, where the IDE can tell; the suite's add-in is the only one in the folder.
 //
 // An add-in's keyboard shortcut (SPEC.md sections 1, 5.3 and 5.9, and section 11's input item): an
 // IDE started with --addins <dir> loads the suite's add-in (addin/ConformanceAddin, which the
@@ -80,6 +81,32 @@ test("compiler.get's addinsRoots names the --addins folder, and addinsRoot its s
   assert.ok(Array.isArray(g.addinsRoots), `addinsRoots: ${JSON.stringify(g)}`);
   assert.deepEqual(g.addinsRoots.map((r) => r.toLowerCase()), [want], JSON.stringify(g.addinsRoots));
   assert.equal(g.addinsRoot.toLowerCase(), `${want}\\${g.arch}`, JSON.stringify(g));
+});
+
+test("an add-in in compiler.get names the --addins folder it came from, and its file lies there", { timeout: 300000 }, async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  if (skipsFor(t, run?.hello, failed, "compiler.get")) return;
+  if (run.hello.params.protocol.minor < 4) {
+    t.skip(`the IDE speaks protocol 1.${run.hello.params.protocol.minor}; an add-in's root is 1.4's`);
+    return;
+  }
+  const addin = await listedAddin(run.c);
+  if (!addin) {
+    t.skip("the IDE loaded no add-in from --addins");
+    return;
+  }
+  const g = (await run.c.request("compiler.get", {})).result;
+  // null and "" say that the IDE cannot tell
+  assert.ok(addin.root === null || g.addinsRoots.includes(addin.root), `root is none of addinsRoots: ${JSON.stringify(g)}`);
+  assert.equal(typeof addin.file, "string", JSON.stringify(addin));
+  if (addin.file) {
+    assert.ok(addin.root, `a file and no root: ${JSON.stringify(addin)}`);
+    const under = `${addin.root}\\${g.arch}\\`.toLowerCase();
+    assert.ok(addin.file.toLowerCase().startsWith(under), `the file is not under ${under}: ${JSON.stringify(addin)}`);
+  }
 });
 
 test("a key pair fires the shortcut an add-in loaded from --addins registered", { timeout: 300000 }, async (t) => {
