@@ -285,6 +285,104 @@ Module PipeTests
         Err.Raise n, "PipeTests", d
     End Sub
 
+    ' A server whose client is connected, configured and subscribed to the console.
+    Private Function ConsoleHost(ByVal client As PipeClient, ByRef host As IaPipeHost) As IaServer
+        Dim name As String = PipeKit.NewName()
+        Set host = New IaPipeHost
+        PipeKit.Track host
+        Dim server As IaServer = New IaServer(New FakeBuildConsole, host)
+        Dim why As String
+        Dim inUse As Boolean
+        Check.IsTrue host.Open(server, name, why, inUse), why
+        Check.AreEqual 0&, client.Connect(name)
+        Dim line As String
+        Check.IsTrue client.ReadLine(host, 5000, line), "hello"
+        client.Send "{""id"":0,""method"":""configure""}"
+        Check.IsTrue client.ReadLine(host, 5000, line), "configure"
+        client.Send "{""id"":1,""method"":""subscribe"",""params"":{""events"":[""console.*""]}}"
+        Check.IsTrue client.ReadLine(host, 5000, line), "subscribe"
+        Return server
+    End Function
+
+    Private Sub NextIs(ByVal client As PipeClient, ByVal text As String)
+        Dim line As String
+        Check.IsTrue client.ReadLine(Nothing, 5000, line), "the line " & text
+        Check.AreEqual Chr$(34) & text & Chr$(34), Kit.Field(line, "params.line.text")
+    End Sub
+
+    ' The console's lines wait for Pump's end, and go out before any other line.
+    Public Sub Soon_ConsoleLinesGoTogetherAndInOrder()
+        Dim client As New PipeClient
+        Dim host As IaPipeHost
+        Dim server As IaServer = ConsoleHost(client, host)
+        Dim line As String
+        server.Console.AddLine "print", "a"
+        server.Console.AddLine "print", "b"
+        Check.IsTrue Not client.ReadLine(Nothing, 200, line), "a line before Pump: " & line
+        host.Pump
+        NextIs client, "a"
+        NextIs client, "b"
+        server.Console.AddLine "print", "c"
+        client.Send "{""id"":9,""method"":""ide.wait.none""}"
+        PipeKit.Hold 100
+        host.Pump
+        NextIs client, "c"
+        Check.IsTrue client.ReadLine(Nothing, 5000, line), "the answer"
+        Check.AreEqual "9", Kit.Field(line, "id")
+        ' a flood goes on without Pump, but for its last lines
+        Dim i As Long
+        For i = 1 To 300
+            server.Console.AddLine "print", CStr(i)
+        Next
+        For i = 1 To 256
+            NextIs client, CStr(i)
+        Next
+        Check.IsTrue Not client.ReadLine(Nothing, 200, line), "a line held: " & line
+        host.Pump
+        For i = 257 To 300
+            NextIs client, CStr(i)
+        Next
+        ' the last lines go out before exiting
+        server.Console.AddLine "print", "last"
+        client.Send "{""id"":10,""method"":""quit""}"
+        PipeKit.Hold 100
+        host.Pump
+        NextIs client, "last"
+        host.Shutdown
+    End Sub
+
+    ' A held line wakes the host's loop, once.
+    Public Sub Soon_AHeldLineCallsForPump()
+        Dim cls As String = "STATIC"
+        Dim hWnd As LongPtr = CreateWindowExW(0, StrPtr(cls), 0, 0, 0, 0, 0, 0, HWND_MESSAGE, 0, 0, 0)
+        Check.IsTrue hWnd <> 0, "a message-only window"
+        On Error GoTo Failed
+        Dim client As New PipeClient
+        Dim host As IaPipeHost
+        Dim server As IaServer = ConsoleHost(client, host)
+        host.Pump
+        host.WakeWith hWnd, WAKE_MSG
+        Check.AreEqual 0&, Wakes(hWnd, 100)
+        server.Console.AddLine "print", "a"
+        server.Console.AddLine "print", "b"
+        Check.AreEqual 1&, Wakes(hWnd, 100)
+        ' the event too, so that a Pump that waits does not wait
+        Dim t0 As Double = Timer
+        host.Pump 2000
+        Check.IsTrue Abs(Timer - t0) < 1, "Pump waited"
+        NextIs client, "a"
+        NextIs client, "b"
+        Check.AreEqual 0&, Wakes(hWnd, 100)
+        host.Shutdown
+        DestroyWindow hWnd
+        Exit Sub
+    Failed:
+        Dim n As Long = Err.Number
+        Dim d As String = Err.Description
+        DestroyWindow hWnd
+        Err.Raise n, "PipeTests", d
+    End Sub
+
     Public Sub Pipe_HelloReachesTheClient()
         Dim name As String = PipeKit.NewName()
         Dim host As IaPipeHost = PipeKit.OpenHost(name, New FakeBackend)

@@ -889,6 +889,16 @@ Class StandinDebugger
         mTestUntilMs = 0
     End Sub
 
+    ' The compiler restarts: the test case under way goes with it.
+    Public Sub DropTest()
+        If mTest Is Nothing Then Exit Sub
+        Dim op As IaOperation = mTestOp
+        Set mTest = Nothing
+        Set mTestOp = Nothing
+        mRestMs = mClock.NowMs()
+        op.Fail IaWire.ErrCompilerDown, "the compiler was restarted"
+    End Sub
+
     ' Runs the test case to its next Pause or its end, which answers debugger.evaluate.
     Private Sub AdvanceTest()
         Dim why As String = mTest.Advance(Nothing, False, False)

@@ -34,7 +34,9 @@ Module Startup
             "Native_TheHostsPumpTakesTheAnswer", _
             "Native_TheClientAnswersTheOpenedEvent", _
             "Visitor_IsNotTheClient", _
-            "Wake_APostedMessageCallsForPump")
+            "Wake_APostedMessageCallsForPump", _
+            "Soon_ConsoleLinesGoTogetherAndInOrder", _
+            "Soon_AHeldLineCallsForPump")
         Dim failed As Long
         Dim n As Variant
         For Each n In names
@@ -69,6 +71,8 @@ Module Startup
             Case "Native_TheClientAnswersTheOpenedEvent": PipeTests.Native_TheClientAnswersTheOpenedEvent
             Case "Visitor_IsNotTheClient": PipeTests.Visitor_IsNotTheClient
             Case "Wake_APostedMessageCallsForPump": PipeTests.Wake_APostedMessageCallsForPump
+            Case "Soon_ConsoleLinesGoTogetherAndInOrder": PipeTests.Soon_ConsoleLinesGoTogetherAndInOrder
+            Case "Soon_AHeldLineCallsForPump": PipeTests.Soon_AHeldLineCallsForPump
         End Select
         PipeKit.ShutdownAll
         Report.Line "PASS PipeTests." & name

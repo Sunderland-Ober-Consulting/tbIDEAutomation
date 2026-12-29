@@ -2,20 +2,22 @@
 // opened on the command line, whose module Cases holds the test cases: one that passes; a failed
 // assertion and a run-time error, answered with their line, each ending its own case only, with
 // no pause and no run.* event; a Sub that is not there, answered with a message and no error; and
-// one that outlasts its timeout, which keeps every later action busy until it ends. An IDE that does
-// not list what a case needs skips it.
+// one that outlasts its timeout, which keeps every later action busy until it ends; a breakpoint in a
+// case, which does not pause it; and, last, one that does not end, which compiler.restart ends. An IDE
+// that does not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, TEST_PROJECT } from "./lib/project.mjs";
+import { filePath, stageProject, TEST_PROJECT } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
 const RUN_MS = 30000;
 // The lines of Cases.twin that fail, and how long its case Lasts pauses.
 const ASSERT_LINE = 11;
 const RAISE_LINE = 18;
+const PASSES_LINE = 5;
 const LASTS_MS = 3000;
 
 let stage = null;
@@ -125,5 +127,36 @@ test("a test case that outlasts its timeout is answered timeout, and keeps actio
     r = await evaluate(c, "Cases.Passes");
   }
   assert.ok(r.result, `the actions stayed busy: ${JSON.stringify(r)}`);
+  assert.deepEqual(await runCase(c, "Cases.Passes"), { ok: true });
+});
+
+test("a breakpoint in a test case does not pause it", async (t) => {
+  if (skipUnless(t, "project.files", "debugger.setBreakpoint", "debugger.clearBreakpoints", "debugger.get")) return;
+  const { c } = run;
+  const r = await c.request("debugger.setBreakpoint", { file: await filePath(c, "Cases.twin"), line: PASSES_LINE });
+  assert.equal(r.result?.breakpoints.length, 1, JSON.stringify(r));
+  try {
+    assert.deepEqual(await runCase(c, "Cases.Passes"), { ok: true });
+    const g = (await c.request("debugger.get", {})).result;
+    assert.equal(g?.paused, false, JSON.stringify(g));
+  } finally {
+    await c.request("debugger.clearBreakpoints", {});
+  }
+});
+
+test("compiler.restart ends a test case that has timed out, and the next case runs in the new compiler", async (t) => {
+  if (skipUnless(t, "compiler.restart")) return;
+  const { c } = run;
+  let r;
+  for (let again = 2; ; again--) {
+    r = await evaluate(c, "Cases.Hangs", { timeout: 500 });
+    if (!r.result?.message || again === 0) break;
+    await sleep(500);
+  }
+  assert.equal(r.error?.code, "timeout", JSON.stringify(r));
+  r = await evaluate(c, "Cases.Passes");
+  assert.equal(r.error?.code, "busy", JSON.stringify(r));
+  r = await c.request("compiler.restart", { timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
+  assert.ok(r.result && "pid" in r.result, JSON.stringify(r));
   assert.deepEqual(await runCase(c, "Cases.Passes"), { ok: true });
 });

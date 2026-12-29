@@ -93,6 +93,8 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
   (`dialog.queueAnswer`), hands the IDE a compiler (`compiler.provide`, `compiler.refuse`,
   `compiler.launch`) or passes a method to the browser (`web.devtools`) is not an action, and is
   never refused `busy`.
+  One action runs beside another: `compiler.restart` beside a `debugger.evaluate` that has been
+  answered `timeout`, which it ends (section 5.12).
 - **Answers** are the actions that a running action may wait for: `dialog.answer`,
   `dialog.setField`, `dialog.close`, `project.proceed`, `project.cancel`, `test.releaseStage` and
   `test.releaseResponses`. An answer runs while another action runs, so that an action whose
@@ -903,7 +905,9 @@ the error panel, and it raises no `run.*` event. What it prints goes to the cons
 
 The compiler cannot be asked to stop a case. One still running at the request's `timeout` is
 answered `timeout` and stays the running action, so that every later action is `busy` until the case
-ends. A client whose case never ends quits the IDE.
+ends. Only `compiler.restart` is taken meanwhile: it becomes the running action, and the case ends
+with its compiler. This holds for the `repl` context too. A restart that fails leaves the case
+running and the actions `busy`.
 
 `debugger.addWatch` answers once the Watches panel shows a new row for the expression, and
 `debugger.clearWatches` once it shows none. Each then waits for the `ui` condition to hold for
@@ -1327,7 +1331,8 @@ and asserts, among the rest:
   its pause, or at its end when it prints nothing, and `run.started` follows it; a build refused as
   the procedure starts ends with `ok: false`, the `refusal` and no `run.*` event;
 - debugger: `debugger.evaluate` in the `test` context answers a case that passes, one that fails, one
-  that does not exist and one that outlasts its `timeout` as section 5.12 has them;
+  that does not exist and one that outlasts its `timeout` as section 5.12 has them; a breakpoint does
+  not pause a case; and `compiler.restart` ends a case that has timed out, after which the next runs;
 - designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
   `designer.get` gives the form's controls at once; with a code tab active it gives none;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`

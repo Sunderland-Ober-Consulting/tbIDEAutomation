@@ -263,7 +263,8 @@ Class IaDebuggerModel
     ' Evaluates the expression in context "repl" (the console's) or "test" (a [TestCase], as the
     ' test runner runs it: it never pauses, and raises no run.* event). The backend fills
     ' op.Evaluation, then completes op once the case has ended, however late: the library answers
-    ' the timeout, and keeps the action running until then.
+    ' the timeout, and keeps the action running until then. compiler.restart can come meanwhile
+    ' (IaCompilerModel.RestartCompiler): it ends the evaluation, and op need not be completed.
     Public Sub Evaluate(ByVal expression As String, ByVal context As String, ByVal op As IaOperation)
     End Sub
 

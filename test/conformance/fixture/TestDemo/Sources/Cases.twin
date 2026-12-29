@@ -25,6 +25,11 @@ Module Cases
         Debug.Print "case: lasted"
     End Sub
 
+    [TestCase]
+    Public Sub Hangs()
+        Pause 600
+    End Sub
+
     Private Sub Pause(ByVal seconds As Double)
         Dim t As Double = Timer
         Do While Abs(Timer - t) < seconds

@@ -148,6 +148,8 @@ End Class
 Class IaServer
     Private mBackend As IaIdeBackend
     Private mOut As IaOutput
+    ' mOut again, when it takes a flood's lines to write them together; else Nothing.
+    Private mSoon As IaSoonOutput
     Private mClock As IaClock
     Private mEvents As IaEventStream
     Private mReader As IaLineReader
@@ -180,6 +182,8 @@ Class IaServer
     Private mAction As IaCall
     ' The answer running or waiting (SPEC.md section 2, "Answers"), beside mAction.
     Private mAnswer As IaCall
+    ' The debugger.evaluate that timed out and that the running compiler.restart ends, or Nothing.
+    Private mStalled As IaCall
 
     ' The element domain, when the backend implements IaElementTree; Nothing otherwise.
     Private mElements As IaElements
@@ -271,6 +275,7 @@ Class IaServer
         Set mDialogs = New IaDialogs
         mDialogs.Init Nothing, Nothing, Me, mClock
         If TypeOf output Is IaNestedPump Then Set mPump = output
+        If TypeOf output Is IaSoonOutput Then Set mSoon = output
     End Sub
 
     ' What a native call takes the client's lines through while the UI thread waits in it. An
@@ -724,12 +729,18 @@ Class IaServer
     End Sub
 
     ' Emit with the params given as JSON text, an object, for a caller that makes many events: the
-    ' params are parsed only for a wait.event.
+    ' params are parsed only for a wait.event, and the output may write it with the next ones.
     Public Sub EmitJson(ByVal name As String, ByVal paramsJson As String)
         KnowEmit name
         If mEnded Or Not mStarted Then Exit Sub
         If mEmitWithheld Then Exit Sub
-        If mEmitWritten Then mOut.WriteLine mEvents.NextLineJson(name, paramsJson)
+        If mEmitWritten Then
+            If mSoon Is Nothing Then
+                mOut.WriteLine mEvents.NextLineJson(name, paramsJson)
+            Else
+                mSoon.WriteSoon mEvents.NextLineJson(name, paramsJson)
+            End If
+        End If
         If mWaits.Count > 0 Then EventCame name, IaJson.Parse(paramsJson)
     End Sub
 
@@ -1152,15 +1163,7 @@ Class IaServer
         End Select
 
         Dim isAction As Boolean = IaCatalogue.IsAction(m)
-        Dim isAnswer As Boolean = IaCatalogue.IsAnswer(m)
-        Dim running As IaCall
-        If isAnswer Then
-            ' an answer runs beside an action, which may be waiting for it, but not beside another answer
-            Set running = mAnswer
-        ElseIf isAction Then
-            Set running = mAction
-            If running Is Nothing Then Set running = mAnswer
-        End If
+        Dim running As IaCall = HeldBackBy(m)
         If Not running Is Nothing Then
             Dim b As IaValue = IaJson.NewObject()
             b.SetMember "id", running.Id
@@ -1185,11 +1188,7 @@ Class IaServer
         c.Init Me, mSerial, mLineNo, req, mClock.NowMs() + timeoutMs, isAction
         mCalls.Add c, "k" & mSerial
         If Not held Then
-            If isAnswer Then
-                Set mAnswer = c
-            ElseIf isAction Then
-                Set mAction = c
-            End If
+            TakePlace c
         End If
         If m = "configure" Then Set mConfiguring = c
         Set c.PendingWait = wait
@@ -1200,6 +1199,32 @@ Class IaServer
             mHeld.Add c
         Else
             Run c
+        End If
+    End Sub
+
+    ' The call that keeps a request of the method from running now, or Nothing.
+    Private Function HeldBackBy(ByVal method As String) As IaCall
+        ' an answer runs beside an action, which may be waiting for it, but not beside another answer
+        If IaCatalogue.IsAnswer(method) Then Return mAnswer
+        If Not IaCatalogue.IsAction(method) Then Return Nothing
+        If mAction Is Nothing Or EndsStalled(method) Then Return mAnswer
+        Return mAction
+    End Function
+
+    ' compiler.restart beside a debugger.evaluate already answered timeout, which it ends with its
+    ' compiler (SPEC.md section 5.12).
+    Private Function EndsStalled(ByVal method As String) As Boolean
+        If method <> "compiler.restart" Or mAction Is Nothing Then Return False
+        Return mAction.TimedOut And mAction.Method = "debugger.evaluate"
+    End Function
+
+    ' The call becomes the running answer or action, when it is one.
+    Private Sub TakePlace(ByVal c As IaCall)
+        If IaCatalogue.IsAnswer(c.Method) Then
+            Set mAnswer = c
+        ElseIf c.IsAction Then
+            If EndsStalled(c.Method) Then Set mStalled = mAction
+            Set mAction = c
         End If
     End Sub
 
@@ -1240,23 +1265,13 @@ Class IaServer
             Set c = mHeld.Item(1)
             mHeld.Remove 1
             If Not c.TimedOut Then
-                Set running = Nothing
-                If IaCatalogue.IsAnswer(c.Method) Then
-                    Set running = mAnswer
-                ElseIf c.IsAction Then
-                    Set running = mAction
-                    If running Is Nothing Then Set running = mAnswer
-                End If
+                Set running = HeldBackBy(c.Method)
                 If Not running Is Nothing Then
                     Set b = IaJson.NewObject()
                     b.SetMember "id", running.Id
                     c.Fail IaWire.ErrBusy, "the action " & running.Method & " is running", b
                 Else
-                    If IaCatalogue.IsAnswer(c.Method) Then
-                        Set mAnswer = c
-                    ElseIf c.IsAction Then
-                        Set mAction = c
-                    End If
+                    TakePlace c
                     Run c
                 End If
             End If
@@ -1865,7 +1880,15 @@ Class IaServer
                 mStay = mConfig.Text("onDisconnect") = "stay"
             End If
         End If
+        Dim restarted As Boolean = c Is mAction And Not mStalled Is Nothing
         Forget c
+        If restarted Then
+            Dim stalled As IaCall = mStalled
+            Set mStalled = Nothing
+            ' the evaluation went with its compiler, whether or not the backend completes it; after a
+            ' restart that failed it still runs
+            If ok Then Forget stalled Else Set mAction = stalled
+        End If
     End Sub
 
     Private Sub Forget(ByVal c As IaCall)
@@ -1874,6 +1897,7 @@ Class IaServer
         On Error GoTo 0
         If c Is mAction Then Set mAction = Nothing
         If c Is mAnswer Then Set mAnswer = Nothing
+        If c Is mStalled Then Set mStalled = Nothing
         If c Is mConfiguring And Not c.Running Then Set mConfiguring = Nothing
     End Sub
 

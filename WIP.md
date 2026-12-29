@@ -158,7 +158,10 @@ documentation repository's `ide-automation` branch, where the design was done.
   and `ready` waits for the answer to it.
 - **`debugger.evaluate` in the `test` context has exact answers** (owner, 2026-12-29;
   `spec/DESIGN.md` decision 33): a case that failed has an `error`, one that did not run a
-  `message`, and one that outlasts its `timeout` keeps the actions `busy` until it ends.
+  `message`, and one that outlasts its `timeout` keeps the actions `busy` until it ends, but for
+  `compiler.restart`, which ends it (decision 34).
+- **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
+  `Pump` or before any other line, so that a flood costs less (`IaSoonOutput`, `IaPipeHost`).
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
   the reading the library and the suite follow is now the protocol's. One example is
   `compiler.crashed`'s `restarts` as the Safe Mode count.

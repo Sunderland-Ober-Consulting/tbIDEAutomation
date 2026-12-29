@@ -332,6 +332,61 @@ Module DebuggerTests
         Assert.Strict.AreEqual "{""id"":4,""result"":{""ok"":true,""value"":""2""}}", Kit.Sink.LastLine
     End Sub
 
+    ' A debugger.evaluate that has been answered timeout, its case still running.
+    Private Sub Stall()
+        Kit.BeginDebugger
+        Kit.CompilerFake.State = "idle"
+        Request "debugger.evaluate", "{""expression"":""Tests.Hangs"",""context"":""test"",""timeout"":10}"
+        Kit.Clock.Now = Kit.Clock.Now + 10
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Restart_WaitsForAnEvaluationNotYetTimedOut()
+        Kit.BeginDebugger
+        Kit.CompilerFake.State = "idle"
+        Request "debugger.evaluate", "{""expression"":""Tests.Hangs"",""context"":""test""}"
+        Request "compiler.restart", "{}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Restart_EndsAnEvaluationThatTimedOut()
+        Stall
+        Dim stalled As IaOperation = Kit.DebuggerFake.LastOp
+        Request "compiler.restart", "{}", 3
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 4
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+        Kit.CompilerFake.LastOp.Complete
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "id")
+        ' the backend never completed the case, and the next one runs
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 5
+        Assert.Strict.IsFalse stalled Is Kit.DebuggerFake.LastOp
+        ' an end that comes late changes nothing
+        Dim lines As Long = Kit.Sink.Count
+        stalled.Complete
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 6
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+    End Sub
+
+    [TestCase]
+    Public Sub Restart_ThatFailsLeavesTheEvaluationRunning()
+        Stall
+        Request "compiler.restart", "{}", 3
+        Kit.CompilerFake.LastOp.Fail IaWire.ErrRefused, "no"
+        Request "debugger.evaluate", "{""expression"":""Tests.Adds"",""context"":""test""}", 4
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "error.data.id")
+        Kit.DebuggerFake.LastOp.Complete
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
     [TestCase]
     Public Sub Hover_NeedsAPause()
         Kit.BeginDebugger

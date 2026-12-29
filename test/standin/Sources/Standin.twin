@@ -947,6 +947,7 @@ Class StandinBackend
     End Function
 
     Private Sub IaCompilerModel_RestartCompiler(ByVal op As IaOperation)
+        Debugger.DropTest
         Compiler.RestartCompiler op
     End Sub
 

@@ -3,6 +3,7 @@
 '   IaIdeBackend          the UI half of an IDE (spec/DESIGN.md section 12, "IIdeBackend")
 '   IaIdeBackendFactory   a backend's name, and a way to make one
 '   IaOutput              where the server's lines go: the pipe, or a test's list
+'   IaSoonOutput          an IaOutput that may hold a flood's lines and write them together
 '   IaClock               milliseconds for the request timeouts
 '   IaSystemClock         IaClock over the system's tick count
 '
@@ -141,6 +142,15 @@ Class IaOutput
 
     ' No line follows: the server has written its last.
     Public Sub Close()
+    End Sub
+End Class
+
+' An IaOutput that implements this too takes the console's lines through it, since a program can
+' print many thousands of them.
+Class IaSoonOutput
+    ' An event, as WriteLine takes one, which the output may hold for a moment to write it with
+    ' the next ones. It is written before any line that WriteLine or WriteAnswer is given later.
+    Public Sub WriteSoon(ByVal line As String)
     End Sub
 End Class
 

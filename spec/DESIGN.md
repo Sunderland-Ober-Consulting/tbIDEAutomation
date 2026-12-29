@@ -1310,10 +1310,20 @@ ones marked **asks the launcher session** need that session's work and so the ow
     need rules for finding, choosing and ordering cases, which each runner has of its own);
     `ok: true` with an `error` for a failed case, as the compiler answers it (a client that reads
     `ok` alone takes a failure for a pass). No shape changes, so the protocol's version stays.
-    Not measured: whether a breakpoint pauses a case, and which debugger events the compiler sends
-    during one; an IDE that serves this keeps them from its view. Open: whether `compiler.restart`
-    should run while a case that timed out holds the actions, which would free the IDE without a
-    `quit`.
+    A breakpoint does not pause a case either (BETA 1064, both arches): the compiler sends no stop
+    event in test mode, where the same Sub run from the console stops there. It does send
+    `continued` and the thread's events for a case, so an IDE that takes `continued` for a run's
+    start leaves a case's out.
+34. **`compiler.restart` runs while a `debugger.evaluate` that timed out holds the actions**
+    (`SPEC.md` sections 2 and 5.12). **Taken (owner, 2026-12-29).** The compiler cannot be asked to
+    stop a case, so without this a case that never ends leaves a client nothing but `quit`. BETA
+    1064 restarts its compiler while a case loops, and the new compiler runs the next one. The
+    alternatives weighed: `quit` alone (each such case costs a new IDE); a request that cancels a
+    case (the compiler has `terminateMainThreadIfBusy`, not measured, and what a thread ended so
+    leaves behind is not known); every action let in after a timeout (the compiler refuses the next
+    evaluation, and other actions would run beside one whose end is unknown). The evaluation before
+    its timeout still keeps the restart `busy`, so that a restart never ends a case by accident. No
+    shape changes, so the protocol's version stays.
 
 ## 14. Open questions, for the lead and for Wayne
 
