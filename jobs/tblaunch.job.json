@@ -1,7 +1,7 @@
 {
   "project": "tbIDEAutomation",
   "job": "tblaunch",
-  "version": "0.2",
+  "version": "0.10",
   "params": {
     "docs": null,
     "tblaunch": null,
@@ -31,6 +31,23 @@
         "line": "\"broker\":\"ready\""
       },
       "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
     }
   ],
   "processes": [
@@ -77,6 +94,9 @@
       "name": "conformance-32",
       "plain": true,
       "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
       "run": [
         "node",
         "test\\conformance\\run.mjs",
@@ -95,6 +115,9 @@
       "name": "conformance-64",
       "plain": true,
       "cwd": "..",
+      "uses": [
+        "llvm-cache"
+      ],
       "run": [
         "node",
         "test\\conformance\\run.mjs",

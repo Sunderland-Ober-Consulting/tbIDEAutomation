@@ -663,18 +663,24 @@ Class StandinBackend
         Return Work.State()
     End Function
 
-    Private Function IaProjectModel_Settings() As IaValue
-        Return Work.Settings()
-    End Function
+    Private Sub IaProjectModel_Settings(ByVal op As IaOperation)
+        Set op.Result = Work.Settings()
+        op.Complete
+    End Sub
 
     Private Function IaProjectModel_Files(ByVal folder As String) As Collection
         Return Work.Files(folder)
     End Function
 
-    Private Function IaProjectModel_ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
-            ByRef data() As Byte, ByRef count As Long) As Boolean
-        Return Work.ReadFile(path, text)
-    End Function
+    Private Sub IaProjectModel_ReadFile(ByVal path As String, ByVal op As IaOperation)
+        Dim text As String
+        If Not Work.ReadFile(path, text) Then
+            op.NotFound
+            Exit Sub
+        End If
+        op.Text = text
+        op.Complete
+    End Sub
 
     Private Sub IaProjectModel_SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
         Work.SetSettings settings, op

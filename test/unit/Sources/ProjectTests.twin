@@ -59,6 +59,61 @@ Module ProjectTests
     End Sub
 
     [TestCase]
+    Public Sub Reads_SettingsAndReadFileAreAnsweredLaterAndInAnyOrder()
+        Kit.BeginProject
+        Kit.ProjectFake.HoldReads = True
+        Dim n As Long = Kit.Sink.Count
+        Request "project.readFile", "{""path"":""/Demo/Sources/Main.twin""}", 1
+        Request "project.settings", "{}", 2
+        Request "project.readFile", "{""path"":""/Demo/Nope.twin""}", 3
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Assert.Strict.AreEqual 3, Kit.ProjectFake.Reads.Count
+        ' a read open does not keep an action waiting
+        Request "project.saveAll", "{}", 4
+        Assert.Strict.AreEqual "saveAll", Kit.ProjectFake.TakeLog()
+        Dim op As IaOperation = Kit.ProjectFake.Reads(3)
+        op.NotFound
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "id")
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Assert.Strict.AreEqual "{""path"":""/Demo/Nope.twin""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+        Set op = Kit.ProjectFake.Reads(2)
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""settings"":{""project.name"":""Demo""}}}", Kit.Sink.LastLine
+        Set op = Kit.ProjectFake.Reads(1)
+        op.Text = "late"
+        op.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""text"":""late""}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_ALateAnswerAfterTheTimeoutWritesNothing()
+        Kit.BeginProject
+        Kit.ProjectFake.HoldReads = True
+        Request "project.readFile", "{""path"":""/Demo/Sources/Main.twin"",""timeout"":500}", 1
+        Request "project.readFile", "{""path"":""/Demo/Nope.twin"",""timeout"":500}", 2
+        Later 500
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Dim op As IaOperation = Kit.ProjectFake.Reads(1)
+        Assert.Strict.IsTrue op.TimedOut
+        op.Text = "late"
+        op.Complete
+        Set op = Kit.ProjectFake.Reads(2)
+        op.NotFound
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Reads_ABackendCanFailThem()
+        Kit.BeginProject
+        Kit.ProjectFake.HoldReads = True
+        Request "project.settings"
+        Dim op As IaOperation = Kit.ProjectFake.Reads(1)
+        op.Fail IaWire.ErrNoProject, "the project closed"
+        Assert.Strict.AreEqual "noProject", Kit.LastCode()
+    End Sub
+
+    [TestCase]
     Public Sub NoProject_ForWhatNeedsOne()
         Kit.BeginProject
         Kit.ProjectFake.St.Path = ""

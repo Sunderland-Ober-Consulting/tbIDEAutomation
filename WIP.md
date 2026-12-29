@@ -221,7 +221,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`jobs/tblaunch.job.json`** runs the conformance suite against an installed tblaunch's
   `ide`, 32-bit and 64-bit (`tblaunch.exe`, `tblaunch64.exe`), with tblaunch's args template;
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
-  `suite` narrows it as the conformance job's does.
+  `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
+  Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
 - **`jobs/port.job.json`** runs `port/selftest.test.mjs` against the stand-in on win32 and win64.
   **`jobs/port-tblaunch.job.json`** runs it against an installed tblaunch (parameter `tblaunch`),
   and then `port/compare.mjs` on both arches, against the twinBASIC.exe the documentation's

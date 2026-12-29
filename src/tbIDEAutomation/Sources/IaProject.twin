@@ -23,6 +23,11 @@
 ' on disk), or fails with a code of SPEC.md section 2.1. The library answers noProject itself
 ' for those that need a project, before the backend sees them.
 '
+' Two reads get an IaOperation too, project.settings and project.readFile, since an IDE may hold
+' what they give in another process and have it only after the call has returned. A backend that
+' has it at once completes the operation within the call. Reads run at any time, so several of
+' these operations can be open at once, and may finish in any order.
+'
 ' The explorer's actions change what the explorer shows, as the layout's do (IaLayout.twin): the
 ' library applies the change through the model, and answers once it shows in explorer.get (the
 ' row expanded or collapsed, the rows selected, the row drawn, the mode or the filter in place)
@@ -42,7 +47,8 @@
 Class IaOperation
     ' project.new: the new project's path.
     Public Path As String
-    ' language.hover: the markdown, when HasText.
+    ' language.hover: the markdown, when HasText. project.readFile: the file's text, when SetData was
+    ' not called.
     Public Text As String
     Public HasText As Boolean
     ' project.export: the files written; language.signatureHelp: the signatures. As strings.
@@ -62,7 +68,7 @@ Class IaOperation
     Public Pid As Long
     ' debugger.evaluate: what it answers, which the library makes and the backend fills.
     Public Evaluation As IaEvaluation
-    ' web.devtools: the browser's result, an object; Nothing is {}.
+    ' web.devtools: the browser's result, an object; Nothing is {}. project.settings: the Settings.
     Public Result As IaValue
     ' console.execute: whether the run has paused rather than ended, and the reason
     ' debugger.stopped gives for the pause (SPEC.md 5.11).
@@ -72,11 +78,39 @@ Class IaOperation
     Private mOwner As IaOperationOwner
     Private mCall As IaCall
     Private mDone As Boolean
+    ' project.readFile: the bytes given by SetData, in base64.
+    Private mHasData As Boolean
+    Private mData As String
+    ' What NotFound answers: the request's member that names the thing, its value, and the message.
+    Private mNamesKey As String
+    Private mNamesValue As String
+    Private mNamesMessage As String
 
     Friend Sub Init(ByVal owner As IaOperationOwner, ByVal c As IaCall)
         Set mOwner = owner
         Set mCall = c
     End Sub
+
+    ' The request names a thing that the backend may not have.
+    Friend Sub Names(ByVal key As String, ByVal value As String, ByVal message As String)
+        mNamesKey = key
+        mNamesValue = value
+        mNamesMessage = message
+    End Sub
+
+    ' project.readFile: the file is not text; its bytes, data(0 To count - 1), which are copied.
+    Public Sub SetData(ByRef data() As Byte, ByVal count As Long)
+        mHasData = True
+        mData = IaBase64.Encode(data, count)
+    End Sub
+
+    Friend Property Get HasData() As Boolean
+        Return mHasData
+    End Property
+
+    Friend Property Get DataBase64() As String
+        Return mData
+    End Property
 
     ' The request's method.
     Public Property Get Method() As String
@@ -106,6 +140,15 @@ Class IaOperation
         Ends
         Set mOwner = Nothing
         If Not mCall.Finished Then mCall.Fail code, message, data
+    End Sub
+
+    ' There is no such thing as the request names: noSuchElement, which the library writes. Only for
+    ' an operation whose model's method says so (project.readFile).
+    Public Sub NotFound()
+        If Len(mNamesKey) = 0 Then Err.Raise 5, "IaOperation", mCall.Method & " names nothing that NotFound can answer for"
+        Ends
+        Set mOwner = Nothing
+        If Not mCall.Finished Then IaParams.NotFound mCall, mNamesKey, IaJson.NewString(mNamesValue), mNamesMessage
     End Sub
 
     Private Sub Ends()
@@ -387,9 +430,11 @@ Class IaProjectModel
     Public Function State() As IaProjectState
     End Function
 
-    ' The project's Settings as JSON, an object. Called only while a project is open.
-    Public Function Settings() As IaValue
-    End Function
+    ' The project's Settings as JSON, an object, in op.Result; then op.Complete, within the call or
+    ' later. Called only while a project is open; when it closes before the answer, the backend
+    ' fails op with noProject.
+    Public Sub Settings(ByVal op As IaOperation)
+    End Sub
 
     ' The files and folders of the project as IaProjectFile, under folder (the IDE's own path),
     ' or all of them for "". Nothing when there is no such folder. Called only while a project
@@ -397,12 +442,12 @@ Class IaProjectModel
     Public Function Files(ByVal folder As String) As Collection
     End Function
 
-    ' A file of the project as the IDE holds it, saved or not: its text, or its bytes, binary
-    ' true, in data(0 To count - 1). False when the project has no such file. Called only while
-    ' a project is open.
-    Public Function ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
-            ByRef data() As Byte, ByRef count As Long) As Boolean
-    End Function
+    ' A file of the project as the IDE holds it, saved or not: its text in op.Text, or its bytes
+    ' by op.SetData; then op.Complete, within the call or later. op.NotFound when the project has no
+    ' such file. Called only while a project is open; when it closes before the answer, the backend
+    ' fails op with noProject.
+    Public Sub ReadFile(ByVal path As String, ByVal op As IaOperation)
+    End Sub
 
     ' The actions. Each completes op once the action has ended as SPEC.md section 5.7 says, or
     ' fails it with a code of section 2.1. The library has checked the params, and that a
@@ -603,9 +648,7 @@ Class IaProjects
                 c.Respond mModel.State().ToJson(mServer.Version("project.get"))
             Case "project.settings"
                 If Not NeedsProject(c) Then Exit Sub
-                Set r = IaJson.NewObject()
-                r.SetMember "settings", mModel.Settings()
-                c.Respond r
+                mModel.Settings NewOp(c)
             Case "project.files"
                 Dim folder As String
                 If Not IaParams.ReadString(c, pr, "folder", "folder", False, False, folder) Then Exit Sub
@@ -626,20 +669,9 @@ Class IaProjects
             Case "project.readFile"
                 If Not IaParams.ReadString(c, pr, "path", "path", True, True, s) Then Exit Sub
                 If Not NeedsProject(c) Then Exit Sub
-                Dim text As String
-                Dim data() As Byte
-                Dim count As Long
-                If Not mModel.ReadFile(s, text, b, data, count) Then
-                    IaParams.NotFound c, "path", IaJson.NewString(s), "the project has no file " & s
-                    Exit Sub
-                End If
-                Set r = IaJson.NewObject()
-                If b Then
-                    r.SetMember "data", IaJson.NewString(IaBase64.Encode(data, count))
-                Else
-                    r.SetMember "text", IaJson.NewString(text)
-                End If
-                c.Respond r
+                Dim readOp As IaOperation = NewOp(c)
+                readOp.Names "path", s, "the project has no file " & s
+                mModel.ReadFile s, readOp
             Case "project.setSettings"
                 Dim settings As IaValue
                 If Not IaParams.ReadObject(c, pr, "settings", "settings", True, settings) Then Exit Sub
@@ -821,6 +853,14 @@ Class IaProjects
         If c.Finished Then Exit Sub
         Dim r As IaValue = IaJson.NewObject()
         Select Case c.Method
+            Case "project.settings"
+                r.SetMember "settings", IIf(op.Result Is Nothing, IaJson.NewObject(), op.Result)
+            Case "project.readFile"
+                If op.HasData Then
+                    r.SetMember "data", IaJson.NewString(op.DataBase64)
+                Else
+                    r.SetMember "text", IaJson.NewString(op.Text)
+                End If
             Case "project.new"
                 r.SetMember "path", IaJson.NewString(op.Path)
             Case "project.export"

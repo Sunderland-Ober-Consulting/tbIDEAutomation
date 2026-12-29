@@ -70,6 +70,18 @@ async function settled(c, from) {
 
 const sum = (counts) => counts.errors + counts.warnings + counts.infos + counts.hints;
 
+// How many of the rows that `counts` counts problems.get gives under `filters` (SPEC.md 5.9).
+const shown = (counts, filters) => counts.errors + counts.warnings + (filters.infos ? counts.infos : 0) + (filters.hints ? counts.hints : 0);
+
+// Shows hints and infos where the IDE serves it: SPEC.md names no default, and an IDE may start with
+// either hidden.
+async function showAll(c) {
+  if (lacks(run.hello, "problems.setFilters").length) return;
+  const r = await c.request("problems.setFilters", { hints: true, infos: true }, { timeout: 30000 });
+  assert.deepEqual(r.result, {}, JSON.stringify(r));
+  assert.deepEqual((await c.request("problems.get", {})).result.filters, { hints: true, infos: true });
+}
+
 // Replaces line 3 of Main.twin (the body of Sub Hello) with `text`; answers the version before.
 async function replaceLine3(c, text) {
   const before = (await c.request("editor.text", { file: main })).result;
@@ -114,9 +126,10 @@ test("compiler.get answers its shape, and the compiler is idle once the project 
 test("problems.get has counts equal to the rows, and the seq of the last compile", async (t) => {
   if (skipUnless(t, "problems.get")) return;
   const { c } = run;
+  await showAll(c);
   const p = (await c.request("problems.get", {})).result;
-  assert.deepEqual(p.filters, { hints: true, infos: true }, JSON.stringify(p));
-  assert.equal(p.rows.length, sum(p.counts), JSON.stringify(p));
+  for (const k of ["hints", "infos"]) assert.equal(typeof p.filters?.[k], "boolean", JSON.stringify(p));
+  assert.equal(p.rows.length, shown(p.counts, p.filters), JSON.stringify(p));
   const g = (await c.request("compiler.get", {})).result;
   assert.equal(p.seq, g.lastCompile.seq);
   assert.deepEqual(p.counts, g.lastCompile.counts);
@@ -140,7 +153,7 @@ test("an edit that calls an undefined procedure gives an error at its line, and 
   assert.ok(ended.params.files.includes(main), JSON.stringify(ended.params.files));
   let p = (await c.request("problems.get", {})).result;
   assert.ok(errorAt3(p.rows), JSON.stringify(p));
-  assert.equal(p.rows.length, sum(p.counts));
+  assert.equal(p.rows.length, shown(p.counts, p.filters));
   assert.ok(p.counts.errors >= 1);
   from = c.log.length;
   await undo(c, before);
@@ -153,6 +166,7 @@ test("an edit that calls an undefined procedure gives an error at its line, and 
 test("problems.setFilters hides hints and infos from the rows, not from the counts", async (t) => {
   if (skipUnless(t, "problems.get", "problems.setFilters", "editor.text", "editor.replace", "editor.undoTo", "editor.open")) return;
   const { c } = run;
+  await showAll(c);
   const from = c.log.length;
   const before = await replaceLine3(c, "        Dim untyped");
   await settled(c, from);

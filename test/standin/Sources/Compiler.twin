@@ -13,7 +13,8 @@
 '
 ' The target "nocompile" is Safe Mode: the stand-in compiles nothing, compiler.get says
 ' "safeMode", the compiler condition never holds, and compiler.restart is compilerDown. Its
-' services badge is always operational, and it has no licence and no add-ins.
+' services badge is always operational, and it has no licence and no add-ins. The problems start with
+' hints and infos hidden, as twinBASIC's panel does for a project with no saved state.
 
 [COMCreatable(False)]
 Class StandinCompiler
@@ -54,8 +55,6 @@ Class StandinCompiler
         #Else
             mTarget = "win32"
         #End If
-        mHints = True
-        mInfos = True
     End Sub
 
     Public Property Get Target() As String

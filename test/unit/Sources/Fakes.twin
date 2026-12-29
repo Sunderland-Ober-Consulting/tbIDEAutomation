@@ -1297,6 +1297,9 @@ Class FakeProject
     Implements IaProjectModel
     Implements IaEditorModel
 
+    ' project.settings and project.readFile keep their operations in Reads, for the case to finish.
+    Public HoldReads As Boolean
+    Public Reads As New Collection
     Public Inner As New FakeBackend
     Public St As New IaProjectState
     Public Log As New Collection
@@ -1463,9 +1466,10 @@ Class FakeProject
         Return St
     End Function
 
-    Private Function IaProjectModel_Settings() As IaValue
-        Return IaJson.Parse("{""project.name"":""Demo""}")
-    End Function
+    Private Sub IaProjectModel_Settings(ByVal op As IaOperation)
+        Set op.Result = IaJson.Parse("{""project.name"":""Demo""}")
+        If HoldReads Then Reads.Add op Else op.Complete
+    End Sub
 
     Private Function IaProjectModel_Files(ByVal folder As String) As Collection
         Dim c As New Collection
@@ -1488,23 +1492,25 @@ Class FakeProject
         Return c
     End Function
 
-    Private Function IaProjectModel_ReadFile(ByVal path As String, ByRef text As String, ByRef binary As Boolean, _
-            ByRef data() As Byte, ByRef count As Long) As Boolean
+    Private Sub IaProjectModel_ReadFile(ByVal path As String, ByVal op As IaOperation)
+        If HoldReads Then
+            Reads.Add op
+            Exit Sub
+        End If
         Select Case path
             Case "/Demo/Sources/Main.twin"
-                text = Content
-                Return True
+                op.Text = Content
+                op.Complete
             Case "/Demo/Resources/icon.ico"
-                binary = True
-                ReDim data(0 To 2)
-                data(0) = 0
+                Dim data(0 To 2) As Byte
                 data(1) = 1
                 data(2) = 2
-                count = 3
-                Return True
+                op.SetData data, 3
+                op.Complete
+            Case Else
+                op.NotFound
         End Select
-        Return False
-    End Function
+    End Sub
 
     Private Sub IaProjectModel_SetSettings(ByVal settings As IaValue, ByVal op As IaOperation)
         Keep "settings " & IaJson.Serialize(settings), op
