@@ -87,7 +87,11 @@ to the page; none of that survives the move. This repository holds:
   `compile.ended`, and the crash events where the IDE lists them. Each `Problem` is written as the
   CDP code reads the problems panel's row (`rowText`: the code before the message, whitespace
   collapsed). `compare.mjs` builds batches of the sweep's own probes both ways and reports where
-  the answers differ; `selftest.test.mjs` checks the port against one IDE.
+  the answers differ; `selftest.test.mjs` checks the port against one IDE. It builds too
+  (`build`, `llvm`), which is all `tbbuild` and `probe_build_twice` need besides:
+  `over-protocol.mjs` runs either of them, unchanged, with this `compileProject` in place of
+  `tb-build.mjs`'s, and `compare-tools.mjs` runs each both ways and reports where they differ. A
+  session, a kept or shown IDE and a run's capture (`captureRun`, for `tbrun`) are not ported.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -233,6 +237,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   and then `port/compare.mjs` on both arches, against the twinBASIC.exe the documentation's
   `findIde` picks (parameter `ide` to name one) over `batches` batches (default 4); its reports go
   to `out/port/`, which git ignores. Run it by hand, as the tblaunch job is.
+  **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs` the same way (parameters `tblaunch`
+  and `ide`), its cases split over five units per arch. `ide` names the BETA whose compiler the
+  installed tblaunch runs (`installed.json`), since `findIde` picks the newest.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
   `tbbroker`, through tbLauncher's `experiments/webview-ide/run-tbide.mjs`: **`tblaunch ide`

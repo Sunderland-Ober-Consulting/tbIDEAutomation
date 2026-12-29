@@ -1,33 +1,39 @@
 // port/protocol-build.mjs against an IDE: the conformance fixture compiles clean (code 0), and the
 // fixture with a call of an undefined procedure on line 3 of Main.twin gives code 1, with an error
-// row at that line in the problems panel's form; and the compiler ended by test.killCompiler gives
-// code 4. PORT_EXE names the IDE, PORT_ARGS its arguments'
+// row at that line in the problems panel's form; the compiler ended by test.killCompiler gives
+// code 4; and with `build`, BuildDemo gives the file it built, an error stops it before the build
+// (code 1), and AfterBuildRefused gives code 5 with LLVM's refusal. PORT_EXE names the IDE, PORT_ARGS its arguments'
 // template as JSON (SPEC.md section 1's by default), PORT_ARCH the target (default win32).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileProject, rowText } from "./protocol-build.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = path.join(here, "..", "test", "conformance", "fixture", "ConformanceDemo");
+const fixtures = path.join(here, "..", "test", "conformance", "fixture");
 if (!process.env.PORT_EXE) throw new Error("PORT_EXE must name the IDE");
 const ide = { exe: process.env.PORT_EXE, ...(process.env.PORT_ARGS ? { args: JSON.parse(process.env.PORT_ARGS) } : {}) };
 const arch = process.env.PORT_ARCH ?? "win32";
 
-function stage(edit) {
+function stage(edit, name = "ConformanceDemo") {
   const parent = mkdtempSync(path.join(tmpdir(), "tbia-port-project-"));
-  const dir = path.join(parent, "ConformanceDemo");
-  cpSync(fixture, dir, { recursive: true });
+  const dir = path.join(parent, name);
+  cpSync(path.join(fixtures, name), dir, { recursive: true });
   if (edit) {
     const main = path.join(dir, "Sources", "Main.twin");
     const lines = readFileSync(main, "utf8").split(/\r?\n/);
     lines[2] = edit;
     writeFileSync(main, lines.join("\r\n"));
   }
+  // The build goes beside the project: an IDE can open a copy in its profile, which goes with it.
+  const settings = path.join(dir, "Settings");
+  const out = JSON.stringify(path.join(parent, "out", "${ProjectName}_${Architecture}.${FileExtension}"));
+  writeFileSync(settings, readFileSync(settings, "utf8").replace(/("project\.buildPath": )"[^"]*"/, (_, k) => k + out));
+  mkdirSync(path.join(parent, "out"));
   return { dir, remove: () => rmSync(parent, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }) };
 }
 
@@ -95,6 +101,45 @@ test("the compiler ended by test.killCompiler: code 4, the crash reported", asyn
     assert.equal(r.code, 4, JSON.stringify(r));
     assert.match(r.message, /the compiler crashed|Safe Mode/);
     console.log(`# killed the compiler ${killed}: ${r.message.replace(/\n/g, " | ")}`);
+  } finally {
+    s.remove();
+  }
+});
+
+test("build: code 0, the file built and the build's log", async () => {
+  const s = stage(null, "BuildDemo");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, build: true });
+    assert.equal(r.code, 0, JSON.stringify(r));
+    assert.ok(r.built && existsSync(r.built), `built: ${r.built}`);
+    assert.ok(r.buildLog.length > 0, JSON.stringify(r));
+  } finally {
+    s.remove();
+  }
+});
+
+test("build of a project with an error: code 1, and no build", async () => {
+  const s = stage("        Call ZzNoSuchProcedure", "BuildDemo");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, build: true });
+    assert.equal(r.code, 1, JSON.stringify(r));
+    assert.equal(r.built, null);
+    assert.deepEqual(r.buildLog, []);
+  } finally {
+    s.remove();
+  }
+});
+
+test("build refused by LLVM when its [RunAfterBuild] procedure starts: code 5, the refusal", async (t) => {
+  const s = stage(null, "AfterBuildRefused");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, build: true });
+    // a later LLVM may take the statement, as afterbuild.test.mjs says
+    if (r.code === 0) return void t.skip("this compiler does not refuse AfterBuildRefused");
+    assert.equal(r.code, 5, JSON.stringify(r));
+    assert.notEqual(r.message, "");
+    assert.ok(r.buildLog.includes(r.message), JSON.stringify(r));
+    assert.equal(r.built, null);
   } finally {
     s.remove();
   }

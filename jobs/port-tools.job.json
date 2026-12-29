@@ -1,0 +1,265 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "port-tools",
+  "version": "0.10",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "ide": ""
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/port-tools",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {
+      "name": "exe-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "compile,build,llvm",
+        "--out",
+        "out\\port\\tools-exe-win32.json"
+      ]
+    },
+    {
+      "name": "kinds-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "error,dll,package",
+        "--out",
+        "out\\port\\tools-kinds-win32.json"
+      ]
+    },
+    {
+      "name": "after-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "prints,silent",
+        "--out",
+        "out\\port\\tools-after-win32.json"
+      ]
+    },
+    {
+      "name": "stops-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "stops,refused",
+        "--out",
+        "out\\port\\tools-stops-win32.json"
+      ]
+    },
+    {
+      "name": "twice-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "twice",
+        "--out",
+        "out\\port\\tools-twice-win32.json"
+      ]
+    },
+    {
+      "name": "exe-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "compile,build,llvm",
+        "--out",
+        "out\\port\\tools-exe-win64.json"
+      ]
+    },
+    {
+      "name": "kinds-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "error,dll,package",
+        "--out",
+        "out\\port\\tools-kinds-win64.json"
+      ]
+    },
+    {
+      "name": "after-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "prints,silent",
+        "--out",
+        "out\\port\\tools-after-win64.json"
+      ]
+    },
+    {
+      "name": "stops-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "stops,refused",
+        "--out",
+        "out\\port\\tools-stops-win64.json"
+      ]
+    },
+    {
+      "name": "twice-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "twice",
+        "--out",
+        "out\\port\\tools-twice-win64.json"
+      ]
+    }
+  ]
+}

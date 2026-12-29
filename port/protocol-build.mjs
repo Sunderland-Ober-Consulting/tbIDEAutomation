@@ -25,12 +25,28 @@
 //     code reads from the problems panel and the status bar;
 //   * compiler.crashed and compiler.safeMode, when the IDE lists them, are code 4, with the
 //     crashes' files as crashFiles;
+//   * with `llvm`, compiler.get's licence, which refuses a Community or Personal one in
+//     llvmLicence's words;
+//   * with `build`, after a compile with no errors: wait.idle for the licence and the UI, which is
+//     what pressBuild polls for, then build.start and the build.ended that follows. Its `ok`,
+//     `output`, `refusal` and `log` are what buildProject works out from the console's lines, a
+//     [RunAfterBuild] procedure's refusal by LLVM included (section 5.10);
 //   * quit, and the IDE ended by its pid if it has not gone within END_MS.
 //
 // Codes are tbbuild's: 0 clean, 1 errors, 2 the IDE could not be started or does not serve what
 // this needs, 3 the project never opened or the compile did not end within the limit, 4 the
-// project crashes the compiler. Build and run (codes 5, `build`, `run`) are not ported: the sweep
-// uses neither.
+// project crashes the compiler, 5 the build failed after a clean compile: a refusal, a failure, the
+// build's limit, or a compiler that crashed while building.
+//
+// Two differences from buildProject. `buildLog` holds the build's own lines, so none that a
+// [RunAfterBuild] procedure prints, and ends at the first refusal. And a procedure that prints nothing and never ends meets the
+// build's limit here (code 5), where buildProject takes the build as done after a quiet period.
+//
+// The project's build path has to be outside its own folder: tblaunch opens a folder, and a packed
+// project, from a copy in its profile, which goes when this returns, and ${SourcePath} is there.
+// tbbuild and probe_build_twice stage the project with a path of their own.
+//
+// The run of a procedure and its capture (`run`, captureRun) are not ported yet.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,10 +60,12 @@ const { connect } = await import(pathToFileURL(path.join(here, "..", "test", "co
 
 const docs = process.env.TB_DOCS;
 if (!docs) throw new Error("TB_DOCS must name the twinBASIC documentation repository's checkout");
-const { launchOnDesktop, killTree } = await import(pathToFileURL(path.join(docs, "scripts", "lib", "tb-ide.mjs")).href);
+const { BUILD_FAILED, launchOnDesktop, killTree } = await import(pathToFileURL(path.join(docs, "scripts", "lib", "tb-ide.mjs")).href);
 
 /** The names this needs the IDE to list in hello. */
 export const NEEDS = ["configure", "subscribe", "quit", "compiler.setTarget", "compile.ended"];
+/** The names `build` needs besides. */
+export const BUILD_NEEDS = ["build.start", "build.ended", "wait.idle"];
 /** The names used when the IDE lists them: an IDE whose compiler cannot crash (the stand-in) need not raise the crash events. */
 export const USES = ["compiler.crashed", "compiler.safeMode", "wait.idle", "compiler.get"];
 
@@ -62,6 +80,11 @@ const CRASH_SETTLE_MS = 1500;
 const RESTART_MS = 60000;
 // How long a wait.idle that ended at once on a stopped compiler waits for the crash event.
 const CRASH_WAIT_MS = 10000;
+const DEFAULT_BUILD_MS = 120000;
+// How long the licence and the UI are waited for before a build, as pressBuild waits, and how long
+// the licence's edition is, as llvmLicence waits.
+const PRESS_MS = 60000;
+const LICENCE_MS = 15000;
 
 const LABEL = { 1: "{ERROR}", 2: "{WARNING}", 3: "{INFO}", 4: "{HINT}" };
 
@@ -92,6 +115,49 @@ export function ideArgs(template, { pipe, profile, project }) {
 const projectName = (p) => path.basename(p, path.extname(p)).toLowerCase();
 const sameProject = (a, b) => projectName(a) === projectName(b);
 
+// Why the licence compiles no user code with LLVM, or null when it does: llvmLicence's answers.
+async function llvmRefusal(c) {
+  const until = Date.now() + LICENCE_MS;
+  for (;;) {
+    const edition = (await c.request("compiler.get", {})).result?.licence?.edition;
+    if (/^(?:COMMUNITY|PERSONAL) /i.test(edition ?? "")) {
+      return (
+        `this IDE has a ${edition.toLowerCase()} licence, which does not compile user code with LLVM, ` +
+        "so the run would measure the default compiler. An LLVM run needs a Professional or Ultimate licence."
+      );
+    }
+    if (edition) return null;
+    if (Date.now() >= until) return "the IDE never showed its licence, so an LLVM run could not be checked for one.";
+    await sleep(250);
+  }
+}
+
+// Builds the open project: {ok, file, message, log}, as buildProject answers. `crashed` settles at a
+// crash of the compiler.
+async function build(c, { timeout, crashed }) {
+  const failed = (message, log = []) => ({ ok: false, message, log });
+  const sub = await c.request("subscribe", { events: ["build.ended"] });
+  if (!sub.result) return failed(`subscribe: ${JSON.stringify(sub.error)}`);
+  const idle = await c.request("wait.idle", { for: ["licence", "unlocked"], timeout: PRESS_MS }, { timeout: PRESS_MS + 5000 });
+  if (!idle.result?.idle) return failed(`cannot build: not ready within ${PRESS_MS / 1000} s: ${JSON.stringify(idle.result ?? idle.error)}`);
+  const deadline = Date.now() + timeout;
+  const start = await c.request("build.start", {}, { timeout }).catch(() => null);
+  if (!start) return failed(`timeout: the build did not start within ${timeout / 1000} s`);
+  if (!start.result) return failed(`build.start: ${JSON.stringify(start.error)}`);
+  const ended = await Promise.race([
+    c.event("build.ended", { timeout: Math.max(0, deadline - Date.now()) }).catch(() => null),
+    crashed.then((m) => (m ? { crash: m } : new Promise(() => {}))),
+  ]);
+  if (!ended) return failed(`timeout: the build started and did not end within ${timeout / 1000} s`);
+  if (ended.crash) return failed("the compiler crashed while building");
+  const { ok, output } = ended.params;
+  // Trimmed, as linesSince trims the console's lines: LLVM's refusal ends in a line break.
+  const refusal = ended.params.refusal?.trim();
+  const log = ended.params.log.map((l) => l.trim());
+  if (ok) return { ok, file: output, log };
+  return failed((refusal || log.find((l) => BUILD_FAILED.test(l))) ?? log.at(-1) ?? "the build failed and its log is empty", log);
+}
+
 /**
  * @param {object} o
  * @param {string} o.project   the project: a folder as tblaunch unpacks one, or a packed .twinproj, as the IDE opens it
@@ -100,15 +166,20 @@ const sameProject = (a, b) => projectName(a) === projectName(b);
  * @param {string} [o.arch]    win32 or win64 (default win32)
  * @param {number} [o.timeout] ms for each compile: the opening one, from ready, and the one under
  *   the target, from the compiler's restart, which has RESTART_MS more
+ * @param {boolean} [o.build]  after a compile with no errors, build the project
+ * @param {boolean} [o.llvm]   refuse a licence that does not compile user code with LLVM; the
+ *   project's own settings are what ask for LLVM
+ * @param {number} [o.buildTimeout] ms for the build, from build.start to build.ended
  * @param {(c: object, caps: Set<string>) => Promise<void>} [o.onReady]  for tests: called once the
  *   project is open and its first compile has ended, before compiler.setTarget, with the client
  *   and the names hello listed; the self-test ends the compiler there with test.killCompiler to
  *   reach code 4
  * @returns {Promise<{code: number, message: string, rows: string[], counts: number[], crashFiles: string[],
- *   arch: string, idePid: number | null, opened: boolean, how: "protocol", problems: object[], exit: number | null}>}
+ *   arch: string, idePid: number | null, opened: boolean, how: "protocol", problems: object[], exit: number | null,
+ *   openedIn: string | null, built: string | null, buildLog: string[], dialogs: string[], kept: false}>}
  *   as compileProject's result; `problems` are the rows as the protocol gives them, and `exit` the IDE's exit code
  */
-export async function compileProject({ project, ide, slot = null, arch = "win32", timeout = DEFAULT_COMPILE_MS, onReady = null }) {
+export async function compileProject({ project, ide, slot = null, arch = "win32", timeout = DEFAULT_COMPILE_MS, build: wantBuild = false, llvm = false, buildTimeout = DEFAULT_BUILD_MS, onReady = null }) {
   const pipe = `tbia-port-${process.pid}-${randomBytes(4).toString("hex")}`;
   const profile = mkdtempSync(path.join(tmpdir(), "tbia-port-profile-"));
   const template = ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"];
@@ -116,6 +187,7 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
   let c = null;
   let opened = false;
   let exit = null;
+  let openedIn = null;
   const result = (code, fields = {}) => ({
     code,
     message: "",
@@ -127,6 +199,12 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
     opened,
     how: "protocol",
     problems: [],
+    openedIn,
+    built: null,
+    buildLog: [],
+    // Over CDP these are the page's own alert boxes; the protocol's dialog.* is not used here.
+    dialogs: [],
+    kept: false,
     ...fields,
     get exit() {
       return exit;
@@ -148,7 +226,7 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
     const hello = await c.event("hello", { timeout: READY_MS }).catch(() => null);
     if (!hello) return result(2, { message: "the IDE sent no hello" });
     const caps = new Set(hello.params.capabilities);
-    const missing = NEEDS.filter((n) => !caps.has(n));
+    const missing = [...NEEDS, ...(wantBuild ? BUILD_NEEDS : []), ...(llvm ? ["compiler.get"] : [])].filter((n) => !caps.has(n));
     if (missing.length) return result(2, { message: `the IDE does not serve ${missing.join(", ")}` });
 
     const configured = await c.request("configure", {}, { timeout: READY_MS });
@@ -160,7 +238,7 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
 
     // Everything below races the crash and Safe Mode events.
     const crashed = c.take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", {
-      timeout: READY_MS + 2 * timeout + RESTART_MS + 60000,
+      timeout: READY_MS + 2 * timeout + RESTART_MS + 60000 + (wantBuild ? PRESS_MS + buildTimeout : 0),
       what: "a crash",
     }).catch(() => null);
     const outcome = await Promise.race([
@@ -173,6 +251,7 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
         // The opening compile's event stays in the log for the rows below.
         const first = await c.event("compile.ended", { timeout }).catch(() => null);
         if (!first) return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
+        if (caps.has("compiler.get")) openedIn = (await c.request("compiler.get", {})).result?.arch ?? null;
         if (onReady) await onReady(c, caps);
         const limit = timeout + RESTART_MS;
         const switchTimedOut = `timeout: the compile of ${project} for ${arch} did not end within ${timeout / 1000} s of the compiler's restart`;
@@ -225,7 +304,16 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
     const rows = problems.map(rowText);
     if (counts.reduce((a, b) => a + b, 0) !== rows.length)
       return result(3, { message: `unsettled: ${rows.length} rows against ${counts.join("/")} in the counts` });
-    return result(counts[0] > 0 ? 1 : 0, { rows, counts, problems });
+    const found = { rows, counts, problems };
+    if (llvm) {
+      const refusal = await llvmRefusal(c);
+      if (refusal) return result(2, { ...found, message: refusal });
+    }
+    if (counts[0] > 0) return result(1, found);
+    if (!wantBuild) return result(0, found);
+    const b = await build(c, { timeout: buildTimeout, crashed });
+    if (!b.ok) return result(5, { ...found, message: b.message, buildLog: b.log });
+    return result(0, { ...found, built: b.file, buildLog: b.log });
   } finally {
     if (c && !c.closed) {
       await c.request("quit", { code: 0 }, { timeout: 5000 }).catch(() => null);
