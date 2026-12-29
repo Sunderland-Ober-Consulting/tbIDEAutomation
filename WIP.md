@@ -177,7 +177,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   read-only from here: a change to tblaunch is `tbLauncher-10`'s, and moving the pin is a commit
   here on the owner's word.
 - **PicoLanes is a submodule at `ext/PicoLanes`**, from its GitHub origin, pinned at its release
-  tag `spec-0.31.0`. As with tbLauncher, the pin is a tag the owner names, the submodule is
+  tag `spec-0.31.1`. As with tbLauncher, the pin is a tag the owner names, the submodule is
   read-only from here, and moving the pin is a commit here on the owner's word. The Lanes session
   says when a release is out; every project moves to it together, because jobs that declare a
   shared service at two versions take turns instead of sharing it.
