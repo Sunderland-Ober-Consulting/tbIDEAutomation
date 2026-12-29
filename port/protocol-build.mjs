@@ -46,7 +46,11 @@
 // project, from a copy in its profile, which goes when this returns, and ${SourcePath} is there.
 // tbbuild and probe_build_twice stage the project with a path of their own.
 //
-// The run of a procedure and its capture (`run`, captureRun) are not ported yet.
+// With `run`, the project is built and its [RunAfterBuild] procedure's output captured, by
+// port/protocol-run.mjs's captureRun, and judged as the CDP compileProject judges it.
+//
+// The steps are functions of their own (openIde, firstCompile, compileFor, licenceOf, endIde), since
+// tbrun takes them one at a time (port/tb-run-shim.mjs).
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,17 +64,20 @@ const { connect } = await import(pathToFileURL(path.join(here, "..", "test", "co
 
 const docs = process.env.TB_DOCS;
 if (!docs) throw new Error("TB_DOCS must name the twinBASIC documentation repository's checkout");
-const { BUILD_FAILED, launchOnDesktop, killTree } = await import(pathToFileURL(path.join(docs, "scripts", "lib", "tb-ide.mjs")).href);
+const lib = (name) => import(pathToFileURL(path.join(docs, "scripts", "lib", name)).href);
+const { BUILD_FAILED, launchOnDesktop, killTree, waitForExit } = await lib("tb-ide.mjs");
+const { buildTimeoutMessage, checkCapture } = await lib("tb-run.mjs");
+const { BUILD_NEEDS, RUN_NEEDS, captureRun, pressBuild } = await import("./protocol-run.mjs");
 
 /** The names this needs the IDE to list in hello. */
 export const NEEDS = ["configure", "subscribe", "quit", "compiler.setTarget", "compile.ended"];
-/** The names `build` needs besides. */
-export const BUILD_NEEDS = ["build.start", "build.ended", "wait.idle"];
 /** The names used when the IDE lists them: an IDE whose compiler cannot crash (the stand-in) need not raise the crash events. */
 export const USES = ["compiler.crashed", "compiler.safeMode", "wait.idle", "compiler.get"];
 
 const READY_MS = 60000;
 const END_MS = 30000;
+// The same for a tool that blocks while it waits: shutdownIde's limit.
+const END_SYNC_MS = 5000;
 const DEFAULT_COMPILE_MS = 120000;
 // After a crash, how long to collect further crashes and Safe Mode before answering: the CDP code
 // waits for the crash record to name its file; here each crashed event names its own.
@@ -80,10 +87,10 @@ const CRASH_SETTLE_MS = 1500;
 const RESTART_MS = 60000;
 // How long a wait.idle that ended at once on a stopped compiler waits for the crash event.
 const CRASH_WAIT_MS = 10000;
+// Longer than any run: the crash events are watched for until the pipe closes.
+const WATCH_MS = 24 * 3600 * 1000;
 const DEFAULT_BUILD_MS = 120000;
-// How long the licence and the UI are waited for before a build, as pressBuild waits, and how long
-// the licence's edition is, as llvmLicence waits.
-const PRESS_MS = 60000;
+// How long the licence's edition is waited for, as llvmLicence waits.
 const LICENCE_MS = 15000;
 
 const LABEL = { 1: "{ERROR}", 2: "{WARNING}", 3: "{INFO}", 4: "{HINT}" };
@@ -115,19 +122,22 @@ export function ideArgs(template, { pipe, profile, project }) {
 const projectName = (p) => path.basename(p, path.extname(p)).toLowerCase();
 const sameProject = (a, b) => projectName(a) === projectName(b);
 
-// Why the licence compiles no user code with LLVM, or null when it does: llvmLicence's answers.
-async function llvmRefusal(c) {
+/** The licence, and why it compiles no user code with LLVM (null when it does): llvmLicence's answer. */
+export async function licenceOf({ c }) {
   const until = Date.now() + LICENCE_MS;
   for (;;) {
-    const edition = (await c.request("compiler.get", {})).result?.licence?.edition;
-    if (/^(?:COMMUNITY|PERSONAL) /i.test(edition ?? "")) {
-      return (
-        `this IDE has a ${edition.toLowerCase()} licence, which does not compile user code with LLVM, ` +
-        "so the run would measure the default compiler. An LLVM run needs a Professional or Ultimate licence."
-      );
+    const licence = (await c.request("compiler.get", {})).result?.licence?.edition;
+    if (/^(?:COMMUNITY|PERSONAL) /i.test(licence ?? "")) {
+      return {
+        licence,
+        refusal:
+          `this IDE has a ${licence.toLowerCase()} licence, which does not compile user code with LLVM, ` +
+          "so the run would measure the default compiler. An LLVM run needs a Professional or Ultimate licence.",
+      };
     }
-    if (edition) return null;
-    if (Date.now() >= until) return "the IDE never showed its licence, so an LLVM run could not be checked for one.";
+    if (licence) return { licence, refusal: null };
+    if (Date.now() >= until)
+      return { licence: null, refusal: "the IDE never showed its licence, so an LLVM run could not be checked for one." };
     await sleep(250);
   }
 }
@@ -138,12 +148,13 @@ async function build(c, { timeout, crashed }) {
   const failed = (message, log = []) => ({ ok: false, message, log });
   const sub = await c.request("subscribe", { events: ["build.ended"] });
   if (!sub.result) return failed(`subscribe: ${JSON.stringify(sub.error)}`);
-  const idle = await c.request("wait.idle", { for: ["licence", "unlocked"], timeout: PRESS_MS }, { timeout: PRESS_MS + 5000 });
-  if (!idle.result?.idle) return failed(`cannot build: not ready within ${PRESS_MS / 1000} s: ${JSON.stringify(idle.result ?? idle.error)}`);
-  const deadline = Date.now() + timeout;
-  const start = await c.request("build.start", {}, { timeout }).catch(() => null);
-  if (!start) return failed(`timeout: the build did not start within ${timeout / 1000} s`);
-  if (!start.result) return failed(`build.start: ${JSON.stringify(start.error)}`);
+  let deadline;
+  try {
+    await pressBuild(c, timeout);
+    deadline = Date.now() + timeout;
+  } catch (e) {
+    return failed(e.message);
+  }
   const ended = await Promise.race([
     c.event("build.ended", { timeout: Math.max(0, deadline - Date.now()) }).catch(() => null),
     crashed.then((m) => (m ? { crash: m } : new Promise(() => {}))),
@@ -158,6 +169,177 @@ async function build(c, { timeout, crashed }) {
   return failed((refusal || log.find((l) => BUILD_FAILED.test(l))) ?? log.at(-1) ?? "the build failed and its log is empty", log);
 }
 
+// The first crash or Safe Mode event, in place of `work`'s answer when it comes first: code 4.
+async function unlessCrashed(ide, work) {
+  const { c } = ide;
+  const outcome = await Promise.race([ide.crashed.then((m) => (m ? { crash: m } : new Promise(() => {}))), work()]);
+  if (!outcome.crash) return outcome;
+  await sleep(CRASH_SETTLE_MS);
+  const crashes = c.log.filter((m) => m.event === "compiler.crashed");
+  const files = crashes.map((m) => m.params.file).filter(Boolean);
+  const safe = c.log.some((m) => m.event === "compiler.safeMode");
+  return {
+    code: 4,
+    message:
+      (safe
+        ? "the compiler crashed in a loop and the IDE fell into Safe Mode -- this project takes it down"
+        : `the compiler crashed ${crashes.length}x -- this project takes it down`) + (files.length ? `\nlast parsing: ${files.join(", ")}` : ""),
+    crashFiles: [...new Set(files)],
+  };
+}
+
+/**
+ * Start the IDE on a project and connect to it: hello, configure and the compile and crash events'
+ * subscription, before `ready` comes. Throws, the IDE ended, when it could not be started or does not
+ * list a name of `needs`.
+ * @param {object} o
+ * @param {string} o.project
+ * @param {{exe: string, args?: string[]}} o.ide
+ * @param {object} [o.slot]
+ * @param {string[]} [o.needs]
+ * @returns {Promise<{c: object, caps: Set<string>, run: object, pid: number, profile: string, crashed: Promise<object | null>}>}
+ */
+export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
+  const pipe = `tbia-port-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const opened = { c: null, caps: null, run: null, pid: null, profile: mkdtempSync(path.join(tmpdir(), "tbia-port-profile-")), crashed: null };
+  try {
+    try {
+      opened.run = await launchOnDesktop({
+        exe: ide.exe,
+        args: ideArgs(ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"], { pipe, profile: opened.profile, project: path.resolve(project) }),
+        desktop: slot?.desktop,
+        tag: "tbia-port",
+        dialogs: "close",
+      });
+      opened.pid = opened.run.pid;
+      opened.c = await connect(pipe);
+    } catch (e) {
+      throw new Error(`the IDE could not be started: ${e.message}`);
+    }
+    const { c } = opened;
+    const hello = await c.event("hello", { timeout: READY_MS }).catch(() => null);
+    if (!hello) throw new Error("the IDE sent no hello");
+    opened.caps = new Set(hello.params.capabilities);
+    const missing = needs.filter((n) => !opened.caps.has(n));
+    if (missing.length) throw new Error(`the IDE does not serve ${missing.join(", ")}`);
+    const configured = await c.request("configure", {}, { timeout: READY_MS });
+    if (!configured.result) throw new Error(`configure: ${JSON.stringify(configured.error)}`);
+    const sub = await c.request("subscribe", {
+      events: ["compile.ended", ...["compiler.crashed", "compiler.safeMode"].filter((n) => opened.caps.has(n))],
+    });
+    if (!sub.result) throw new Error(`subscribe: ${JSON.stringify(sub.error)}`);
+    opened.crashed = c
+      .take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", { timeout: WATCH_MS, what: "a crash" })
+      .catch(() => null);
+    return opened;
+  } catch (e) {
+    await endIde(opened);
+    throw e;
+  }
+}
+
+/** End the IDE: quit, then by its pid if it has not gone within END_MS. Its exit code, or null. */
+export async function endIde({ c, run, profile }) {
+  let exit = null;
+  if (c && !c.closed) {
+    await c.request("quit", { code: 0 }, { timeout: 5000 }).catch(() => null);
+    c.close();
+  }
+  if (run) {
+    exit = await Promise.race([run.exited, sleep(END_MS).then(() => null)]);
+    if (exit === null) killTree(run.pid);
+    await Promise.race([run.finished.catch(() => null), sleep(10000)]);
+  }
+  removeProfile(profile);
+  return exit;
+}
+
+/** endIde without the event loop, for a tool that ends in process.exit (shutdownIde's counterpart). */
+export function endIdeSync({ c, run, profile }) {
+  if (c && !c.closed) c.send({ id: "quit", method: "quit", params: { code: 0 } });
+  if (run) {
+    if (!waitForExit(run.pid, END_SYNC_MS)) killTree(run.pid);
+    run.launcher.kill();
+    waitForExit(run.pid, END_SYNC_MS);
+  }
+  removeProfile(profile);
+}
+
+function removeProfile(profile) {
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch {
+    // left in the temp folder
+  }
+}
+
+/**
+ * Wait for the project to open and for the compile it opened with to end.
+ * @returns {Promise<{code?: number, message?: string, crashFiles?: string[], opened: boolean, openedIn: string | null}>}
+ *   `code` is there when it did not
+ */
+export async function firstCompile(ide, { project, timeout = DEFAULT_COMPILE_MS }) {
+  const { c, caps } = ide;
+  const at = { opened: false, openedIn: null };
+  const failed = await unlessCrashed(ide, async () => {
+    const ready = await c.event("ready", { timeout: READY_MS }).catch(() => null);
+    if (!ready) return { code: 3, message: `the IDE never reported ${project} as open within ${READY_MS / 1000} s` };
+    at.opened = !!ready.params.project && sameProject(ready.params.project, project);
+    if (!at.opened) return { code: 3, message: `the IDE opened ${ready.params.project ?? "no project"}, not ${project}` };
+    // The opening compile's event stays in the log for compileFor's rows.
+    const first = await c.event("compile.ended", { timeout }).catch(() => null);
+    if (!first) return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
+    if (caps.has("compiler.get")) at.openedIn = (await c.request("compiler.get", {})).result?.arch ?? null;
+    return {};
+  });
+  return { ...at, ...failed };
+}
+
+/**
+ * Compile the open project for `arch`.
+ * @returns {Promise<{code?: number, message?: string, crashFiles?: string[], rows?: string[], counts?: number[], problems?: object[]}>}
+ *   the compile's rows and counts, or `code` when it gave none
+ */
+export async function compileFor(ide, { project, arch, timeout = DEFAULT_COMPILE_MS }) {
+  const { c, caps } = ide;
+  return unlessCrashed(ide, async () => {
+    const limit = timeout + RESTART_MS;
+    const switchTimedOut = `timeout: the compile of ${project} for ${arch} did not end within ${timeout / 1000} s of the compiler's restart`;
+    const t = await c.request("compiler.setTarget", { target: arch, timeout: limit }, { timeout: limit + 5000 }).catch(() => null);
+    if (!t) return { code: 3, message: switchTimedOut };
+    if (!t.result) {
+      if (t.error?.code === "timeout") return { code: 3, message: switchTimedOut };
+      return { code: 2, message: `compiler.setTarget: ${JSON.stringify(t.error)}` };
+    }
+    if (caps.has("wait.idle")) {
+      const asked = Date.now();
+      const w = await c.request("wait.idle", { for: ["compiler"], timeout }, { timeout: timeout + 5000 }).catch(() => null);
+      if (!w?.result?.idle) {
+        // A compiler down or in Safe Mode ends the wait at once (SPEC.md section 6): a crash
+        // after setTarget answered. Its event may still be on its way, and the race above takes
+        // it if it comes within CRASH_WAIT_MS.
+        if (w?.result && Date.now() - asked < timeout) {
+          await sleep(CRASH_WAIT_MS);
+          const g = caps.has("compiler.get") ? (await c.request("compiler.get", {}).catch(() => null))?.result : null;
+          return { code: 3, message: `the compiler stopped (${g?.state ?? "its state unknown"}) and no crash was reported: ${JSON.stringify(w)}` };
+        }
+        return { code: 3, message: `timeout: the compiler was not idle within ${timeout / 1000} s: ${JSON.stringify(w)}` };
+      }
+    }
+    // The last compile of the compiler setTarget answered with: its rows are the compile's whole
+    // answer, whatever the problems view's filters hide.
+    const { pid } = t.result;
+    const ended = c.log.filter((m) => m.event === "compile.ended" && (pid == null || m.params.pid === pid)).at(-1);
+    if (!ended) return { code: 3, message: `no compile.ended came for the compiler ${pid}` };
+    const problems = ended.params.rows;
+    const counts = countsOf(ended.params.counts);
+    const rows = problems.map(rowText);
+    if (counts.reduce((a, b) => a + b, 0) !== rows.length)
+      return { code: 3, message: `unsettled: ${rows.length} rows against ${counts.join("/")} in the counts` };
+    return { rows, counts, problems };
+  });
+}
+
 /**
  * @param {object} o
  * @param {string} o.project   the project: a folder as tblaunch unpacks one, or a packed .twinproj, as the IDE opens it
@@ -170,24 +352,32 @@ async function build(c, { timeout, crashed }) {
  * @param {boolean} [o.llvm]   refuse a licence that does not compile user code with LLVM; the
  *   project's own settings are what ask for LLVM
  * @param {number} [o.buildTimeout] ms for the build, from build.start to build.ended
+ * @param {{done?: (lines: string[]) => boolean, runMs?: number, quietMs?: number} | null} [o.run]
+ *   in place of `build`: build, and capture the [RunAfterBuild] procedure's output (captureRun)
  * @param {(c: object, caps: Set<string>) => Promise<void>} [o.onReady]  for tests: called once the
  *   project is open and its first compile has ended, before compiler.setTarget, with the client
  *   and the names hello listed; the self-test ends the compiler there with test.killCompiler to
  *   reach code 4
  * @returns {Promise<{code: number, message: string, rows: string[], counts: number[], crashFiles: string[],
  *   arch: string, idePid: number | null, opened: boolean, how: "protocol", problems: object[], exit: number | null,
- *   openedIn: string | null, built: string | null, buildLog: string[], dialogs: string[], kept: false}>}
+ *   openedIn: string | null, built: string | null, buildLog: string[], dialogs: string[], kept: false, run?: object}>}
  *   as compileProject's result; `problems` are the rows as the protocol gives them, and `exit` the IDE's exit code
  */
-export async function compileProject({ project, ide, slot = null, arch = "win32", timeout = DEFAULT_COMPILE_MS, build: wantBuild = false, llvm = false, buildTimeout = DEFAULT_BUILD_MS, onReady = null }) {
-  const pipe = `tbia-port-${process.pid}-${randomBytes(4).toString("hex")}`;
-  const profile = mkdtempSync(path.join(tmpdir(), "tbia-port-profile-"));
-  const template = ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"];
-  let run = null;
-  let c = null;
-  let opened = false;
+export async function compileProject({
+  project,
+  ide,
+  slot = null,
+  arch = "win32",
+  timeout = DEFAULT_COMPILE_MS,
+  build: wantBuild = false,
+  llvm = false,
+  buildTimeout,
+  run = null,
+  onReady = null,
+}) {
+  let open = null;
+  let at = { opened: false, openedIn: null };
   let exit = null;
-  let openedIn = null;
   const result = (code, fields = {}) => ({
     code,
     message: "",
@@ -195,11 +385,11 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
     counts: [0, 0, 0, 0],
     crashFiles: [],
     arch,
-    idePid: run?.pid ?? null,
-    opened,
+    idePid: open?.pid ?? null,
+    opened: at.opened,
     how: "protocol",
     problems: [],
-    openedIn,
+    openedIn: at.openedIn,
     built: null,
     buildLog: [],
     // Over CDP these are the page's own alert boxes; the protocol's dialog.* is not used here.
@@ -212,122 +402,39 @@ export async function compileProject({ project, ide, slot = null, arch = "win32"
   });
   try {
     try {
-      run = await launchOnDesktop({
-        exe: ide.exe,
-        args: ideArgs(template, { pipe, profile, project: path.resolve(project) }),
-        desktop: slot?.desktop,
-        tag: "tbia-port",
-        dialogs: "close",
-      });
-      c = await connect(pipe);
+      const needs = [...NEEDS, ...(run ? RUN_NEEDS : wantBuild ? BUILD_NEEDS : []), ...(llvm ? ["compiler.get"] : [])];
+      open = await openIde({ project, ide, slot, needs });
     } catch (e) {
-      return result(2, { message: `the IDE could not be started: ${e.message}` });
+      return result(2, { message: e.message });
     }
-    const hello = await c.event("hello", { timeout: READY_MS }).catch(() => null);
-    if (!hello) return result(2, { message: "the IDE sent no hello" });
-    const caps = new Set(hello.params.capabilities);
-    const missing = [...NEEDS, ...(wantBuild ? BUILD_NEEDS : []), ...(llvm ? ["compiler.get"] : [])].filter((n) => !caps.has(n));
-    if (missing.length) return result(2, { message: `the IDE does not serve ${missing.join(", ")}` });
-
-    const configured = await c.request("configure", {}, { timeout: READY_MS });
-    if (!configured.result) return result(2, { message: `configure: ${JSON.stringify(configured.error)}` });
-    const sub = await c.request("subscribe", {
-      events: ["compile.ended", ...["compiler.crashed", "compiler.safeMode"].filter((n) => caps.has(n))],
-    });
-    if (!sub.result) return result(2, { message: `subscribe: ${JSON.stringify(sub.error)}` });
-
-    // Everything below races the crash and Safe Mode events.
-    const crashed = c.take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", {
-      timeout: READY_MS + 2 * timeout + RESTART_MS + 60000 + (wantBuild ? PRESS_MS + buildTimeout : 0),
-      what: "a crash",
-    }).catch(() => null);
-    const outcome = await Promise.race([
-      crashed.then((m) => (m ? { crash: m } : new Promise(() => {}))),
-      (async () => {
-        const ready = await c.event("ready", { timeout: READY_MS }).catch(() => null);
-        if (!ready) return { code: 3, message: `the IDE never reported ${project} as open within ${READY_MS / 1000} s` };
-        opened = !!ready.params.project && sameProject(ready.params.project, project);
-        if (!opened) return { code: 3, message: `the IDE opened ${ready.params.project ?? "no project"}, not ${project}` };
-        // The opening compile's event stays in the log for the rows below.
-        const first = await c.event("compile.ended", { timeout }).catch(() => null);
-        if (!first) return { code: 3, message: `timeout: the compile of ${project} did not end within ${timeout / 1000} s of the project opening` };
-        if (caps.has("compiler.get")) openedIn = (await c.request("compiler.get", {})).result?.arch ?? null;
-        if (onReady) await onReady(c, caps);
-        const limit = timeout + RESTART_MS;
-        const switchTimedOut = `timeout: the compile of ${project} for ${arch} did not end within ${timeout / 1000} s of the compiler's restart`;
-        const t = await c.request("compiler.setTarget", { target: arch, timeout: limit }, { timeout: limit + 5000 }).catch(() => null);
-        if (!t) return { code: 3, message: switchTimedOut };
-        if (!t.result) {
-          if (t.error?.code === "timeout") return { code: 3, message: switchTimedOut };
-          return { code: 2, message: `compiler.setTarget: ${JSON.stringify(t.error)}` };
-        }
-        if (caps.has("wait.idle")) {
-          const asked = Date.now();
-          const w = await c.request("wait.idle", { for: ["compiler"], timeout }, { timeout: timeout + 5000 }).catch(() => null);
-          if (!w?.result?.idle) {
-            // A compiler down or in Safe Mode ends the wait at once (SPEC.md section 6): a crash
-            // after setTarget answered. Its event may still be on its way, and the race above takes
-            // it if it comes within CRASH_WAIT_MS.
-            if (w?.result && Date.now() - asked < timeout) {
-              await sleep(CRASH_WAIT_MS);
-              const g = caps.has("compiler.get") ? (await c.request("compiler.get", {}).catch(() => null))?.result : null;
-              return { code: 3, message: `the compiler stopped (${g?.state ?? "its state unknown"}) and no crash was reported: ${JSON.stringify(w)}` };
-            }
-            return { code: 3, message: `timeout: the compiler was not idle within ${timeout / 1000} s: ${JSON.stringify(w)}` };
-          }
-        }
-        return { pid: t.result.pid };
-      })(),
-    ]);
-
-    if (outcome.crash) {
-      await sleep(CRASH_SETTLE_MS);
-      const files = c.log.filter((m) => m.event === "compiler.crashed").map((m) => m.params.file).filter(Boolean);
-      const safe = c.log.some((m) => m.event === "compiler.safeMode");
-      const n = c.log.filter((m) => m.event === "compiler.crashed").length;
-      return result(4, {
-        message:
-          (safe
-            ? "the compiler crashed in a loop and the IDE fell into Safe Mode -- this project takes it down"
-            : `the compiler crashed ${n}x -- this project takes it down`) + (files.length ? `\nlast parsing: ${files.join(", ")}` : ""),
-        crashFiles: [...new Set(files)],
-      });
-    }
-    if (outcome.code !== undefined) return result(outcome.code, { message: outcome.message });
-
-    // The last compile of the compiler setTarget answered with: its rows are the compile's whole
-    // answer, whatever the problems view's filters hide.
-    const ended = c.log.filter((m) => m.event === "compile.ended" && (outcome.pid == null || m.params.pid === outcome.pid)).at(-1);
-    if (!ended) return result(3, { message: `no compile.ended came for the compiler ${outcome.pid}` });
-    const problems = ended.params.rows;
-    const counts = countsOf(ended.params.counts);
-    const rows = problems.map(rowText);
-    if (counts.reduce((a, b) => a + b, 0) !== rows.length)
-      return result(3, { message: `unsettled: ${rows.length} rows against ${counts.join("/")} in the counts` });
-    const found = { rows, counts, problems };
+    const { c, caps, crashed } = open;
+    at = await firstCompile(open, { project, timeout });
+    if (at.code !== undefined) return result(at.code, { message: at.message, crashFiles: at.crashFiles ?? [] });
+    if (onReady) await onReady(c, caps);
+    const found = await compileFor(open, { project, arch, timeout });
+    if (found.code !== undefined) return result(found.code, { message: found.message, crashFiles: found.crashFiles ?? [] });
     if (llvm) {
-      const refusal = await llvmRefusal(c);
+      const { refusal } = await licenceOf(open);
       if (refusal) return result(2, { ...found, message: refusal });
     }
-    if (counts[0] > 0) return result(1, found);
+    if (found.counts[0] > 0) return result(1, found);
+    if (run) {
+      let capture;
+      try {
+        capture = await captureRun(c, caps, { buildMs: buildTimeout, ...run });
+      } catch (e) {
+        return result(2, { ...found, message: e.message });
+      }
+      const { buildFailed, lost } = checkCapture(capture.captured, capture.erased);
+      const failure = buildFailed ?? lost ?? buildTimeoutMessage(capture);
+      if (failure !== undefined) return result(5, { ...found, message: failure, buildLog: capture.captured, run: capture });
+      return result(0, { ...found, run: capture });
+    }
     if (!wantBuild) return result(0, found);
-    const b = await build(c, { timeout: buildTimeout, crashed });
+    const b = await build(c, { timeout: buildTimeout ?? DEFAULT_BUILD_MS, crashed });
     if (!b.ok) return result(5, { ...found, message: b.message, buildLog: b.log });
     return result(0, { ...found, built: b.file, buildLog: b.log });
   } finally {
-    if (c && !c.closed) {
-      await c.request("quit", { code: 0 }, { timeout: 5000 }).catch(() => null);
-      c.close();
-    }
-    if (run) {
-      exit = await Promise.race([run.exited, sleep(END_MS).then(() => null)]);
-      if (exit === null) killTree(run.pid);
-      await Promise.race([run.finished.catch(() => null), sleep(10000)]);
-    }
-    try {
-      rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
-    } catch {
-      // left in the temp folder
-    }
+    if (open) exit = await endIde(open);
   }
 }

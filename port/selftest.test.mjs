@@ -2,7 +2,8 @@
 // fixture with a call of an undefined procedure on line 3 of Main.twin gives code 1, with an error
 // row at that line in the problems panel's form; the compiler ended by test.killCompiler gives
 // code 4; and with `build`, BuildDemo gives the file it built, an error stops it before the build
-// (code 1), and AfterBuildRefused gives code 5 with LLVM's refusal. PORT_EXE names the IDE, PORT_ARGS its arguments'
+// (code 1), and AfterBuildRefused gives code 5 with LLVM's refusal. With `run`, the lines that the
+// [RunAfterBuild] procedure printed are captured, and the run's end ends the capture. PORT_EXE names the IDE, PORT_ARGS its arguments'
 // template as JSON (SPEC.md section 1's by default), PORT_ARCH the target (default win32).
 
 import { test } from "node:test";
@@ -140,6 +141,50 @@ test("build refused by LLVM when its [RunAfterBuild] procedure starts: code 5, t
     assert.notEqual(r.message, "");
     assert.ok(r.buildLog.includes(r.message), JSON.stringify(r));
     assert.equal(r.built, null);
+  } finally {
+    s.remove();
+  }
+});
+
+test("run: the procedure's lines captured, until its run ends", async () => {
+  const s = stage(null, "AfterBuildPrints");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, run: {} });
+    assert.equal(r.code, 0, JSON.stringify(r));
+    assert.equal(r.run.ended, "ended", JSON.stringify(r.run));
+    assert.deepEqual(r.run.captured.filter((l) => l.startsWith("after: ")), ["after: first", "after: last"]);
+    assert.ok(r.run.captured.some((l) => /^\[BUILD\] Executing '/.test(l)), JSON.stringify(r.run.captured));
+    assert.deepEqual(r.run.erased, []);
+  } finally {
+    s.remove();
+  }
+});
+
+test("run with a marker line: the capture ends at it", async () => {
+  const s = stage(null, "AfterBuildPrints");
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, run: { done: (lines) => lines.includes("after: first") } });
+    assert.equal(r.code, 0, JSON.stringify(r));
+    assert.equal(r.run.ended, "done", JSON.stringify(r.run));
+  } finally {
+    s.remove();
+  }
+});
+
+test("run that stops at an error: the error panel's text, where the IDE tells of it", async (t) => {
+  const s = stage(null, "AfterBuildStops");
+  let stops = false;
+  const onReady = async (c, caps) => void (stops = caps.has("debugger.stopped") && caps.has("debugger.get"));
+  try {
+    const r = await compileProject({ project: s.dir, ide, arch, onReady, run: { quietMs: 3000 } });
+    assert.equal(r.code, 0, JSON.stringify(r));
+    if (!stops) {
+      assert.equal(r.run.stopped, null);
+      return void t.skip("the IDE does not list debugger.stopped and debugger.get");
+    }
+    assert.equal(r.run.ended, "stopped", JSON.stringify(r.run));
+    assert.notEqual(r.run.stopped.error, "");
+    assert.match(r.run.stopped.file, /Main\.twin$/);
   } finally {
     s.remove();
   }

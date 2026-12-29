@@ -91,8 +91,12 @@ to the page; none of that survives the move. This repository holds:
   the answers differ; `selftest.test.mjs` checks the port against one IDE. It builds too
   (`build`, `llvm`), which is all `tbbuild` and `probe_build_twice` need besides:
   `over-protocol.mjs` runs either of them, unchanged, with this `compileProject` in place of
-  `tb-build.mjs`'s, and `compare-tools.mjs` runs each both ways and reports where they differ. A
-  session, a kept or shown IDE and a run's capture (`captureRun`, for `tbrun`) are not ported.
+  `tb-build.mjs`'s, and `compare-tools.mjs` runs each both ways and reports where they differ.
+  `protocol-run.mjs` is `captureRun`, a `[RunAfterBuild]` procedure's output read from the console's
+  events, and `tb-run-shim.mjs` gives `tbrun`, unchanged too, the steps it takes one at a time.
+  `capture.test.mjs` checks the capture over scripted events, with no IDE. A session, a kept or
+  shown IDE and the `[TestCase]` Subs of `tbrun --tests` are not ported, and a stop at the error
+  panel is told only by an IDE that lists `debugger.stopped`.
 
 The history of `spec/` before this repository existed came across from the twinBASIC
 documentation repository's `ide-automation` branch, where the design was done.
@@ -249,13 +253,14 @@ documentation repository's `ide-automation` branch, where the design was done.
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
   `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
-- **`jobs/port.job.json`** runs `port/selftest.test.mjs` against the stand-in on win32 and win64.
+- **`jobs/port.job.json`** runs `port/selftest.test.mjs` against the stand-in on win32 and win64,
+  and `port/capture.test.mjs`.
   **`jobs/port-tblaunch.job.json`** runs it against an installed tblaunch (parameter `tblaunch`),
   and then `port/compare.mjs` on both arches, against the twinBASIC.exe the documentation's
   `findIde` picks (parameter `ide` to name one) over `batches` batches (default 4); its reports go
   to `out/port/`, which git ignores. Run it by hand, as the tblaunch job is.
   **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs` the same way (parameters `tblaunch`
-  and `ide`), its cases split over five units per arch. `ide` names the BETA whose compiler the
+  and `ide`), its cases split over ten units per arch, `tbrun`'s in the units `run-*`. `ide` names the BETA whose compiler the
   installed tblaunch runs (`installed.json`), since `findIde` picks the newest.
 - **`jobs/replay.job.json`** holds `IaCompilerLink` against real compiler traffic. It opens
   `test/replay/Project` in tblaunch's IDE with `--wire`, on a private desktop leased from
@@ -335,7 +340,8 @@ documentation repository's `ide-automation` branch, where the design was done.
    domain after another.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
-   `tbbuild` and `probe_build_twice`. `tbrun` is next, and `bug_repro` runs through it.
+   `tbbuild`, `probe_build_twice`, and `tbrun` but for `--tests`. `bug_repro` runs through `tbbuild`
+   and `tbrun`.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

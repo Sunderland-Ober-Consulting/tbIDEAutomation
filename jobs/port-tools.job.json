@@ -260,6 +260,216 @@
         "--out",
         "out\\port\\tools-twice-win64.json"
       ]
+    },
+    {
+      "name": "run-lines-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "run-prints,run-raw,run-clears",
+        "--out",
+        "out\\port\\tools-run-lines-win32.json"
+      ]
+    },
+    {
+      "name": "run-plain-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "run-nocls,run-silent,run-exe",
+        "--out",
+        "out\\port\\tools-run-plain-win32.json"
+      ]
+    },
+    {
+      "name": "run-ends-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "run-end,run-stops,run-error",
+        "--out",
+        "out\\port\\tools-run-ends-win32.json"
+      ]
+    },
+    {
+      "name": "run-limits-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "run-limit,run-quiet",
+        "--out",
+        "out\\port\\tools-run-limits-win32.json"
+      ]
+    },
+    {
+      "name": "run-builds-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win32",
+        "--only",
+        "run-nohook,run-refused",
+        "--out",
+        "out\\port\\tools-run-builds-win32.json"
+      ]
+    },
+    {
+      "name": "run-lines-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "run-prints,run-raw,run-clears",
+        "--out",
+        "out\\port\\tools-run-lines-win64.json"
+      ]
+    },
+    {
+      "name": "run-plain-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "run-nocls,run-silent,run-exe",
+        "--out",
+        "out\\port\\tools-run-plain-win64.json"
+      ]
+    },
+    {
+      "name": "run-ends-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "run-end,run-stops,run-error",
+        "--out",
+        "out\\port\\tools-run-ends-win64.json"
+      ]
+    },
+    {
+      "name": "run-limits-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "run-limit,run-quiet",
+        "--out",
+        "out\\port\\tools-run-limits-win64.json"
+      ]
+    },
+    {
+      "name": "run-builds-64",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-tools.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--arch",
+        "win64",
+        "--only",
+        "run-nohook,run-refused",
+        "--out",
+        "out\\port\\tools-run-builds-win64.json"
+      ]
     }
   ]
 }

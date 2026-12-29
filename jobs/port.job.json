@@ -123,6 +123,16 @@
         "--test",
         "port\\selftest.test.mjs"
       ]
+    },
+    {
+      "name": "capture",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "--test",
+        "port\\capture.test.mjs"
+      ]
     }
   ]
 }
