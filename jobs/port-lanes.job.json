@@ -107,6 +107,25 @@
         "--out",
         "out\\port\\lanes-parent.json"
       ]
+    },
+    {
+      "name": "references",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:references",
+        "--out",
+        "out\\port\\lanes-references.json"
+      ]
     }
   ]
 }

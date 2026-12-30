@@ -33,6 +33,7 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
+| `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
 | lane tests written, never run | six of the debugger's: "What the six debugger tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
