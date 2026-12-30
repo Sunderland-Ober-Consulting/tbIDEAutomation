@@ -598,16 +598,34 @@ Class StandinBackend
         Return Debugger.MemoryAddress()
     End Function
 
-    Private Function IaCommandTable_Commands() As Collection
-        Return Debugger.Commands()
+    Private Function IaCommandTable_HasCommand(ByVal id As String) As Boolean
+        Return Not Debugger.CommandById(id) Is Nothing
     End Function
 
-    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
-        Return Debugger.CommandById(id)
-    End Function
+    Private Sub IaCommandTable_Commands(ByVal op As IaOperation)
+        Set op.Items = Debugger.Commands()
+        op.Complete
+    End Sub
 
-    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
-        Debugger.Execute id
+    Private Sub IaCommandTable_CommandById(ByVal id As String, ByVal op As IaOperation)
+        Set op.Command = Debugger.CommandById(id)
+        If op.Command Is Nothing Then
+            op.NotFound
+        Else
+            op.Complete
+        End If
+    End Sub
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
+        Dim c As IaCommand = Debugger.CommandById(id)
+        If c Is Nothing Then
+            op.NotFound
+        ElseIf Not c.Enabled Then
+            op.Disabled
+        Else
+            Debugger.Execute id
+            op.Complete
+        End If
     End Sub
 
     ' ---- IaBuildModel and IaConsoleModel, by Build ----

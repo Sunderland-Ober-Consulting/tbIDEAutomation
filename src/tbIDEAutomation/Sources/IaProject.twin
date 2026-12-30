@@ -81,6 +81,8 @@ Class IaOperation
     ' debugger.stopped gives for the pause (SPEC.md 5.11).
     Public Paused As Boolean
     Public Reason As String
+    ' command.get: the command. (command.list gives its own in Items, as IaCommand.)
+    Public Command As IaCommand
 
     Private mOwner As IaOperationOwner
     Private mCall As IaCall
@@ -94,6 +96,8 @@ Class IaOperation
     ' Whether the thing is a place, which NotFound answers with invalidParams.
     Private mNamesPlace As Boolean
     Private mNamesMessage As String
+    ' The error's code when it is not noSuchElement; "" when it is.
+    Private mNamesCode As String
 
     Friend Sub Init(ByVal owner As IaOperationOwner, ByVal c As IaCall)
         Set mOwner = owner
@@ -101,7 +105,8 @@ Class IaOperation
     End Sub
 
     ' The request names a thing that the backend may not have; value "" is null in the answer.
-    Friend Sub Names(ByVal key As String, ByVal value As String, ByVal message As String)
+    Friend Sub Names(ByVal key As String, ByVal value As String, ByVal message As String, Optional ByVal code As String = "")
+        mNamesCode = code
         mNamesKey = key
         mNamesValue = value
         mNamesMessage = message
@@ -157,9 +162,9 @@ Class IaOperation
         If Not mCall.Finished Then mCall.Fail code, message, data
     End Sub
 
-    ' There is no such thing as the request names: noSuchElement, or invalidParams for a place, which
-    ' the library writes. Only for an operation whose model's method says so (project.readFile,
-    ' editor.text, editor.positionRect).
+    ' There is no such thing as the request names: noSuchElement, invalidParams for a place, or
+    ' unknownCommand for a command, which the library writes. Only for an operation whose model's method
+    ' says so (project.readFile, editor.text, editor.positionRect, command.get, command.execute).
     Public Sub NotFound()
         If Len(mNamesKey) = 0 Then Err.Raise 5, "IaOperation", mCall.Method & " names nothing that NotFound can answer for"
         Ends
@@ -167,10 +172,25 @@ Class IaOperation
         If mCall.Finished Then Exit Sub
         If mNamesPlace Then
             IaParams.Invalid mCall, mNamesKey, mNamesMessage
+        ElseIf Len(mNamesCode) > 0 Then
+            mCall.Fail mNamesCode, mNamesMessage, NamesData()
         Else
             IaParams.NotFound mCall, mNamesKey, IaParams.StringOrNull(mNamesValue), mNamesMessage
         End If
     End Sub
+
+    ' command.execute: the command is disabled, and was not run.
+    Public Sub Disabled()
+        If mCall.Method <> "command.execute" Then Err.Raise 5, "IaOperation", mCall.Method & " runs no command"
+        Fail IaWire.ErrDisabled, "the command " & mNamesValue & " is disabled", NamesData()
+    End Sub
+
+    ' {<key>: value} of the thing the request names.
+    Private Function NamesData() As IaValue
+        Dim d As IaValue = IaJson.NewObject()
+        d.SetMember mNamesKey, IaJson.NewString(mNamesValue)
+        Return d
+    End Function
 
     Private Sub Ends()
         If mDone Then Err.Raise 5, "IaOperation", "the operation " & mCall.Method & " was finished already"

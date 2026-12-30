@@ -48,28 +48,40 @@ Class IaCommand
     End Function
 End Class
 
-' What a backend gives of its commands.
+' What a backend gives of its commands. HasCommand answers at once; each of the others is handed an
+' IaOperation and finishes it, within the call or later, so that a backend whose UI is elsewhere can
+' ask it. An operation whose time has run out (TimedOut) may still be finished: nothing is sent.
 Class IaCommandTable
-    ' Every command, as IaCommand, in the IDE's order.
-    Public Function Commands() As Collection
+    ' Whether the IDE has a command of this id, for keymap.bind. The ids do not depend on the state.
+    Public Function HasCommand(ByVal id As String) As Boolean
     End Function
 
-    ' The command of this id, or Nothing when the IDE has none.
-    Public Function CommandById(ByVal id As String) As IaCommand
-    End Function
+    ' Every command, as IaCommand in op.Items, in the IDE's order; op.Complete.
+    Public Sub Commands(ByVal op As IaOperation)
+    End Sub
 
-    ' Runs the command, as the IDE's own menu or button would: the library has checked that it
-    ' exists and is enabled. args is an array, empty when the request gave none. The command
-    ' runs on from the IDE's queue; the request is answered once it is dispatched.
-    Public Sub Execute(ByVal id As String, ByVal args As IaValue)
+    ' The command of this id in op.Command, and op.Complete; op.NotFound when the IDE has none.
+    Public Sub CommandById(ByVal id As String, ByVal op As IaOperation)
+    End Sub
+
+    ' Runs the command, as the IDE's own menu or button would: op.Complete once it is dispatched, from
+    ' where it runs on in the IDE's queue; op.Disabled when it is disabled, and op.NotFound when the
+    ' IDE has none, with nothing run. The library checks neither. args is an array, empty when the
+    ' request gave none.
+    Public Sub Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
     End Sub
 End Class
 
-' command.list, command.get and command.execute, each answered at once.
+' command.list, command.get and command.execute, each answered once the table finishes its operation.
 [COMCreatable(False)]
 Class IaCommands
+    Implements IaOperationOwner
+
     Private mTable As IaCommandTable
     Private mServer As IaServer
+    ' The latest list answered, as JSON text, and the version it was given.
+    Private mSeen As String
+    Private mSeenVersion As LongLong
 
     Friend Sub Init(ByVal table As IaCommandTable, ByVal server As IaServer)
         Set mTable = table
@@ -89,64 +101,77 @@ Class IaCommands
     End Function
 
     Friend Sub Handle(ByVal c As IaCall)
+        Dim op As New IaOperation
+        op.Init Me, c
+        If c.Method = "command.list" Then
+            op.Version = mServer.Version("command.list")
+            mTable.Commands op
+            Exit Sub
+        End If
+        Dim id As IaValue = c.Params.Member("id")
+        If id Is Nothing Then
+            IaMenuWire.Invalid c, "id", "id is required"
+            Exit Sub
+        End If
+        If id.Kind <> iaString Then
+            IaMenuWire.Invalid c, "id", "id must be a string"
+            Exit Sub
+        End If
+        op.Names "id", id.StrValue, "the IDE has no command " & id.StrValue, IaWire.ErrUnknownCommand
+        If c.Method = "command.get" Then
+            mTable.CommandById id.StrValue, op
+            Exit Sub
+        End If
+        Dim args As IaValue = c.Params.Member("args")
+        If args Is Nothing Then
+            Set args = IaJson.NewArray()
+        ElseIf args.Kind <> iaArray Then
+            IaMenuWire.Invalid c, "args", "args must be an array"
+            Exit Sub
+        End If
+        mTable.Execute id.StrValue, args, op
+    End Sub
+
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If c.Finished Then Exit Sub
         Select Case c.Method
             Case "command.list"
-                Dim list As IaValue = IaJson.NewArray()
-                Dim cmd As IaCommand
-                For Each cmd In mTable.Commands()
-                    list.AddItem cmd.ToJson()
-                Next
-                Dim r As IaValue = IaJson.NewObject()
-                r.SetMember "commands", list
-                r.SetMember "version", IaJson.NewInt(mServer.Version("command.list"))
-                c.Respond r
+                ListEnded op, c
             Case "command.get"
-                Dim found As IaCommand
-                If Not Lookup(c, found) Then Exit Sub
-                c.Respond found.ToJson()
+                If op.Command Is Nothing Then Err.Raise 5, "IaCommands", "command.get was completed with no command"
+                c.Respond op.Command.ToJson()
             Case "command.execute"
-                Dim target As IaCommand
-                If Not Lookup(c, target) Then Exit Sub
-                Dim args As IaValue = c.Params.Member("args")
-                If args Is Nothing Then
-                    Set args = IaJson.NewArray()
-                ElseIf args.Kind <> iaArray Then
-                    IaMenuWire.Invalid c, "args", "args must be an array"
-                    Exit Sub
-                End If
-                If Not target.Enabled Then
-                    Dim d As IaValue = IaJson.NewObject()
-                    d.SetMember "id", IaJson.NewString(target.Id)
-                    c.Fail IaWire.ErrDisabled, "the command " & target.Id & " is disabled", d
-                    Exit Sub
-                End If
-                mTable.Execute target.Id, args
                 Dim ok As IaValue = IaJson.NewObject()
                 ok.SetMember "dispatched", IaJson.NewBool(True)
                 c.Respond ok
         End Select
     End Sub
 
-    ' The command the request's id names; false, with the request answered, when there is none.
-    Private Function Lookup(ByVal c As IaCall, ByRef cmd As IaCommand) As Boolean
-        Dim v As IaValue = c.Params.Member("id")
-        If v Is Nothing Then
-            IaMenuWire.Invalid c, "id", "id is required"
-            Return False
+    ' Two lists of one version are the same data, whatever changes the backend was not told of: a list
+    ' that differs from the latest one of its version makes a new version. A change that came while the
+    ' list was read may be in it or not, so the version then moves on after the answer, and the client's
+    ' is out of date.
+    Private Sub ListEnded(ByVal op As IaOperation, ByVal c As IaCall)
+        Dim list As IaValue = IaJson.NewArray()
+        Dim cmd As IaCommand
+        If Not op.Items Is Nothing Then
+            For Each cmd In op.Items
+                list.AddItem cmd.ToJson()
+            Next
         End If
-        If v.Kind <> iaString Then
-            IaMenuWire.Invalid c, "id", "id must be a string"
-            Return False
+        Dim text As String = IaJson.Serialize(list)
+        Dim moved As Boolean = mServer.Version("command.list") <> op.Version
+        If Len(mSeen) > 0 And mSeenVersion = mServer.Version("command.list") Then
+            If StrComp(text, mSeen, vbBinaryCompare) <> 0 Then mServer.Changed "command.list"
         End If
-        Set cmd = mTable.CommandById(v.StrValue)
-        If cmd Is Nothing Then
-            Dim d As IaValue = IaJson.NewObject()
-            d.SetMember "id", IaJson.NewString(v.StrValue)
-            c.Fail IaWire.ErrUnknownCommand, "the IDE has no command " & v.StrValue, d
-            Return False
-        End If
-        Return True
-    End Function
+        mSeen = text
+        mSeenVersion = mServer.Version("command.list")
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "commands", list
+        r.SetMember "version", IaJson.NewInt(mSeenVersion)
+        c.Respond r
+        If moved Then mServer.Changed "command.list"
+    End Sub
 End Class
 
 ' An item of the menu bar or of an open menu (SPEC.md section 5.4, MenuItem).

@@ -543,6 +543,9 @@ Class FakeMenus
     Public DelaySubmenus As Boolean
     ' Escape closes nothing.
     Public EscapeIgnored As Boolean
+    ' The commands' operations wait for AnswerCommands, which answers from the commands as they are then.
+    Public HoldCommands As Boolean
+    Private mHeld As New Collection
     Private mPending As String
     Private mCommands As New Collection
     Private mMenus As New Collection
@@ -721,16 +724,57 @@ Class FakeMenus
         Err.Clear
     End Function
 
-    Private Function IaCommandTable_Commands() As Collection
-        Return mCommands
+    Public Sub AnswerCommands()
+        Dim held As Collection = mHeld
+        Set mHeld = New Collection
+        Dim h As Variant
+        For Each h In held
+            AnswerCommand h(0), h(1), h(2)
+        Next
+    End Sub
+
+    Private Sub AnswerCommand(ByVal op As IaOperation, ByVal id As String, ByVal args As String)
+        If op.Method = "command.list" Then
+            Set op.Items = mCommands
+            op.Complete
+            Exit Sub
+        End If
+        Dim c As IaCommand = FindCommand(id)
+        If c Is Nothing Then
+            op.NotFound
+        ElseIf op.Method = "command.get" Then
+            Set op.Command = c
+            op.Complete
+        ElseIf Not c.Enabled Then
+            op.Disabled
+        Else
+            Executed.Add id & " " & args
+            op.Complete
+        End If
+    End Sub
+
+    Private Sub TakeCommand(ByVal op As IaOperation, ByVal id As String, ByVal args As String)
+        If HoldCommands Then
+            mHeld.Add Array(op, id, args)
+        Else
+            AnswerCommand op, id, args
+        End If
+    End Sub
+
+    Private Function IaCommandTable_HasCommand(ByVal id As String) As Boolean
+        Return Not FindCommand(id) Is Nothing
     End Function
 
-    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
-        Return FindCommand(id)
-    End Function
+    Private Sub IaCommandTable_Commands(ByVal op As IaOperation)
+        TakeCommand op, "", ""
+    End Sub
 
-    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
-        Executed.Add id & " " & IaJson.Serialize(args)
+    Private Sub IaCommandTable_CommandById(ByVal id As String, ByVal op As IaOperation)
+        TakeCommand op, id, ""
+    End Sub
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
+        TakeCommand op, id, IaJson.Serialize(args)
     End Sub
 
     Private Function IaIdeBackend_Hello() As IaValue
@@ -2856,22 +2900,21 @@ Class FakePreferences
         Change "theme " & themeName
     End Sub
 
-    Private Function IaCommandTable_Commands() As Collection
-        Dim c As New Collection
-        c.Add IaCommandTable_CommandById("tbBuild")
-        c.Add IaCommandTable_CommandById("tbRun")
-        Return c
+    ' keymap.bind asks for no more than this of the commands.
+    Private Function IaCommandTable_HasCommand(ByVal id As String) As Boolean
+        Return id = "tbBuild" Or id = "tbRun"
     End Function
 
-    Private Function IaCommandTable_CommandById(ByVal id As String) As IaCommand
-        If id <> "tbBuild" And id <> "tbRun" Then Return Nothing
-        Dim c As New IaCommand
-        c.Id = id
-        c.Caption = id
-        Return c
-    End Function
+    Private Sub IaCommandTable_Commands(ByVal op As IaOperation)
+        op.Complete
+    End Sub
 
-    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue)
+    Private Sub IaCommandTable_CommandById(ByVal id As String, ByVal op As IaOperation)
+        op.NotFound
+    End Sub
+
+    Private Sub IaCommandTable_Execute(ByVal id As String, ByVal args As IaValue, ByVal op As IaOperation)
+        op.NotFound
     End Sub
 
     Private Function IaIdeBackend_Hello() As IaValue

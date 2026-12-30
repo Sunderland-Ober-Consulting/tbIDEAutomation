@@ -551,7 +551,7 @@ Class IaPreferences
             Return False
         End If
         If Not mCommands Is Nothing Then
-            If mCommands.CommandById(mCommand) Is Nothing Then
+            If Not mCommands.HasCommand(mCommand) Then
                 Dim d As IaValue = IaJson.NewObject()
                 d.SetMember "id", IaJson.NewString(mCommand)
                 c.Fail IaWire.ErrUnknownCommand, "no command " & mCommand, d

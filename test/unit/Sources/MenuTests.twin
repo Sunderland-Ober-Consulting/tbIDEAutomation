@@ -94,6 +94,65 @@ Module MenuTests
     End Sub
 
     [TestCase]
+    Public Sub CommandExecute_AnsweredLaterGoesByTheStateThen()
+        Kit.BeginMenus
+        Kit.MenusFake.HoldCommands = True
+        Dim n As Long = Kit.Sink.Count
+        Request "command.execute", "{""id"":""tbDebug_Stop""}"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        ' one action at a time, while it waits
+        Kit.Send "{""id"":2,""method"":""command.execute"",""params"":{""id"":""tbBuild_Build""}}"
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Kit.MenusFake.FindCommand("tbDebug_Stop").Enabled = True
+        Kit.MenusFake.AnswerCommands
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""dispatched"":true}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "tbDebug_Stop []", Kit.MenusFake.Executed(1)
+        Request "command.execute", "{""id"":""tbBuild_Build""}"
+        Kit.MenusFake.FindCommand("tbBuild_Build").Enabled = False
+        Kit.MenusFake.AnswerCommands
+        Assert.Strict.AreEqual "disabled", Kit.LastCode()
+        Request "command.execute", "{""id"":""tbNope""}"
+        Kit.MenusFake.AnswerCommands
+        Assert.Strict.AreEqual "unknownCommand", Kit.LastCode()
+        Assert.Strict.AreEqual 1, Kit.MenusFake.Executed.Count
+    End Sub
+
+    [TestCase]
+    Public Sub CommandGet_AnsweredLater()
+        Kit.BeginMenus
+        Kit.MenusFake.HoldCommands = True
+        Dim n As Long = Kit.Sink.Count
+        Request "command.get", "{""id"":""tbDebug_Stop""}"
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.MenusFake.AnswerCommands
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.enabled")
+    End Sub
+
+    [TestCase]
+    Public Sub CommandList_ThatDiffersWithNoChangeToldHasANewVersion()
+        Kit.BeginMenus
+        Request "command.list"
+        Request "command.list"
+        Assert.Strict.AreEqual "0", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Kit.MenusFake.FindCommand("tbDebug_Stop").Enabled = True
+        Request "command.list"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Request "command.list"
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    [TestCase]
+    Public Sub CommandList_AChangeWhileItIsReadLeavesItsVersionBehind()
+        Kit.BeginMenus
+        Kit.MenusFake.HoldCommands = True
+        Request "command.list"
+        Kit.Server.Changed "command.list"
+        Kit.MenusFake.AnswerCommands
+        Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+        Assert.Strict.IsTrue Kit.Server.Version("command.list") = 2
+    End Sub
+
+    [TestCase]
     Public Sub MenuBar_AnswersTheBarsItems()
         Kit.BeginMenus
         Request "menu.bar"
