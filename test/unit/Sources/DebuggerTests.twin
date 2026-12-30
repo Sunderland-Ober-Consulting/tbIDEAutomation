@@ -301,6 +301,57 @@ Module DebuggerTests
         Assert.Strict.AreEqual "clearAll", Split(Kit.DebuggerFake.TakeLog(), vbLf)(1)
     End Sub
 
+    ' A request for a breakpoint on line 3 that the backend has not finished yet.
+    Private Sub AskForBreakpoint()
+        Kit.BeginDebugger
+        Kit.DebuggerFake.AskLater = True
+        Request "debugger.setBreakpoint", "{""file"":""/P/Sources/Main.twin"",""line"":3,""timeout"":500}"
+    End Sub
+
+    [TestCase]
+    Public Sub SetBreakpoint_WaitsForTheBackendAndThenForTheMargin()
+        AskForBreakpoint
+        Dim n As Long = Kit.Sink.Count
+        ' in the margin already, but the backend has not finished
+        Kit.DebuggerFake.Bps.Add At("/P/Sources/Main.twin", 3)
+        After 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Set Kit.DebuggerFake.Bps = New Collection
+        Kit.DebuggerFake.LastOp.Complete
+        After 100
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DebuggerFake.Bps.Add At("/P/Sources/Main.twin", 3)
+        After 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""breakpoints"":[{""file"":""/P/Sources/Main.twin"",""line"":3,""column"":1}]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub SetBreakpoint_RefusedLater()
+        AskForBreakpoint
+        After 200
+        Kit.DebuggerFake.LastOp.Fail IaWire.ErrRefused, "a comment"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        After 100
+        ' the action is over: another may run
+        Request "debugger.clearBreakpoints", "{}", 2
+        Assert.Strict.AreEqual "{""id"":2,""result"":{""breakpoints"":[]}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub SetBreakpoint_PastItsTimeoutHoldsTheActionsUntilTheBackendFinishes()
+        AskForBreakpoint
+        After 500
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Request "debugger.clearBreakpoints", "{}", 2
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Kit.DebuggerFake.LastOp.Complete
+        After 100
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Request "debugger.clearBreakpoints", "{}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{""breakpoints"":[]}}", Kit.Sink.LastLine
+    End Sub
+
     [TestCase]
     Public Sub Evaluate_RefusedWhileTheCompilerIsDownAndAnswersTheEvaluation()
         Kit.BeginDebugger

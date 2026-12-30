@@ -818,11 +818,14 @@ Class StandinDebugger
         Return mBreaks
     End Function
 
-    Public Function SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
-        If Not CanBreak(file, line) Then Return False
+    Public Sub SetBreakpoint(ByVal file As String, ByVal line As Long, ByVal op As IaOperation)
+        If Not CanBreak(file, line) Then
+            op.Fail IaWire.ErrRefused, file & " has no line " & line & " that can hold a breakpoint"
+            Exit Sub
+        End If
         mDue.Add Array("set", file, line)
-        Return True
-    End Function
+        op.Complete
+    End Sub
 
     Public Sub ClearBreakpoint(ByVal file As String, ByVal line As Long)
         mDue.Add Array("clear", file, line)

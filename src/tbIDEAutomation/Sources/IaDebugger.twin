@@ -31,6 +31,11 @@
 ' expands each path given and each of its parents, a parent before its child, and answers the
 ' same way.
 '
+' debugger.setBreakpoint asks the backend with an IaOperation, since only the IDE's own text can tell
+' whether the line takes one: the backend completes it once the breakpoint is set, and the wait for
+' the margin begins then. After the request's own timeout the action runs on until the backend has
+' finished the operation.
+'
 ' debugger.setValue, evaluate, hover, errorPanel.press and memory.show go to the backend with an
 ' IaOperation, which it completes once the action has ended, or fails with a code of SPEC.md
 ' section 2.1. The library refuses first what it can tell: setValue and hover while the debugger
@@ -126,7 +131,8 @@ Class IaErrorPanel
     Public Text As String
     ' The frame of the call stack the panel stands at.
     Public Frame As Long
-    ' The buttons' captions, as strings, in order (Try Again, Ignore, Stop).
+    ' The buttons' captions as the panel shows them, as strings, in order: the twinBASIC IDE's are
+    ' Try Again (Resume), Ignore (Resume Next), Stop and Search Online.
     Public Buttons As New Collection
     Public Bounds As IaRect
 
@@ -225,7 +231,8 @@ Class IaDebuggerModel
     Public Function StopReason() As String
     End Function
 
-    ' The error panel; Nothing (null) when none is shown.
+    ' The error panel; Nothing (null) when none is shown, which it may be while the program is still
+    ' paused at the error.
     Public Function ErrorPanel() As IaErrorPanel
     End Function
 
@@ -262,10 +269,11 @@ Class IaDebuggerModel
     Public Function Breakpoints() As Collection
     End Function
 
-    ' Puts a breakpoint on the line; false when the file has no such line, or the line cannot
-    ' hold one. The library waits for the margin to show it.
-    Public Function SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
-    End Function
+    ' Puts a breakpoint on the line: op.Complete once it is set, within the call or later, and the
+    ' library then waits for the margin to show it. op.Fail with IaWire.ErrRefused when there is no
+    ' such file or line, the line is blank or a comment, or the IDE takes none there.
+    Public Sub SetBreakpoint(ByVal file As String, ByVal line As Long, ByVal op As IaOperation)
+    End Sub
 
     ' Takes the breakpoint off the line; the library waits for the margin.
     Public Sub ClearBreakpoint(ByVal file As String, ByVal line As Long)
@@ -334,8 +342,10 @@ Class IaDebugWait
     ' errorPanel.press: the panel's bounds as last seen, and since when they have held.
     Public LastBounds As String
     Public StillMs As Double
-    ' debugger.setValue: its operation.
+    ' debugger.setValue, debugger.setBreakpoint: its operation.
     Public Op As IaOperation
+    ' debugger.setBreakpoint: the backend has not finished the operation yet.
+    Public Asking As Boolean
 End Class
 
 ' The requests and events of section 5.12.
@@ -541,11 +551,13 @@ Class IaDebugger
                 w.File = s
                 w.Line = line
                 If c.Method = "debugger.setBreakpoint" And Not HasBreakpoint(s, line) Then
-                    If Not mModel.SetBreakpoint(s, line) Then
-                        c.Fail IaWire.ErrRefused, s & " has no line " & line & " that can hold a breakpoint"
-                        Exit Sub
-                    End If
-                    w.AppliedMs = mClock.NowMs()
+                    Set w.Op = New IaOperation
+                    w.Op.Init Me, c
+                    w.Asking = True
+                    ' in the list first: the backend may finish the operation within the call
+                    mWaits.Add w
+                    mModel.SetBreakpoint s, line, w.Op
+                    Exit Sub
                 ElseIf c.Method = "debugger.clearBreakpoint" And HasBreakpoint(s, line) Then
                     mModel.ClearBreakpoint s, line
                     w.AppliedMs = mClock.NowMs()
@@ -718,6 +730,8 @@ Class IaDebugger
         For Each w In list
             If w.Call_.Finished Then
                 Drop w
+            ElseIf w.Asking Then
+                ' the backend has yet to finish the operation: past its timeout, the action runs on
             ElseIf w.Call_.TimedOut Then
                 Drop w
                 w.Call_.Fail IaWire.ErrTimeout, w.Call_.Method & " did not finish within its timeout"
@@ -1004,6 +1018,19 @@ Class IaDebugger
 
     Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
         If c.Finished Then Exit Sub
+        If c.Method = "debugger.setBreakpoint" Then
+            ' set: its wait for the margin begins, or ends at once when its time has run out
+            Dim s As IaDebugWait
+            For Each s In mWaits
+                If s.Op Is op Then
+                    s.Asking = False
+                    s.AppliedMs = mClock.NowMs()
+                    Exit For
+                End If
+            Next
+            Look
+            Exit Sub
+        End If
         Dim r As IaValue = IaJson.NewObject()
         Select Case c.Method
             Case "debugger.setValue"

@@ -562,9 +562,9 @@ Class StandinBackend
         Return Debugger.Breakpoints()
     End Function
 
-    Private Function IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
-        Return Debugger.SetBreakpoint(file, line)
-    End Function
+    Private Sub IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long, ByVal op As IaOperation)
+        Debugger.SetBreakpoint file, line, op
+    End Sub
 
     Private Sub IaDebuggerModel_ClearBreakpoint(ByVal file As String, ByVal line As Long)
         Debugger.ClearBreakpoint file, line

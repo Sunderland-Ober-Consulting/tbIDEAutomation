@@ -933,12 +933,14 @@ running and the actions `busy`.
 100 ms.
 
 Breakpoints are by line: a breakpoint's place has `column` 1. `setBreakpoint` on a line that holds
-one already, and `clearBreakpoint` on a line that holds none, answer at once. A line that cannot
-hold a breakpoint (no such file or line, or no statement on it) is `refused`.
+one already, and `clearBreakpoint` on a line that holds none, answer at once. `setBreakpoint` is
+`refused` for a file or a line that does not exist, a blank line and a comment. An IDE may take one on
+another line where the program never stops, such as a `Dim` without a value.
 
 `errorPanel.header` is the panel's heading, with the error's number (`Run-time error 9 (00000009)`),
 and `text` the error's description alone (`Subscript out of range`), without any caption the panel
-draws beside it.
+draws beside it. `errorPanel` can be null while the program is still paused with `reason` `error`: the
+panel can be closed, and it is not shown while another file or frame is.
 
 `debugger.errorPanel.press` with no error panel shown is `refused`. A button the panel does not
 have is `noSuchElement` with `{button}`. The panel moves after it is drawn, so the IDE presses only

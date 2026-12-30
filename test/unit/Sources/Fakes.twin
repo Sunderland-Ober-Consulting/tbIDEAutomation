@@ -2371,6 +2371,8 @@ Class FakeDebugger
     Public Bps As New Collection
     ' Lines SetBreakpoint refuses.
     Public BadLine As Long
+    ' SetBreakpoint leaves its operation in LastOp for the test to finish.
+    Public AskLater As Boolean
     Public Memory As New Collection
     Public Address As String
     Public Expression As String
@@ -2546,12 +2548,17 @@ Class FakeDebugger
         Return Bps
     End Function
 
-    Private Function IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long) As Boolean
+    Private Sub IaDebuggerModel_SetBreakpoint(ByVal file As String, ByVal line As Long, ByVal op As IaOperation)
         Log.Add "set " & file & ":" & line
-        If line = BadLine Then Return False
+        Set LastOp = op
+        If AskLater Then Exit Sub
+        If line = BadLine Then
+            op.Fail IaWire.ErrRefused, "no breakpoint there"
+            Exit Sub
+        End If
         Want Array("set", file, line)
-        Return True
-    End Function
+        op.Complete
+    End Sub
 
     Private Sub IaDebuggerModel_ClearBreakpoint(ByVal file As String, ByVal line As Long)
         Log.Add "clear " & file & ":" & line

@@ -134,6 +134,11 @@ test("a breakpoint set and cleared is answered once the margin shows it", async 
   assert.deepEqual(r.result, { breakpoints: [] }, JSON.stringify(r));
   r = await c.request("debugger.setBreakpoint", { file: main, line: 0 });
   assert.equal(r.error?.code, "invalidParams", JSON.stringify(r));
+  r = await c.request("debugger.setBreakpoint", { file: main, line: 9999 });
+  assert.equal(r.error?.code, "refused", JSON.stringify(r));
+  r = await c.request("debugger.setBreakpoint", { file: main.replace(/[^/]+$/, "None.twin"), line: 1 });
+  assert.equal(r.error?.code, "refused", JSON.stringify(r));
+  assert.deepEqual((await c.request("debugger.breakpoints", {})).result, { breakpoints: [] });
 });
 
 test("a watch added shows in the Watches panel, and clearWatches empties it", async (t) => {
