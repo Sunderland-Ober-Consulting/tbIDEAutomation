@@ -934,6 +934,10 @@ Breakpoints are by line: a breakpoint's place has `column` 1. `setBreakpoint` on
 one already, and `clearBreakpoint` on a line that holds none, answer at once. A line that cannot
 hold a breakpoint (no such file or line, or no statement on it) is `refused`.
 
+`errorPanel.header` is the panel's heading, with the error's number (`Run-time error 9 (00000009)`),
+and `text` the error's description alone (`Subscript out of range`), without any caption the panel
+draws beside it.
+
 `debugger.errorPanel.press` with no error panel shown is `refused`. A button the panel does not
 have is `noSuchElement` with `{button}`. The panel moves after it is drawn, so the IDE presses only
 once the panel's bounds have not changed for 100 ms and the `ui` condition has held as long. It

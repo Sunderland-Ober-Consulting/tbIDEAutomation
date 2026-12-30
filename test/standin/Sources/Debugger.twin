@@ -626,7 +626,7 @@ Class StandinDebugger
         mReason = why
         If why = "error" Then
             Set mPanel = New IaErrorPanel
-            mPanel.Header = "Run-time error " & mRun.ErrorNumber
+            mPanel.Header = "Run-time error " & mRun.ErrorNumber & " (" & Right$("0000000" & Hex$(mRun.ErrorNumber), 8) & ")"
             mPanel.Text = "Application-defined or object-defined error"
             mPanel.Frame = 0
             mPanel.Buttons.Add "Try Again"
