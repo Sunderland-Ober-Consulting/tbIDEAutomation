@@ -312,6 +312,7 @@ if (!docs) {
 }
 for (const j of jobs) {
   console.log(`affected: running ${j.name}`);
-  const r = spawnSync("python", ["-m", "drover", "run", ...j.args], { cwd: path.join(root, "ext", "PicoLanes", "python"), stdio: "inherit" });
+  // no input for Drover: it is shared with no other program (PicoLanes spec/job-file.md section 10)
+  const r = spawnSync("python", ["-m", "drover", "run", ...j.args], { cwd: path.join(root, "ext", "PicoLanes", "python"), stdio: ["ignore", "inherit", "inherit"] });
   if (r.status !== 0) process.exit(r.status ?? 2);
 }
