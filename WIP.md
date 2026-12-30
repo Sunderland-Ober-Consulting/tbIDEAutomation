@@ -243,12 +243,15 @@ documentation repository's `ide-automation` branch, where the design was done.
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
   `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
-- **`jobs/port.job.json`** runs `port/selftest.test.mjs` and `port/tests.test.mjs` against the
-  stand-in on win32 and win64, and `port/capture.test.mjs`. Three more run by hand, against an installed tblaunch (parameter
+- **`jobs/port.job.json`** runs `port/selftest.test.mjs`, `port/tests.test.mjs` and
+  `port/session.test.mjs` against the stand-in on win32 and win64, and
+  `port/capture.test.mjs`. Four more run by hand, against an installed tblaunch (parameter
   `tblaunch`), and write their reports to `out/port/`, which git ignores:
-  **`jobs/port-tblaunch.job.json`** runs the self-test and then `port/compare.mjs` on both arches,
-  over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
-  its cases split over eleven units per arch, `tbrun`'s in the units `run-*` and `tests-*`; and
+  **`jobs/port-tblaunch.job.json`** runs the self-test, the session's tests and `port/compare.mjs`
+  on both arches, over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
+  its cases split over eleven units per arch, `tbrun`'s in the units `run-*` and `tests-*`;
+  **`jobs/port-examples.job.json`** runs `port/compare-examples.mjs`, `check_examples` in four parts by
+  page, with 32-bit and 64-bit tblaunch, compile only (`compile-*`) and with `--build` (`build-*`); and
   **`jobs/port-repro.job.json`** runs `port/compare-repro.mjs` in twelve shards, which `only`,
   comma-separated slugs, narrows. Their `ide` names the twinBASIC.exe of the BETA that both sides
   run (default: the one the documentation's `findIde` picks, the newest).
@@ -332,7 +335,8 @@ documentation repository's `ide-automation` branch, where the design was done.
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
    `tbbuild`, `probe_build_twice`, and `tbrun`, whose `[TestCase]` Subs wait for tblaunch to be compared.
    `bug_repro` runs through `tbbuild` and `tbrun`, and all its reproducers that go through them have
-   been compared but those with such Subs.
+   been compared but those with such Subs. `check_examples` is ported too, and compared but with
+   `--llvm`.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

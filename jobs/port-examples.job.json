@@ -1,0 +1,463 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "port-examples",
+  "version": "0.10",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "ide": ""
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/port-examples",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {
+      "name": "compile-32-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-32-t.json"
+      ]
+    },
+    {
+      "name": "compile-32-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-32-u-z.json"
+      ]
+    },
+    {
+      "name": "compile-32-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-32-a-s.json"
+      ]
+    },
+    {
+      "name": "compile-32-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-32-reference.json"
+      ]
+    },
+    {
+      "name": "compile-64-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-64-t.json"
+      ]
+    },
+    {
+      "name": "compile-64-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-64-u-z.json"
+      ]
+    },
+    {
+      "name": "compile-64-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-64-a-s.json"
+      ]
+    },
+    {
+      "name": "compile-64-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--out",
+        "out\\port\\examples-compile-64-reference.json"
+      ]
+    },
+    {
+      "name": "build-32-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-32-t.json"
+      ]
+    },
+    {
+      "name": "build-32-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-32-u-z.json"
+      ]
+    },
+    {
+      "name": "build-32-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-32-a-s.json"
+      ]
+    },
+    {
+      "name": "build-32-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-32-reference.json"
+      ]
+    },
+    {
+      "name": "build-64-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-64-t.json"
+      ]
+    },
+    {
+      "name": "build-64-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-64-u-z.json"
+      ]
+    },
+    {
+      "name": "build-64-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-64-a-s.json"
+      ]
+    },
+    {
+      "name": "build-64-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--build",
+        "--out",
+        "out\\port\\examples-build-64-reference.json"
+      ]
+    }
+  ]
+}

@@ -234,14 +234,46 @@ export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
       events: ["compile.ended", ...["compiler.crashed", "compiler.safeMode"].filter((n) => opened.caps.has(n))],
     });
     if (!sub.result) throw new Error(`subscribe: ${JSON.stringify(sub.error)}`);
-    opened.crashed = c
-      .take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", { timeout: WATCH_MS, what: "a crash" })
-      .catch(() => null);
+    watchCrashes(opened);
     return opened;
   } catch (e) {
     await endIde(opened);
     throw e;
   }
+}
+
+// Watches for the next crash: `crashed` settles at it, or with null when the pipe closes.
+function watchCrashes(open) {
+  open.crashSeen = false;
+  open.crashed = open.c
+    .take((m) => m.event === "compiler.crashed" || m.event === "compiler.safeMode", { timeout: WATCH_MS, what: "a crash" })
+    .catch(() => null)
+    .then((m) => {
+      open.crashSeen = !!m;
+      return m;
+    });
+}
+
+/** Closes the open project, its changes discarded; nothing when none is open. */
+export async function closeProject({ c }) {
+  const r = await c.request("project.close", { discard: true, timeout: READY_MS }, { timeout: READY_MS + 5000 });
+  if (!r.result && r.error?.code !== "noProject") throw new Error(`project.close: ${JSON.stringify(r.error)}`);
+}
+
+/**
+ * Asks an IDE with no project open to open `project`, and returns at once: firstCompile takes the
+ * answer from `opening`, in place of `ready`. What the client has read is forgotten first, so that
+ * nothing of the project before is taken for this one's: a compile.ended, a crash, a console line.
+ */
+export function openProject(open, project) {
+  const { c } = open;
+  for (const kept of [c.log, c.raw, c.at, c.sent]) kept.length = 0;
+  c.taken.clear();
+  // a watch that has not seen a crash still waits, and serves this project too
+  if (open.crashSeen) watchCrashes(open);
+  open.opening = c
+    .request("project.open", { path: path.resolve(project), timeout: READY_MS }, { timeout: READY_MS + 5000 })
+    .catch((e) => ({ error: { message: e.message.split(";")[0] } }));
 }
 
 // The promise's value, or null after `ms`. The timer goes with the answer: one left running keeps a
@@ -291,7 +323,8 @@ function removeProfile(profile) {
 }
 
 /**
- * Wait for the project to open and for the compile it opened with to end.
+ * Wait for the project to open, as the IDE starts or by openProject, and for the compile it opened
+ * with to end.
  * @returns {Promise<{code?: number, message?: string, crashFiles?: string[], opened: boolean, openedIn: string | null}>}
  *   `code` is there when it did not
  */
@@ -299,7 +332,13 @@ export async function firstCompile(ide, { project, timeout = DEFAULT_COMPILE_MS 
   const { c, caps } = ide;
   const at = { opened: false, openedIn: null };
   const failed = await unlessCrashed(ide, async () => {
-    const ready = await c.event("ready", { timeout: READY_MS }).catch(() => null);
+    if (ide.opening) {
+      const r = await ide.opening;
+      if (!r.result) return { code: 3, message: `the IDE did not open ${project}: ${JSON.stringify(r.error)}` };
+    }
+    const ready = ide.opening
+      ? { params: { project: (await c.request("project.get", {})).result?.path } }
+      : await c.event("ready", { timeout: READY_MS }).catch(() => null);
     if (!ready) return { code: 3, message: `the IDE never reported ${project} as open within ${READY_MS / 1000} s` };
     at.opened = !!ready.params.project && sameProject(ready.params.project, project);
     if (!at.opened) return { code: 3, message: `the IDE opened ${ready.params.project ?? "no project"}, not ${project}` };
@@ -371,16 +410,27 @@ export async function compileFor(ide, { project, arch, timeout = DEFAULT_COMPILE
  * @param {number} [o.buildTimeout] ms for the build, from build.start to build.ended
  * @param {{done?: (lines: string[]) => boolean, runMs?: number, quietMs?: number} | null} [o.run]
  *   in place of `build`: build, and capture the [RunAfterBuild] procedure's output (captureRun)
+ * @param {object} [o.session]  an IdeSession of port/protocol-session.mjs to open the project in, which
+ *   owns the IDE: `ide` and `slot` are its business, and `how` is then "cold" or "switch". A project that a
+ *   switch opened and that ends in code 2, or that the IDE never opened, is taken once more in a new IDE
  * @param {(c: object, caps: Set<string>) => Promise<void>} [o.onReady]  for tests: called once the
  *   project is open and its first compile has ended, before compiler.setTarget, with the client
  *   and the names hello listed; the self-test ends the compiler there with test.killCompiler to
  *   reach code 4
  * @returns {Promise<{code: number, message: string, rows: string[], counts: number[], crashFiles: string[],
- *   arch: string, idePid: number | null, opened: boolean, how: "protocol", problems: object[], exit: number | null,
+ *   arch: string, idePid: number | null, opened: boolean, how: string, problems: object[], exit: number | null,
  *   openedIn: string | null, built: string | null, buildLog: string[], dialogs: string[], kept: false, run?: object}>}
  *   as compileProject's result; `problems` are the rows as the protocol gives them, and `exit` the IDE's exit code
  */
-export async function compileProject({
+export async function compileProject(o) {
+  const r = await compileOnce(o);
+  // A reused IDE's fault is never reported as the project's: session.after has ended that IDE, so
+  // this opens a new one.
+  if (!o.session || r.how !== "switch" || !(r.code === 2 || (r.code === 3 && !r.opened))) return r;
+  return { ...(await compileOnce(o)), retried: r.message };
+}
+
+async function compileOnce({
   project,
   ide,
   slot = null,
@@ -391,11 +441,15 @@ export async function compileProject({
   buildTimeout,
   run = null,
   onReady = null,
+  session = null,
 }) {
   let open = null;
+  let how = session ? "cold" : "protocol";
+  let ended = 2;
   let at = { opened: false, openedIn: null };
   let exit = null;
-  const result = (code, fields = {}) => ({
+  const result = (code, fields = {}) => ((ended = code), outcomeOf(code, fields));
+  const outcomeOf = (code, fields) => ({
     code,
     message: "",
     rows: [],
@@ -404,7 +458,7 @@ export async function compileProject({
     arch,
     idePid: open?.pid ?? null,
     opened: at.opened,
-    how: "protocol",
+    how,
     problems: [],
     openedIn: at.openedIn,
     built: null,
@@ -420,7 +474,8 @@ export async function compileProject({
   try {
     try {
       const needs = [...NEEDS, ...(run ? RUN_NEEDS : wantBuild ? BUILD_NEEDS : []), ...(llvm ? ["compiler.get"] : [])];
-      open = await openIde({ project, ide, slot, needs });
+      if (session) ({ c: open, how } = await session.open(project));
+      else open = await openIde({ project, ide, slot, needs });
     } catch (e) {
       return result(2, { message: e.message });
     }
@@ -452,6 +507,8 @@ export async function compileProject({
     if (!b.ok) return result(5, { ...found, message: b.message, buildLog: b.log });
     return result(0, { ...found, built: b.file, buildLog: b.log });
   } finally {
-    if (open) exit = await endIde(open);
+    // The session's IDE is kept for the next project, recovered, or ended (IdeSession.after).
+    if (session) await session.after(ended);
+    else if (open) exit = await endIde(open);
   }
 }

@@ -10,11 +10,13 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-build.mjs` | the documentation's `compileProject` (`scripts/lib/tb-build.mjs`), with `build`, `llvm` and `run`. Its steps are functions of their own: `openIde`, `firstCompile`, `compileFor`, `licenceOf`, `endIde`, `endIdeSync` |
 | `protocol-run.mjs` | `pressBuild` and `captureRun` (`tb-ide.mjs`, `tb-run.mjs`): a `[RunAfterBuild]` procedure's output, from the console's, build's and run's events |
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
+| `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
 | `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
-| `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs` | run the sweep's batches, the tools' cases and `bug_repro verify` both ways, and report the differences |
-| `selftest.test.mjs`, `tests.test.mjs`, `capture.test.mjs` | the port against one IDE; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
+| `tb-session-shim.mjs` | what `check_examples.mjs`, and no other module, gets for `tb-session` |
+| `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify` and `check_examples` both ways, and report the differences |
+| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `capture.test.mjs` | the port against one IDE; the session against one; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
 documentation's checkout.
@@ -26,7 +28,7 @@ documentation's checkout.
 | `sweep_attributes`, `tbbuild`, `probe_build_twice` | whole |
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. The compile cases of `--tests` agree with CDP. Its `[TestCase]` Subs have run against the stand-in only, through `runTest` and not through `tbrun`, which gives the IDE a packed project |
 | `bug_repro` | its `compile`, `build` and `run` reproducers, and the 5 `test` ones that hold compile cases alone. The other 52 `test` ones wait for tblaunch to serve `debugger.evaluate`; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
-| `check_examples` | not tried. It calls `compileProject` with `run`, which is ported, and with a `session`, which is refused |
+| `check_examples` | its compile-only run and its `--build`, over all 3,765 samples. `--llvm`, `--propose` and `--fresh` have not been compared; `--show` is refused |
 
 **Once tblaunch serves `debugger.evaluate`** (its contract 76): run `tests-cases` of
 `compare-tools.mjs` and the 52 reproducers of `compare-repro.mjs`. Both scripts leave them out unless
@@ -58,6 +60,8 @@ the units `tests-*` of `jobs/port-tools.job.json`.
   difference in a control's behaviour, or in an event's signature, is the sign.
 - **Jobs of this checkout take turns**, and one that waits 30 minutes gives up (exit 4, no unit run).
   Start one after the other has ended; `port-repro` takes about 35 minutes.
+- **`port-examples`** splits `check_examples` by page into four parts (`t`, `u-z`, `a-s`, `reference`) that
+  together hold every page. A part's exit code can be 1 on both sides, for a finding of the documentation's own.
 - **`--only` is one pattern**; give it once for each unit.
 - **`bug_repro verify` packs beside the sources**, so it runs on a copy (`BUG_REPRO_BUGS`), never on the
   documentation's own `bugs/`.

@@ -68,6 +68,21 @@
       ]
     },
     {
+      "name": "session-32",
+      "plain": true,
+      "cwd": "..",
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_ARCH": "win32"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\session.test.mjs"
+      ]
+    },
+    {
       "name": "selftest-64",
       "plain": true,
       "cwd": "..",
@@ -80,6 +95,21 @@
         "node",
         "--test",
         "port\\selftest.test.mjs"
+      ]
+    },
+    {
+      "name": "session-64",
+      "plain": true,
+      "cwd": "..",
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch64.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_ARCH": "win64"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\session.test.mjs"
       ]
     },
     {
