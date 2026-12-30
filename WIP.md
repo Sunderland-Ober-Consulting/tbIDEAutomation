@@ -307,7 +307,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **Before a tag, what changed since the last tag has passed** (owner, 2026-12-27): the
   session runs `node tools/affected.mjs --since-tag --run` on the commit it is about to tag, so
   that the runs cover everything since the previous tag, not only the last edit.
-- **The session tags; the owner pushes** (owner, 2026-12-26). A session puts the tag on each
+- **The session commits and tags; the owner pushes** (owner, 2026-12-26 and 2026-12-30). A session commits
+  finished work once what it needs has passed, without asking. It puts the tag on each
   commit whose version (`IaLibrary.twin` and `Settings`) is one no tag has yet, as soon as the
   commit is made, and says so. Pushing tags and branches to `origin` is the owner's, as pushing a
   commit is.
@@ -360,8 +361,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **Nothing writes outside this repository and the temp folder.**
 - **A user name never reaches a committed file**, a commit message included.
 - **Wayne Phillips' own sources are never used**: not fetched, not looked for, not kept.
-- **Commits**: concise one-line messages; no `Co-Authored-By:` or "Generated with" trailer. Never
-  push without the owner's request. `gh` is read-only; anything that writes to GitHub is the owner's.
+- **Commits**: concise one-line messages; no `Co-Authored-By:` or "Generated with" trailer. The
+  session makes them itself, and never pushes: that is the owner's. `gh` is read-only; anything that writes to GitHub is the owner's.
 - **Prose** is plain English for an international audience: active voice, present tense, one idea
   per sentence, no imported metaphors, no vague compliments. State what the IDE does; do not report
   having measured or observed it.
