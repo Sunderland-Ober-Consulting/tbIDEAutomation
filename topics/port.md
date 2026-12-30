@@ -42,7 +42,7 @@ saved settings for those.
 ## What the helpers ask of an IDE
 
 The helpers run against the stand-in alone so far: tblaunch 77.0 serves neither `element.*`, `input.*`, `dialog.*` nor
-`editor.*`, and a helper then throws the IDE's `unsupported`. Before a test runs over them on a real IDE, that IDE has to give:
+`editor.*`, and a helper then throws the IDE's `unsupported`. Contract 78 is to serve `command.*`, `dialog.*` and `notification.*`. Before a test runs over them on a real IDE, that IDE has to give:
 
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
   `command.execute` here (owner, 2026-12-30: a tool issues commands, and a click is for showing that a button works), and one on a menu of
@@ -64,7 +64,6 @@ four tests that click them (`packages`, `samples`, `vb6-import`, `references`) n
 
 - **`listViewItems`** gives each item's text and not its HTML, which no test reads.
 - **A click that fails** names the protocol's error and its data, and saves no picture of the page.
-
 - **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect
   in the page (`console-cleared-at-open`); `ide:console-cleared`, which shows it, has nothing to port.
 - **A lane's add-ins** come from its copy of the install alone, through `--addins`. Under `--automation` tblaunch loads none from APPDATA,

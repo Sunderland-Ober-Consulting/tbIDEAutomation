@@ -13,11 +13,20 @@ tblaunch 77.0 serves the lifecycle, the registry tree, the compiler and its prob
 the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), and `debugger.evaluate` in the `test`
 context. It withholds every other name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details.
 
-**The user interface is proposed next** (SPEC.md 5.2 to 5.5), in three slices: commands and boxes, with the private clipboard, the
-network and `shell.requested`; then elements and input; then menus. 60 of the 68 tools of the documentation that are still to be
-ported need it, and no other order opens much before it. The brief was sent to tbLauncher-10 on 2026-12-30. Three decisions are
-the owner's, and not taken: the slices and their order, whether `debugger.get`, `debugger.stopped` and the breakpoints follow
-the first slice, and whether the editor or the designer follows the third.
+**Contract 78 comes next**: built in tbLauncher on the library's 0.43.0, and not installed (2026-12-30; tbLauncher's
+`plan/PLAN-commands-boxes.md`). It adds `command.*`, `dialog.*` for the page's boxes and the nine file pickers, and
+`notification.*`. It withholds `dialog.setField`, and a box's `fields` are empty, since the page's fields have no id or label to go by.
+Of its 528 commands the page's table gives none a caption, so `caption` is the command's id until the menus are served.
+
+**The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
+network and `shell.requested`; elements and input; menus; and a first piece of the debugger. 60 of the 68 tools of the
+documentation that are still to be ported need the user interface. What is known of it for the backend:
+
+- **Protocol 1.5's rules go before the brief** where they differ (DESIGN.md decisions 35 to 39). The backend fills in
+  `properties.command` for each control that runs a command.
+- **The page's File > Open takes files alone**, so the suite's picker case needs `run.mjs --picker-file`.
+- **What input to a WebView2 does on a private desktop**, and whether the page gives stable handles while it redraws, are not
+  measured yet.
 
 ## Its control pipe: the prior art
 

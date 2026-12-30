@@ -70,7 +70,7 @@ to the page; none of that survives the move. This repository holds:
   as the compiler does.
   The protocol's names come from `IaCatalogue.twin` and SPEC.md section 10 (`lib/catalogue.mjs`).
 - **`test/standin/`**: a stand-in IDE, a built exe over the library whose backend serves the
-  lifecycle, the registry tree, a project and an editor held in memory (`Work.twin`), a
+  lifecycle, the registry tree, a project and an editor held in memory (`Work.twin`; the editor takes keys), a
   compiler of its own over them (`Compiler.twin`: compile events, problems, restart, target), a
   build and a console (`Build.twin`: build events, a `[RunAfterBuild]` Sub and its refusal,
   `console.execute` of a Sub's `Debug.Print`),
@@ -84,7 +84,8 @@ to the page; none of that survives the move. This repository holds:
   against to test itself.
 - **`port/`**: the documentation's tools ported to the protocol (stage 5), prototyped here and
   handed to the documentation repository once they agree with their CDP runs. `over-protocol.mjs`
-  runs a tool unchanged, with `protocol-build.mjs` and `protocol-run.mjs` in place of the CDP code,
+  runs a tool unchanged, with `protocol-build.mjs` and `protocol-run.mjs` in place of the CDP code, and
+  a lane test with `protocol-lane.mjs` and `protocol-operate.mjs` (the helpers that click, type and read),
   and the `compare*.mjs` run a tool both ways and report where the answers differ
   ([topics/port.md](topics/port.md)).
 
