@@ -113,6 +113,85 @@
       ]
     },
     {
+      "name": "addin-32",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "cmd",
+        "/c",
+        "mkdir",
+        "{jobdir}\\addins\\win32",
+        "{jobdir}\\addins\\win64",
+        "&&",
+        "{tblaunch}\\tblaunch.exe",
+        "build",
+        "port\\addin\\NotifyAddin",
+        "--arch",
+        "win32",
+        "--out",
+        "{jobdir}\\addins\\win32"
+      ]
+    },
+    {
+      "name": "addin-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "addin-32"
+      ],
+      "run": [
+        "cmd",
+        "/c",
+        "{tblaunch}\\tblaunch.exe",
+        "build",
+        "port\\addin\\NotifyAddin",
+        "--arch",
+        "win64",
+        "--out",
+        "{jobdir}\\addins\\win64"
+      ]
+    },
+    {
+      "name": "operate-32",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "addin-32"
+      ],
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_IDE": "{ide}",
+        "PORT_ADDINS": "{jobdir}\\addins",
+        "PORT_ARCH": "win32"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\operate.test.mjs"
+      ]
+    },
+    {
+      "name": "operate-64",
+      "plain": true,
+      "cwd": "..",
+      "after": [
+        "addin-64"
+      ],
+      "env": {
+        "PORT_EXE": "{tblaunch}\\tblaunch64.exe",
+        "PORT_ARGS": "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "PORT_IDE": "{ide}",
+        "PORT_ADDINS": "{jobdir}\\addins",
+        "PORT_ARCH": "win64"
+      },
+      "run": [
+        "node",
+        "--test",
+        "port\\operate.test.mjs"
+      ]
+    },
+    {
       "name": "compare-32",
       "plain": true,
       "cwd": "..",

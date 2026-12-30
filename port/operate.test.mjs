@@ -1,7 +1,11 @@
 // port/protocol-operate.mjs, the helpers a lane test clicks, types and reads with: against one IDE, over
 // the fixture ConformanceDemo opened as a lane opens it; and over scripted answers, for what the stand-in
 // does not have (tool windows, an add-in's button, a box that goes). PORT_EXE and PORT_ARGS are as in
-// selftest.test.mjs.
+// selftest.test.mjs. PORT_IDE names the twinBASIC.exe whose install a tblaunch in PORT_EXE runs (default:
+// the one the documentation's findIde picks). PORT_ADDINS names an add-ins folder that holds port/addin/NotifyAddin, built.
+//
+// A case skips when the IDE does not list what it needs, or has not the command it runs. So the stand-in
+// skips the ones on Clean, Restart and the About box, and tblaunch 78.0 the ones on the editor and the menus.
 
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -35,7 +39,11 @@ let main;
 
 before(async () => {
   stage = stageProject();
-  ide = await launchIde({ exe: process.env.PORT_EXE, project: stage.open });
+  // beside the folder that launchIde adds
+  if (process.env.PORT_ADDINS) process.env.PORT_ARGS = JSON.stringify([...JSON.parse(process.env.PORT_ARGS), "--addins", process.env.PORT_ADDINS]);
+  // launchIde gives the IDE this path as TB_IDE, and the add-ins folder beside it
+  const install = process.env.PORT_ARGS ? process.env.PORT_IDE || (await docs("tb-install.mjs")).findIde() : process.env.PORT_EXE;
+  ide = await launchIde({ exe: install, project: stage.open });
   c = await attachIde(ide);
   const first = await waitForCompile(c, { project: stage.open });
   assert.equal(first.code, undefined, JSON.stringify(first));
@@ -51,6 +59,50 @@ const needs = (t, ...names) => {
   if (lacking.length) t.skip(`the IDE does not list ${lacking.join(", ")}`);
   return lacking.length > 0;
 };
+
+// Skips when the IDE has not the command: it names every command of its own in command.list.
+const needsCommand = async (t, id) => {
+  if (needs(t, "command.execute", "command.get")) return true;
+  const r = await c.request("command.get", { id });
+  if (r.error?.code === "unknownCommand") return t.skip(`the IDE has no command ${id}`), true;
+  assert.ok(r.result, JSON.stringify(r));
+  return false;
+};
+
+// The first event `name` after `work`, within `ms`.
+async function eventAfter(name, work, ms) {
+  assert.deepEqual((await c.request("subscribe", { events: [name] })).result, {});
+  const n = ide.c.log.length;
+  await work();
+  const e = await until(() => ide.c.log.slice(n).find((m) => m.event === name), ms);
+  assert.ok(e, `no ${name} came`);
+  return e.params;
+}
+
+test("notifications reads an add-in's notification", async (t) => {
+  if (!process.env.PORT_ADDINS) return t.skip("PORT_ADDINS names no folder with NotifyAddin");
+  if (needs(t, "notification.list")) return;
+  const text = "NotifyAddin: the project has loaded";
+  const shown = await until(async () => (await op.notifications(c)).find((n) => n.trim() === text), 10000);
+  assert.ok(shown, `notifications: ${JSON.stringify(await op.notifications(c))}`);
+});
+
+test("messageBoxes reads two boxes, the one on top last, and answerMessageBox closes one at a time", async (t) => {
+  const about = "tbHelp_ShowAboutWindow";
+  if (needs(t, "dialog.list", "dialog.answer") || (await needsCommand(t, about))) return;
+  assert.deepEqual(await op.messageBoxes(c), []);
+  const count = (n) => until(async () => (await op.messageBoxes(c)).length === n, 10000);
+  await op.command(c, about);
+  assert.ok(await count(1), "the box did not come");
+  const [box] = await op.messageBoxes(c);
+  assert.ok(box.title && box.text && box.buttons.includes("Close"), JSON.stringify(box));
+  await op.command(c, about);
+  assert.ok(await count(2), "the second box did not come");
+  await op.answerMessageBox(c, "Close");
+  assert.ok(await count(1), "the box on top did not go");
+  await op.answerMessageBox(c, "Close");
+  assert.ok(await count(0), "the lower box did not go");
+});
 
 test("openFile puts the cursor at the place, and a file the project has not is named", async (t) => {
   if (needs(t, "editor.open", "editor.get")) return;
@@ -93,15 +145,32 @@ test("typeText and pressKey write at the cursor and over a selection", async (t)
   assert.equal(lf((await op.editorState(c)).selectedText), lf(await op.editorText(c)));
 });
 
-test("click on the page's Build button runs its command", async (t) => {
-  if (needs(t, "command.execute", "element.find", "build.ended")) return;
+test("elementRect gives the Build button's place", async (t) => {
+  if (needs(t, "element.find")) return;
   const r = await op.elementRect(c, "buildIcon");
   assert.ok(r.width > 0 && r.height > 0, JSON.stringify(r));
-  assert.deepEqual((await c.request("subscribe", { events: ["build.ended"] })).result, {});
+});
+
+test("click on the page's Build button runs its command", async (t) => {
+  if (needs(t, "build.ended") || (await needsCommand(t, "tbBuild_Start"))) return;
+  const ended = await eventAfter("build.ended", () => op.click(c, "buildIcon"), 20000);
+  assert.equal(ended.kind, "build");
+});
+
+test("click on the page's Clean button runs its command", async (t) => {
+  if (needs(t, "build.ended") || (await needsCommand(t, "tbBuild_Clean"))) return;
+  const ended = await eventAfter("build.ended", () => op.click(c, "trashIcon"), 20000);
+  assert.equal(ended.kind, "clean", JSON.stringify(ended));
+});
+
+test("click on the page's Restart button gives a new compiler, which compiles the project", async (t) => {
+  if (needs(t, "compiler.get") || (await needsCommand(t, "tbCompiler_Restart"))) return;
+  const from = (await c.request("compiler.get", {})).result.pid;
   const n = ide.c.log.length;
-  await op.click(c, "buildIcon");
-  const ended = await until(() => ide.c.log.slice(n).find((m) => m.event === "build.ended"), 20000);
-  assert.ok(ended, "no build.ended came after the click");
+  await op.click(c, "restartIcon");
+  const ended = await until(() => ide.c.log.slice(n).find((m) => m.event === "compile.ended" && m.params.pid !== from), 60000);
+  assert.ok(ended, "no compile of a new compiler ended");
+  assert.equal((await c.request("compiler.get", {})).result.pid, ended.params.pid);
 });
 
 test("click on a menu of the bar opens it", async (t) => {

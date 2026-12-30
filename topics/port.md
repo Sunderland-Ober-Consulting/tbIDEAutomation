@@ -21,7 +21,8 @@ sections named here are `spec/SPEC.md`'s.
 | `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs`, `edits.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; `captureRun` over scripted events with no IDE; and `lane/edits.mjs` against the documentation's tests as they are now, with no IDE |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
-documentation's checkout.
+documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASIC.exe that a tblaunch runs, and
+`PORT_ADDINS`, a folder with `NotifyAddin` built.
 
 ## What is ported
 
@@ -43,8 +44,10 @@ saved settings for those.
 
 ## What the helpers ask of an IDE
 
-The helpers run against the stand-in alone so far: tblaunch 77.0 serves neither `element.*`, `input.*`, `dialog.*` nor
-`editor.*`, and a helper then throws the IDE's `unsupported`. Contract 78 is to serve `command.*`, `dialog.*` and `notification.*`. Before a test runs over them on a real IDE, that IDE has to give:
+On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
+`answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 serves neither `element.*`, `input.*`, `menu.*` nor
+`editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
+those cases. The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
   `command.execute` here (owner, 2026-12-30: a tool issues commands, and a click is for showing that a button works), and one on a menu of

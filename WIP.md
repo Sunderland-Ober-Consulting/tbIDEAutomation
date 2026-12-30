@@ -258,8 +258,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   `port/session.test.mjs` and `port/operate.test.mjs` against the stand-in on win32 and win64, and
   `port/capture.test.mjs` and `port/edits.test.mjs`, which need no IDE. Five more run by hand, against an installed tblaunch (parameter
   `tblaunch`), and write their reports to `out/port/`, which git ignores:
-  **`jobs/port-tblaunch.job.json`** runs the self-test, the session's tests and `port/compare.mjs`
-  on both arches, over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
+  **`jobs/port-tblaunch.job.json`** runs the self-test, the session's tests, `port/operate.test.mjs` (with the add-in
+  `port/addin/NotifyAddin`, which it builds) and `port/compare.mjs` on both arches, the last over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
   its cases split over eleven units per arch, `tbrun`'s in the units `run-*` and `tests-*`;
   **`jobs/port-examples.job.json`** runs `port/compare-examples.mjs`, `check_examples` in four parts by
   page, with 32-bit and 64-bit tblaunch, compile only (`compile-*`), with `--build`

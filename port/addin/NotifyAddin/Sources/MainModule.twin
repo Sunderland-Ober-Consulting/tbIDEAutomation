@@ -1,0 +1,26 @@
+' The add-in of port/operate.test.mjs: it shows one notification once a project has loaded, for the
+' helper `notifications` to read.
+Module MainModule
+    [DllExport]
+    Public Function tbCreateCompilerAddin(ByVal Host As Host) As AddIn
+        Return New Notifier(Host)
+    End Function
+End Module
+
+' Not "NotifyAddin": a class named after its own project is TB5139.
+Private Class Notifier
+    Implements AddIn
+    Private WithEvents Host As Host
+
+    Public Sub New(ByVal Host As Host)
+        Set Me.Host = Host
+    End Sub
+
+    Private Property Get AddIn_Name() As String
+        Return "NotifyAddin"
+    End Property
+
+    Private Sub Host_OnProjectLoaded()
+        Host.ShowNotification "NotifyAddin: the project has loaded"
+    End Sub
+End Class
