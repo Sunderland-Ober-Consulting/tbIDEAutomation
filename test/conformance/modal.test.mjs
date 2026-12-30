@@ -6,7 +6,7 @@
 // on an element beneath it is covered. With a native picker pending on the UI thread (File > Open
 // Project...), the reads answer, a
 // request that needs the UI is answered timeout, and the picker's caller gets the answer given:
-// the project opens from the menu. An IDE that does not list what a case needs skips it.
+// the project opens from the menu, from a packed file where run.mjs --picker-file gives one. An IDE that does not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -207,12 +207,12 @@ test("with a native picker pending, the reads answer, a request that needs the U
   await notUnlocked(c);
   const held = await c.request("editor.get", { timeout: 1000 }, { timeout: 10000 });
   assert.equal(held.error?.code, "timeout", `a request that needs the UI while the picker waits: ${JSON.stringify(held)}`);
-  const a = await c.request("dialog.answer", { handle: d.handle, path: stage.open }, { timeout: 30000 });
+  const a = await c.request("dialog.answer", { handle: d.handle, path: stage.picked }, { timeout: 30000 });
   assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
   const closed = await c.event("dialog.closed");
-  assert.deepEqual(closed.params, { handle: d.handle, answer: stage.open });
+  assert.deepEqual(closed.params, { handle: d.handle, answer: stage.picked });
   const opening = await c.event("project.opening", { timeout: OPEN_MS });
-  assert.deepEqual(opening.params, { path: stage.open, source: "menu" });
+  assert.deepEqual(opening.params, { path: stage.picked, source: "menu" });
   await c.event("project.opened", { timeout: OPEN_MS });
   assert.equal((await loadedProject(c)).loaded, true);
   const inv = await invoking;

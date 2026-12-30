@@ -52,6 +52,19 @@
   ],
   "processes": [
     {
+      "name": "picker-file",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "cmd",
+        "/c",
+        "{tblaunch}\\tblaunch.exe",
+        "pack",
+        "test\\conformance\\fixture\\ConformanceDemo",
+        "{jobdir}\\ConformanceDemo.twinproj"
+      ]
+    },
+    {
       "name": "addin-32",
       "plain": true,
       "cwd": "..",
@@ -102,12 +115,15 @@
         "test\\conformance\\run.mjs",
         "{tblaunch}\\tblaunch.exe",
         "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--picker-file",
+        "{jobdir}\\ConformanceDemo.twinproj",
         "--addins",
         "{jobdir}\\addins",
         "--files",
         "{suite}"
       ],
       "after": [
+        "picker-file",
         "addin-32"
       ]
     },
@@ -123,12 +139,15 @@
         "test\\conformance\\run.mjs",
         "{tblaunch}\\tblaunch64.exe",
         "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--picker-file",
+        "{jobdir}\\ConformanceDemo.twinproj",
         "--addins",
         "{jobdir}\\addins",
         "--files",
         "{suite}"
       ],
       "after": [
+        "picker-file",
         "addin-64"
       ]
     }

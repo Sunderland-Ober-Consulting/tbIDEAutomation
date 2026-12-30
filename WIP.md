@@ -248,7 +248,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`jobs/tblaunch.job.json`** runs the conformance suite against an installed tblaunch's
   `ide`, 32-bit and 64-bit (`tblaunch.exe`, `tblaunch64.exe`), with tblaunch's args template;
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
-  `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
+  `suite` narrows it as the conformance job's does. It packs `ConformanceDemo` for the picker case
+  (`run.mjs --picker-file`), since the page's File > Open takes files alone. It holds the shared `llvm-cache` service, as
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
 - **`jobs/port.job.json`** runs `port/selftest.test.mjs`, `port/tests.test.mjs`,
   `port/session.test.mjs` and `port/operate.test.mjs` against the stand-in on win32 and win64, and

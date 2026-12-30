@@ -6,7 +6,7 @@
 // packed into a file (run.mjs --project-file), the copy is of the file, and the IDE is given it
 // instead; another project's is then the file of its name beside it.
 
-import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,8 +31,9 @@ export const BUILD_PROJECT = "BuildDemo";
 // passes, two that fail, and one that lasts 3 s.
 export const TEST_PROJECT = "TestDemo";
 
-// A copy of the project named: {open, main, remove}, where `open` is what the IDE is given, the folder or
-// the packed file, and `main` Main.twin's text in the fixture.
+// A copy of the project named: {open, picked, main, remove}, where `open` is what the IDE is given, the folder or
+// the packed file, `picked` what a file picker is answered with for ConformanceDemo (a copy of
+// TBIA_PICKER_FILE, run.mjs --picker-file, or else `open`), and `main` Main.twin's text in the fixture.
 export function stageProject(name = PROJECT_NAME) {
   const fixture = path.join(fixtures, name);
   const parent = mkdtempSync(path.join(tmpdir(), "tbia-project-"));
@@ -44,8 +45,16 @@ export function stageProject(name = PROJECT_NAME) {
   } else {
     cpSync(fixture, open, { recursive: true });
   }
+  let picked = open;
+  if (process.env.TBIA_PICKER_FILE && name === PROJECT_NAME) {
+    const dir = path.join(parent, "picked");
+    mkdirSync(dir);
+    picked = path.join(dir, path.basename(process.env.TBIA_PICKER_FILE));
+    copyFileSync(process.env.TBIA_PICKER_FILE, picked);
+  }
   return {
     open,
+    picked,
     parent,
     main: readFileSync(path.join(fixture, "Sources", "Main.twin"), "utf8"),
     remove: () => rmSync(parent, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }),
