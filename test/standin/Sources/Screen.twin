@@ -15,7 +15,8 @@
 '
 ' A press on File opens its menu, and a press on it again, or anywhere outside the menus, closes
 ' it; a release on an item runs it and closes the menu; Escape closes the menu, or else cancels
-' the save prompt. An item's action runs on the next Pump, after the click has been answered, as
+' the save prompt. Any other key goes to the code editor (Work.TypeKey) while no menu and no prompt
+' is up. An item's action runs on the next Pump, after the click has been answered, as
 ' a UI posts it: Open Project... makes a native call (IaServer.NativeCall, picker openProject)
 ' and opens the path given, as from the menu; Close Project closes the project as
 ' project.close {} does. The save prompt is Work's: project.close without discard on a project
@@ -465,6 +466,8 @@ Class StandinScreen
             ElseIf mDialog <> 0 Then
                 AnswerPrompt ""
             End If
+        ElseIf s.Kind = "down" And Len(mMenu) = 0 And mDialog = 0 Then
+            Work.TypeKey s
         End If
         s.Done
     End Sub

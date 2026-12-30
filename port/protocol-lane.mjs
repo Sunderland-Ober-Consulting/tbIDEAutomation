@@ -4,7 +4,9 @@
 // same names in tb-ide.mjs, tb-ide-console.mjs, tb-ide-addins.mjs and tb-operate.mjs (port/lane/).
 //
 // The connection a test holds is `connection`'s: `request` for the protocol, and no page to
-// evaluate JavaScript in, so a test that still does so fails with a message that says what it sent.
+// evaluate JavaScript in, so a test that still does so fails with a message that says what it sent. The mouse
+// events a test sends itself, in CDP's form, go to input.pointer. port/protocol-operate.mjs has the helpers
+// that click, type and read.
 //
 //   * The IDE runs the lane's copy of the install (TB_IDE), and loads the add-ins of that copy's
 //     addins folder (--addins). It loads none from APPDATA, so there is none to check.
@@ -19,6 +21,7 @@
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { mouseEvent } from "./protocol-operate.mjs";
 import { BUILD_NEEDS } from "./protocol-run.mjs";
 import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, rowText } from "./protocol-build.mjs";
 
@@ -56,7 +59,7 @@ export async function launchIde({ exe, project, slot = null, show, keep, userSet
 
 /** The connection of a lane test to the IDE `ide`. */
 export function connection(ide) {
-  return {
+  const c = {
     ide,
     caps: ide.caps,
     // JavaScript dialogs the page opened, which the lane reports: the protocol tells of the IDE's boxes.
@@ -64,6 +67,7 @@ export function connection(ide) {
     request: (...a) => ide.c.request(...a),
     async send(method, params) {
       if (method === "Emulation.setDeviceMetricsOverride" && params.width === PAGE.width && params.height === PAGE.height) return {};
+      if (method === "Input.dispatchMouseEvent") return mouseEvent(c, params);
       throw new Error(`not ported to the protocol: ${method} ${JSON.stringify(params)}`);
     },
     async evaluate(js) {
@@ -72,6 +76,7 @@ export function connection(ide) {
     // endIde quits over the pipe, after this
     close() {},
   };
+  return c;
 }
 
 export const attachIde = async (ide) => connection(ide);
@@ -178,4 +183,12 @@ export async function readConsole({ ide }, { timestamps = false, since = null } 
 export async function linesSince(c, mark = null, { prefix } = {}) {
   const lines = (await readConsole(c, { since: mark })).split("\n").map((l) => l.trim());
   return prefix === undefined ? lines : lines.filter((l) => l.startsWith(prefix)).map((l) => l.slice(prefix.length));
+}
+
+/** The URLs the add-ins asked to open: under the harness each prints `open <url>` instead. */
+export async function openedUrls(c, { since = null } = {}) {
+  return (await linesSince(c, since))
+    .map((l) => /^open (\S+)$/.exec(l))
+    .filter(Boolean)
+    .map((m) => m[1]);
 }

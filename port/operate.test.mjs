@@ -1,0 +1,247 @@
+// port/protocol-operate.mjs, the helpers a lane test clicks, types and reads with: against one IDE, over
+// the fixture ConformanceDemo opened as a lane opens it; and over scripted answers, for what the stand-in
+// does not have (tool windows, an add-in's button, a box that goes). PORT_EXE and PORT_ARGS are as in
+// selftest.test.mjs.
+
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { lf, mainPath, stageProject } from "../test/conformance/lib/project.mjs";
+import { attachIde, launchIde, shutdownIdeAsync, waitForCompile } from "./protocol-lane.mjs";
+import * as op from "./protocol-operate.mjs";
+import { selectorOf } from "./lane/targets.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const docs = (name) => import(pathToFileURL(path.join(process.env.TB_DOCS, "scripts", "lib", name)).href);
+if (!process.env.PORT_EXE) throw new Error("PORT_EXE must name the IDE");
+
+// What `check` returns once it is truthy, or null after `ms`.
+async function until(check, ms) {
+  for (const end = Date.now() + ms; ; await new Promise((r) => setTimeout(r, 50))) {
+    const v = await check();
+    if (v) return v;
+    if (Date.now() >= end) return null;
+  }
+}
+
+// ------------------------------------------------------------------ against the IDE
+
+let stage;
+let ide;
+let c;
+let main;
+
+before(async () => {
+  stage = stageProject();
+  ide = await launchIde({ exe: process.env.PORT_EXE, project: stage.open });
+  c = await attachIde(ide);
+  const first = await waitForCompile(c, { project: stage.open });
+  assert.equal(first.code, undefined, JSON.stringify(first));
+  main = await mainPath(c);
+});
+after(async () => {
+  await shutdownIdeAsync(ide);
+  stage?.remove();
+});
+
+const needs = (t, ...names) => {
+  const lacking = names.filter((n) => !c.caps.has(n));
+  if (lacking.length) t.skip(`the IDE does not list ${lacking.join(", ")}`);
+  return lacking.length > 0;
+};
+
+test("openFile puts the cursor at the place, and a file the project has not is named", async (t) => {
+  if (needs(t, "editor.open", "editor.get")) return;
+  await op.openFile(c, `twinbasic:${main}`, { line: 3, column: 9 });
+  const s = await op.editorState(c);
+  assert.deepEqual(
+    { ...s, lines: null },
+    {
+      file: main, line: 3, column: 9, selection: { startLine: 3, startColumn: 9, endLine: 3, endColumn: 9 },
+      selectedText: "", lineText: '        Debug.Print "Hello"', lines: null, focused: true,
+    },
+  );
+  assert.equal(lf(await op.editorText(c)), lf(stage.main));
+  await assert.rejects(op.openFile(c, "/ConformanceDemo/Sources/None.twin"), /the project has no file \/ConformanceDemo\/Sources\/None\.twin/);
+});
+
+test("typeText and pressKey write at the cursor and over a selection", async (t) => {
+  if (needs(t, "editor.open", "editor.setCursor", "editor.setSelection", "input.key", "input.text", "wait.idle")) return;
+  await op.openFile(c, main);
+  await op.setCursor(c, 3, 1);
+  await op.pressKey(c, "End");
+  await op.typeText(c, '\nDebug.Print "A+b!"');
+  assert.equal(await op.waitForEditAnswer(c), true);
+  assert.equal(await op.afterReveal(c), true);
+  // an editor may indent the new line
+  const s = await op.editorState(c);
+  assert.equal(s.line, 4);
+  assert.equal(s.lineText.trim(), 'Debug.Print "A+b!"');
+
+  const from = s.lineText.indexOf("A+b!") + 1;
+  await op.select(c, { startLine: 4, startColumn: from, endLine: 4, endColumn: from + 4 });
+  assert.equal((await op.editorState(c)).selectedText, "A+b!");
+  await op.pressKey(c, "Z");
+  assert.equal((await op.editorState(c)).lineText.trim(), 'Debug.Print "Z"');
+  await op.pressKey(c, "Backspace");
+  assert.equal((await op.editorState(c)).lineText.trim(), 'Debug.Print ""');
+  await op.pressKey(c, "ArrowUp");
+  assert.equal((await op.editorState(c)).line, 3);
+  await op.pressKey(c, "a", { ctrl: true });
+  assert.equal(lf((await op.editorState(c)).selectedText), lf(await op.editorText(c)));
+});
+
+test("click presses the Build button, by the page's id for it", async (t) => {
+  if (needs(t, "element.click", "element.find", "build.ended")) return;
+  const r = await op.elementRect(c, "buildIcon");
+  assert.ok(r.width > 0 && r.height > 0, JSON.stringify(r));
+  assert.deepEqual((await c.request("subscribe", { events: ["build.ended"] })).result, {});
+  const n = ide.c.log.length;
+  await op.click(c, "buildIcon");
+  const ended = await until(() => ide.c.log.slice(n).find((m) => m.event === "build.ended"), 20000);
+  assert.ok(ended, "no build.ended came after the click");
+});
+
+test("clickAt and a test's own mouse events: the File menu, and the editor's context menu", async (t) => {
+  if (needs(t, "input.pointer", "element.find", "menu.items", "editor.open")) return;
+  const open = async () => (await c.request("menu.items", {})).result.open;
+  const file = await op.elementRect(c, "rootMenuFile");
+  await op.clickAt(c, file.x + file.width / 2, file.y + file.height / 2);
+  assert.equal((await open()).length, 1);
+  await op.pressKey(c, "Escape");
+  assert.deepEqual(await open(), []);
+
+  await op.openFile(c, main);
+  const { nodes } = (await c.request("element.find", { selector: { role: "editor" } })).result;
+  const { bounds: b } = nodes[0];
+  const at = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at, button: "none", buttons: 0 });
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await c.send("Input.dispatchMouseEvent", { type, ...at, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+  }
+  assert.equal((await open()).length, 1);
+  await op.pressKey(c, "Escape");
+  assert.deepEqual(await open(), []);
+});
+
+test("click fails naming the target: one that is not there, and one the page alone can give", async (t) => {
+  if (needs(t, "element.click")) return;
+  await assert.rejects(op.click(c, { css: "div", text: "No Such Thing" }, { timeout: 200 }), /^Error: cannot click div with the text "No Such Thing": .*noSuchElement/);
+  await assert.rejects(op.click(c, "SAVEBTN"), /not ported to the protocol: the page's element #SAVEBTN/);
+});
+
+// Last, since the project closes: the editor has changes, so the IDE asks.
+test("messageBoxes reads the save prompt and answerMessageBox presses its button", async (t) => {
+  if (needs(t, "dialog.list", "dialog.answer", "project.close", "editor.open")) return;
+  await op.openFile(c, main);
+  await op.pressKey(c, "Home");
+  await op.typeText(c, " ");
+  assert.deepEqual(await op.messageBoxes(c), []);
+  const closing = c.request("project.close", {}, { timeout: 30000 });
+  const box = await until(async () => (await op.messageBoxes(c)).at(-1), 10000);
+  assert.ok(box?.buttons.includes("Cancel"), JSON.stringify(box));
+  assert.ok(box.title && box.text, JSON.stringify(box));
+  await op.answerMessageBox(c, "Cancel");
+  assert.equal((await closing).error?.code, "refused");
+  assert.deepEqual(await op.messageBoxes(c), []);
+});
+
+// ------------------------------------------------------------------ over scripted answers
+
+// A connection whose requests `answers` gives: a result, or {error}. `asked` keeps what was sent.
+function scripted(answers) {
+  const asked = [];
+  return {
+    asked,
+    async request(method, { timeout, ...params }) {
+      asked.push([method, params]);
+      const a = answers[method];
+      const r = typeof a === "function" ? a(params) : a;
+      return r?.error ? r : { result: r ?? {} };
+    },
+  };
+}
+const fails = (code, data) => ({ error: { code, message: code, data } });
+
+test("what a target of the page becomes", () => {
+  assert.deepEqual(selectorOf("addinButton-ShowToolWindow"), { selector: { id: "ShowToolWindow", role: "button" } });
+  assert.deepEqual(selectorOf({ toolWindow: "W", css: "#myButton11" }), { selector: { id: "W/myButton11" } });
+  assert.deepEqual(selectorOf({ toolWindow: "W", css: ".colMatch", text: "Dim x" }), { selector: { text: "Dim x" }, toolWindow: "W" });
+  assert.deepEqual(selectorOf({ css: ".msgBoxButton", text: "OK", last: true }), { selector: { role: "button", text: "OK", last: true } });
+  assert.throws(() => selectorOf({ css: ".modalTitleBarCloseBtn" }), /not ported to the protocol: the page's element \.modalTitleBarCloseBtn/);
+});
+
+test("a click in a tool window searches it, and searches again when it was drawn anew", async () => {
+  let root = 7;
+  const s = scripted({
+    "toolWindow.list": () => ({ windows: [{ id: "W", root }] }),
+    "element.click": ({ selector }) => (selector.within === 7 ? ((root = 8), fails("stale", { handle: 7 })) : {}),
+  });
+  await op.click(s, { toolWindow: "W", css: ".hit", text: "Collection.Add" }, { clickCount: 2 });
+  const clicks = s.asked.filter(([m]) => m === "element.click").map(([, p]) => p);
+  assert.deepEqual(clicks.map((p) => [p.selector, p.clickCount]), [
+    [{ text: "Collection.Add", within: 7 }, 2],
+    [{ text: "Collection.Add", within: 8 }, 2],
+  ]);
+  const none = scripted({ "toolWindow.list": { windows: [] } });
+  await assert.rejects(op.click(none, { toolWindow: "W", css: ".hit", text: "x" }, { timeout: 150 }), /cannot click \.hit with the text "x" in tool window W: there is no such element/);
+});
+
+test("a tool window's text is its innermost elements', and a list's items their texts", async () => {
+  const s = scripted({
+    "toolWindow.list": { windows: [{ id: "W", title: "T", visible: true, root: 1 }] },
+    "element.tree": { nodes: [{ handle: 1, text: "all of it" }, { handle: 2, text: "" }, { handle: 3, text: "11. ShowMessageBox" }, { handle: 4, text: "last" }], children: { 1: [2, 4], 2: [3] } },
+    "element.find": { nodes: [{ handle: 5 }] },
+    "element.items": { items: [{ index: 0, text: "one" }, { index: 1, text: "two" }], total: 2 },
+  });
+  assert.deepEqual(await op.toolWindow(s, "W"), { id: "W", title: "T", visible: true, text: "11. ShowMessageBox\nlast" });
+  assert.equal(await op.toolWindow(s, "Other"), null);
+  assert.deepEqual(await op.listViewItems(s, { toolWindow: "W", css: "#resultsList" }), [{ text: "one" }, { text: "two" }]);
+  assert.equal(await op.listViewItems(scripted({ "element.find": fails("noSuchElement") }), "buildIcon"), null);
+});
+
+test("answerMessageBox takes the box on top that has the button, and tries again when it goes", async () => {
+  const box = (handle, ...captions) => ({ handle, kind: "messageBox", title: "", text: "", buttons: captions.map((caption) => ({ caption })) });
+  let dialogs = [box(1, "OK"), box(2, "OK"), box(3, "Close"), { ...box(4, "OK"), kind: "native" }];
+  const s = scripted({
+    "dialog.list": () => ({ dialogs }),
+    "dialog.answer": ({ handle }) => (handle === 2 ? ((dialogs = [box(1, "OK")]), fails("stale")) : {}),
+  });
+  await op.answerMessageBox(s, "OK");
+  assert.deepEqual(s.asked.filter(([m]) => m === "dialog.answer").map(([, p]) => p), [{ handle: 2, button: "OK" }, { handle: 1, button: "OK" }]);
+});
+
+test("setCursor and select throw when the editor has not the focus", async () => {
+  const s = scripted({ "editor.get": { file: "/P/Sources/a.twin" }, "editor.setCursor": { focused: false }, "editor.setSelection": { focused: false } });
+  await assert.rejects(op.setCursor(s, 1, 1), /has not taken the focus/);
+  await assert.rejects(op.select(s, { startLine: 1, startColumn: 1, endLine: 1, endColumn: 2 }), /has not taken the focus/);
+});
+
+test("an IDE that does not serve a request is named by its answer", async () => {
+  await assert.rejects(op.pressKey(scripted({ "input.key": fails("unsupported") }), "F9"), /input\.key: unsupported/);
+});
+
+// ------------------------------------------------------------------ against the documentation's own
+
+test("a key's code and Shift are the ones the documentation's pressKey sends", async () => {
+  const { pressKey } = await docs("tb-input.mjs");
+  const names = ["Enter", "Tab", "ArrowUp", "Insert", "F1", "F12"];
+  for (let i = 32; i < 127; i++) names.push(String.fromCharCode(i));
+  for (const name of names) {
+    const sent = [];
+    await pressKey({ send: async (_, p) => void sent.push(p) }, name);
+    const key = sent.filter((p) => p.type !== "keyUp").at(-1);
+    assert.deepEqual(op.keyFor(name), { code: key.code, shift: key.modifiers === 8 }, name);
+  }
+  for (const name of ["é", "F13", "Nope"]) assert.throws(() => op.keyFor(name));
+});
+
+test("every helper the documentation's tb-operate gives reaches the IDE over the protocol, but waitFor", async () => {
+  const theirs = Object.keys(await docs("tb-operate.mjs"));
+  const shim = readFileSync(path.join(here, "lane", "tb-operate.mjs"), "utf8");
+  const ours = [...shim.matchAll(/^export \{([^}]*)\}/gm)].flatMap((m) => m[1].split(",").map((n) => n.trim()).filter(Boolean));
+  assert.deepEqual(theirs.filter((n) => !ours.includes(n)), ["waitFor"]);
+  assert.deepEqual(ours.filter((n) => !theirs.includes(n)), []);
+});

@@ -245,8 +245,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   its `tblaunch` parameter is the install's folder, which is not written into the job, and
   `suite` narrows it as the conformance job's does. It holds the shared `llvm-cache` service, as
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
-- **`jobs/port.job.json`** runs `port/selftest.test.mjs`, `port/tests.test.mjs` and
-  `port/session.test.mjs` against the stand-in on win32 and win64, and
+- **`jobs/port.job.json`** runs `port/selftest.test.mjs`, `port/tests.test.mjs`,
+  `port/session.test.mjs` and `port/operate.test.mjs` against the stand-in on win32 and win64, and
   `port/capture.test.mjs`. Five more run by hand, against an installed tblaunch (parameter
   `tblaunch`), and write their reports to `out/port/`, which git ignores:
   **`jobs/port-tblaunch.job.json`** runs the self-test, the session's tests and `port/compare.mjs`

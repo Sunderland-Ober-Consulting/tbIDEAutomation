@@ -12,12 +12,13 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
 | `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each |
+| `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
 | `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
 | `tb-session-shim.mjs` | what `check_examples.mjs`, and no other module, gets for `tb-session` |
 | `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs`, `compare-lanes.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify`, `check_examples` and the lane tests both ways, and report the differences |
-| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `capture.test.mjs` | the port against one IDE; the session against one; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
+| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
 documentation's checkout.
@@ -38,7 +39,32 @@ still needs: each goes into `lane/edits.mjs`. An IDE with no project, one shown 
 refused. `compare-lanes.mjs` takes no lane that names `settings`: the documentation's own runner guards the user's
 saved settings for those.
 
+## What the helpers ask of an IDE
+
+The helpers run against the stand-in alone so far: tblaunch 77.0 serves neither `element.*`, `input.*`, `dialog.*` nor
+`editor.*`, and a helper then throws the IDE's `unsupported`. Before a test runs over them on a real IDE, that IDE has to give:
+
+- **These ids.** SPEC.md names `toolbar.build` as an example; the others are what `lane/targets.mjs` expects, and are proposals:
+  `toolbar.clean`, `toolbar.restart`, and `menu.file`, `menu.edit`, `menu.view`, `menu.project`, `menu.format`, `menu.debug`, `menu.run`,
+  `menu.tools`, `menu.addins`, `menu.window`, `menu.help`.
+- **An add-in's toolbar button** under the id the add-in gave it, with role `button`. SPEC.md section 4 prefixes an add-in's id with its
+  tool window's, and does not say what a button in no tool window has.
+- **The focus in the code editor** after `editor.setCursor` and `editor.setSelection`, since the tests type next. SPEC.md does not
+  say so; the helpers throw when `focused` is false.
+- **A list view's items** through `element.items` on the element with the add-in's own id.
+
+Two more points that SPEC.md leaves open, which the helpers work around: whether a container's `text` holds its children's (a tool
+window's text is read from its innermost elements), and whether `visible` is false for an element scrolled out of view.
+
+**Refused by name**, since only the page can say what they are: the dialogs' `#SAVEBTN` and `#OKBTN`, and `.modalTitleBarCloseBtn`. The
+four tests that click them (`packages`, `samples`, `vb6-import`, `references`) need a line each in `edits.mjs`.
+
+**A test's own `Input.dispatchMouseEvent`** goes to `input.pointer`, one event for one. A key event a test sends itself is refused.
+
 ## Differences that stay
+
+- **`listViewItems`** gives each item's text and not its HTML, which no test reads.
+- **A click that fails** names the protocol's error and its data, and saves no picture of the page.
 
 - **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect
   in the page (`console-cleared-at-open`); `ide:console-cleared`, which shows it, has nothing to port.

@@ -7,7 +7,9 @@
 ' texts back on a save. Its file paths are /<project.name>/Sources/<file>. It draws nothing: the
 ' explorer's rows and the tabs have bounds of a fixed layout, a row 20 px high from y 40, a tab
 ' 100 px wide from x 200. Every edit is acknowledged at once, and the language requests answer
-' nothing found. A designer file opens in a tab that shows its designer (Designer.twin), and no
+' nothing found. The code editor always has the focus, and takes what a key types, Enter, Backspace,
+' Delete, the arrows, Home, End and Ctrl+A (TypeKey); Shift does not extend the selection, and any other
+' key does nothing. A designer file opens in a tab that shows its designer (Designer.twin), and no
 ' code: the requests that need a code editor are refused, or find nothing, while it is active.
 ' Its compiler (Compiler.twin) compiles the texts held here once the project opens
 ' and after each edit.
@@ -891,6 +893,105 @@ Class StandinWork
         op.Version = f.Version
         op.Complete
     End Sub
+
+    ' A key pressed in the code editor: what it types takes the place of the selection.
+    Public Sub TypeKey(ByVal s As IaInputStep)
+        Dim f As StandinFile = ActiveCode()
+        If f Is Nothing Then Exit Sub
+        Dim a As Long = Offset(f.Text, mLine, mColumn)
+        Dim b As Long = a
+        If Not mSelection Is Nothing Then
+            a = Offset(f.Text, mSelection.StartPlace.Line, mSelection.StartPlace.Column)
+            b = Offset(f.Text, mSelection.EndPlace.Line, mSelection.EndPlace.Column)
+            If b < a Then
+                Dim t As Long = a
+                a = b
+                b = t
+            End If
+        End If
+        If (s.Modifiers And (iaModCtrl Or iaModAlt Or iaModWin)) <> 0 Then
+            If s.Modifiers = iaModCtrl And LCase$(s.Key) = "a" Then
+                Dim all As New IaRange
+                Set all.StartPlace = PlaceAt(f.Text, 0)
+                Set all.EndPlace = PlaceAt(f.Text, Len(f.Text))
+                mLine = all.EndPlace.Line
+                mColumn = all.EndPlace.Column
+                Set mSelection = all
+                Server.Changed "editor.get"
+            End If
+            Exit Sub
+        End If
+        Dim lines() As String = TextLines(f.Text)
+        Select Case s.Key
+            Case "ArrowLeft"
+                If a = b Then a = Before(f.Text, a)
+                MoveTo f, a
+            Case "ArrowRight"
+                If a = b Then b = After(f.Text, b)
+                MoveTo f, b
+            Case "ArrowUp", "ArrowDown"
+                Dim line As Long = mLine + IIf(s.Key = "ArrowUp", -1, 1)
+                If line < 1 Or line > UBound(lines) + 1 Then Exit Sub
+                Dim column As Long = mColumn
+                If column > Len(lines(line - 1)) + 1 Then column = Len(lines(line - 1)) + 1
+                MoveTo f, Offset(f.Text, line, column)
+            Case "Home"
+                MoveTo f, Offset(f.Text, mLine, 1)
+            Case "End"
+                MoveTo f, Offset(f.Text, mLine, Len(lines(mLine - 1)) + 1)
+            Case "Backspace"
+                If a = b Then a = Before(f.Text, a)
+                TypeOver f, a, b, ""
+            Case "Delete"
+                If a = b Then b = After(f.Text, b)
+                TypeOver f, a, b, ""
+            Case "Enter"
+                TypeOver f, a, b, IIf(InStr(f.Text, vbCrLf) > 0, vbCrLf, vbLf)
+            Case Else
+                If Len(s.Text) > 0 Then TypeOver f, a, b, s.Text
+        End Select
+    End Sub
+
+    ' The characters after the first a, up to the first b, become typed, with the cursor after it.
+    Private Sub TypeOver(ByVal f As StandinFile, ByVal a As Long, ByVal b As Long, ByVal typed As String)
+        If a = b And Len(typed) = 0 Then Exit Sub
+        PutText f, Left$(f.Text, a) & typed & VBA.Mid$(f.Text, b + 1)
+        MoveTo f, a + Len(typed)
+    End Sub
+
+    ' The cursor after the first n characters, with nothing selected.
+    Private Sub MoveTo(ByVal f As StandinFile, ByVal n As Long)
+        Dim p As IaPlace = PlaceAt(f.Text, n)
+        mLine = p.Line
+        mColumn = p.Column
+        Set mSelection = Nothing
+        Server.Changed "editor.get"
+    End Sub
+
+    ' One character back from n, or on from it, a CR LF counting as one.
+    Private Function Before(ByVal text As String, ByVal n As Long) As Long
+        If n >= 2 Then
+            If VBA.Mid$(text, n - 1, 2) = vbCrLf Then Return n - 2
+        End If
+        If n > 0 Then Return n - 1
+        Return 0
+    End Function
+
+    Private Function After(ByVal text As String, ByVal n As Long) As Long
+        If VBA.Mid$(text, n + 1, 2) = vbCrLf Then Return n + 2
+        If n < Len(text) Then Return n + 1
+        Return n
+    End Function
+
+    ' The place after the first n characters of the text, in the active file: Offset's inverse.
+    Private Function PlaceAt(ByVal text As String, ByVal n As Long) As IaPlace
+        Dim head As String = Left$(text, n)
+        Dim p As New IaPlace
+        p.File = mActive
+        p.Line = UBound(Split(head & " ", vbLf)) + 1
+        p.Column = Len(head) - InStrRev(head, vbLf) + 1
+        Return p
+    End Function
 
     ' The designer changed its file's text.
     Public Sub DesignerEdited(ByVal f As StandinFile, ByVal newText As String)
