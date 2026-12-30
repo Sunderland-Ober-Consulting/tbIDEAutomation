@@ -19,6 +19,8 @@ const ASSERT_LINE = 11;
 const RAISE_LINE = 18;
 const PASSES_LINE = 5;
 const LASTS_MS = 3000;
+// The time limits a case is given to outlast, one try after another, each well within LASTS_MS.
+const SHORT_MS = [500, 1000, 1500];
 
 let stage = null;
 let run = null;
@@ -64,6 +66,30 @@ async function runCase(c, name) {
   }
 }
 
+// Runs the case `name`, which outlasts every one of SHORT_MS, and then Passes: {held, next}, the id of the
+// request answered timeout and the answer to Passes, which is `busy` while the case runs. On a loaded
+// machine the time can run out before the case has begun. The IDE is then done with the request, and
+// Passes runs: that try says nothing, and the next has a longer limit. An IDE that never holds the
+// actions fails the caller's check of `next` after the last try.
+async function outlast(c, name) {
+  let held;
+  let next;
+  for (const timeout of SHORT_MS) {
+    let r;
+    for (let again = 2; ; again--) {
+      r = await evaluate(c, name, { timeout });
+      // the compiler was busy, and the case did not run
+      if (!r.result?.message || again === 0) break;
+      await sleep(500);
+    }
+    assert.equal(r.error?.code, "timeout", JSON.stringify(r));
+    held = r.id;
+    next = await evaluate(c, "Cases.Passes");
+    if (!next.result) break;
+  }
+  return { held, next };
+}
+
 function failedAt(result, line) {
   assert.equal(result.ok, false, JSON.stringify(result));
   assert.ok(typeof result.error?.description === "string" && result.error.description !== "", JSON.stringify(result));
@@ -107,16 +133,8 @@ test("a test case that does not exist answers a message and no error", async (t)
 test("a test case that outlasts its timeout is answered timeout, and keeps actions busy until it ends", async (t) => {
   if (skipUnless(t)) return;
   const { c } = run;
-  let r;
-  for (let again = 2; ; again--) {
-    r = await evaluate(c, "Cases.Lasts", { timeout: LASTS_MS / 6 });
-    // the compiler was busy, and the case did not run
-    if (!r.result?.message || again === 0) break;
-    await sleep(500);
-  }
-  assert.equal(r.error?.code, "timeout", JSON.stringify(r));
-  const held = r.id;
-  r = await evaluate(c, "Cases.Passes");
+  const { held, next } = await outlast(c, "Cases.Lasts");
+  let r = next;
   assert.equal(r.error?.code, "busy", JSON.stringify(r));
   assert.equal(r.error.data?.id, held, JSON.stringify(r));
   // a read is answered meanwhile
@@ -147,14 +165,7 @@ test("a breakpoint in a test case does not pause it", async (t) => {
 test("compiler.restart ends a test case that has timed out, and the next case runs in the new compiler", async (t) => {
   if (skipUnless(t, "compiler.restart")) return;
   const { c } = run;
-  let r;
-  for (let again = 2; ; again--) {
-    r = await evaluate(c, "Cases.Hangs", { timeout: 500 });
-    if (!r.result?.message || again === 0) break;
-    await sleep(500);
-  }
-  assert.equal(r.error?.code, "timeout", JSON.stringify(r));
-  r = await evaluate(c, "Cases.Passes");
+  let { next: r } = await outlast(c, "Cases.Hangs");
   assert.equal(r.error?.code, "busy", JSON.stringify(r));
   r = await c.request("compiler.restart", { timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
   assert.ok(r.result && "pid" in r.result, JSON.stringify(r));
