@@ -1344,7 +1344,8 @@ and asserts, among the rest:
   two `wait.idle` is identical; `problems.get` after `compile.ended` has counts equal to the
   rows;
 - input: a click on a covered element is `covered`; `element.click` on the Build button starts a
-  build; a key pair fires an add-in shortcut; a right click opens a context menu read by
+  build; a key pair fires an add-in shortcut, and a click on an add-in's toolbar button, found by its
+  id, reaches the add-in; a right click opens a context menu read by
   `menu.items`;
 - console: `console.execute` of a Sub that ends answers `paused: false`, and of one that raises an
   error answers `paused: true` with `reason: "error"` and the lines it printed first;

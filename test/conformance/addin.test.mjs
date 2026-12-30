@@ -9,7 +9,15 @@
 // conformance job builds into <dir>\win32 and <dir>\win64; run.mjs --addins gives the folder as
 // TBIA_ADDINS), and once the fixture project has loaded, a key pair pressed with input.key fires the
 // shortcut the add-in registered: Shift+F1 prints "[ConformanceAddin] fired {shift}f1" to the
-// Debug Console. The case skips without TBIA_ADDINS, and when the IDE lists no add-in in
+// Debug Console.
+//
+// An add-in's toolbar button (SPEC.md section 4, and section 11's input item): the element
+// addin/<add-in>/<id>, by the add-in's name in compiler.get and the id it gave the button, is a
+// button, and element.click on it prints "[ConformanceAddin] clicked ConformanceAddinButton". An IDE
+// that serves no elements is still held to loading the add-in, which prints its first line once
+// it has added the button.
+//
+// Both cases skip without TBIA_ADDINS, and when the IDE lists no add-in in
 // compiler.get once its compiler is idle (the stand-in loads none: an add-in needs the IDE's host).
 
 import { test, before, after } from "node:test";
@@ -20,6 +28,7 @@ import { stageProject, loadedProject } from "./lib/project.mjs";
 
 const ADDINS = process.env.TBIA_ADDINS;
 const NAME = "ConformanceAddin";
+const BUTTON = "ConformanceAddinButton";
 const COMPILE_MS = 60000;
 
 let stage = null;
@@ -128,4 +137,35 @@ test("a key pair fires the shortcut an add-in loaded from --addins registered", 
   assert.deepEqual(r.result, {}, `input.key: ${JSON.stringify(r)}`);
   const line = await consoleLine(c, last, `[${NAME}] fired {shift}f1`, 15000);
   assert.ok(line.text.includes("fired {shift}f1"), JSON.stringify(line));
+});
+
+test("an add-in's toolbar button is addin/<add-in>/<id>, and a click on it reaches the add-in", { timeout: 300000 }, async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  if (skipsFor(t, run?.hello, failed, "project.get", "compiler.get", "console.lines", "console.wait")) return;
+  const { c } = run;
+  const addin = await listedAddin(c);
+  if (!addin) {
+    t.skip("the IDE loaded no add-in from --addins");
+    return;
+  }
+  assert.equal(addin.loaded, true, `the add-in did not load: ${JSON.stringify(addin)}`);
+  await consoleLine(c, 0, `[${NAME}] registered`, COMPILE_MS);
+  if (skipsFor(t, run.hello, failed, "element.wait", "element.click")) return;
+  if (run.hello.params.protocol.minor < 5) {
+    t.skip(`the IDE speaks protocol 1.${run.hello.params.protocol.minor}; an add-in's button id is 1.5's`);
+    return;
+  }
+  const selector = { id: `addin/${addin.name}/${BUTTON}` };
+  const w = await c.request("element.wait", { selector, state: "visible", timeout: 10000 }, { timeout: 15000 });
+  assert.ok(w.result?.node, `no ${selector.id}: ${JSON.stringify(w)}`);
+  assert.equal(w.result.node.id, selector.id);
+  assert.equal(w.result.node.role, "button", JSON.stringify(w.result.node));
+  assert.equal(w.result.node.enabled, true, JSON.stringify(w.result.node));
+  const last = (await c.request("console.lines", {})).result.last;
+  const r = await c.request("element.click", { selector }, { timeout: 15000 });
+  assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
+  await consoleLine(c, last, `[${NAME}] clicked ${BUTTON}`, 15000);
 });

@@ -3,7 +3,7 @@
 	"project.appTitle": "ConformanceAddin",
 	"project.buildPath": "${SourcePath}\\Build\\${ProjectName}_${Architecture}.${FileExtension}",
 	"project.buildType": "Standard DLL",
-	"project.description": "The conformance suite's add-in: one keyboard shortcut, Shift+F1, that prints a line to the Debug Console",
+	"project.description": "The conformance suite's add-in: one keyboard shortcut, Shift+F1, and one toolbar button, each of which prints a line to the Debug Console",
 	"project.exportPathIsV2": true,
 	"project.id": "{9E14E2ED-8A66-4EBB-A496-CD8D1DCBF874}",
 	"project.name": "ConformanceAddin",
