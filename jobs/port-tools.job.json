@@ -382,7 +382,7 @@
         "--arch",
         "win32",
         "--only",
-        "tests-compile",
+        "tests-compile,tests-cases",
         "--out",
         "out\\port\\tools-tests-win32.json"
       ]
@@ -508,7 +508,7 @@
         "--arch",
         "win64",
         "--only",
-        "tests-compile",
+        "tests-compile,tests-cases",
         "--out",
         "out\\port\\tools-tests-win64.json"
       ]

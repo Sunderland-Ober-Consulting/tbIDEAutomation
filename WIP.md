@@ -334,9 +334,8 @@ documentation repository's `ide-automation` branch, where the design was done.
    domain after another.
 5. The conformance suite here; the documentation's tools ported to the protocol one at a time,
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
-   `tbbuild`, `probe_build_twice`, and `tbrun`, whose `[TestCase]` Subs wait for tblaunch to be compared.
-   `bug_repro` runs through `tbbuild` and `tbrun`, and all its reproducers that go through them have
-   been compared but those with such Subs. `check_examples` is ported and compared too.
+   `tbbuild`, `probe_build_twice`, `tbrun` and `check_examples`. `bug_repro` runs through `tbbuild` and
+   `tbrun`, and all its reproducers that go through them have been compared.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules

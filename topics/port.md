@@ -26,14 +26,9 @@ documentation's checkout.
 | Tool | State |
 |---|---|
 | `sweep_attributes`, `tbbuild`, `probe_build_twice` | whole |
-| `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. The compile cases of `--tests` agree with CDP. Its `[TestCase]` Subs have run against the stand-in only, through `runTest` and not through `tbrun`, which gives the IDE a packed project |
-| `bug_repro` | its `compile`, `build` and `run` reproducers, and the 5 `test` ones that hold compile cases alone. The other 52 `test` ones wait for tblaunch to serve `debugger.evaluate`; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
+| `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. `--tests` agrees with CDP, in its compile cases and its `[TestCase]` Subs, which need tblaunch 76.0 or later |
+| `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `--propose` and `--fresh` have not been compared; `--show` is refused |
-
-**Once tblaunch serves `debugger.evaluate`** (its contract 76): run `tests-cases` of
-`compare-tools.mjs` and the 52 reproducers of `compare-repro.mjs`. Both scripts leave them out unless
-`--only` names them. When they agree, drop that rule (`evaluates` in each), and add `tests-cases` to
-the units `tests-*` of `jobs/port-tools.job.json`.
 
 ## Differences that stay
 

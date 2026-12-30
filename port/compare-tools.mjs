@@ -31,8 +31,7 @@
 // error over CDP, are not compared when only the CDP run has a `stopped`; the report's `known` says so.
 //
 // The `tests-` cases are tbrun's with --tests. tests-cases has [TestCase] Subs, which need
-// debugger.evaluate of the protocol's IDE, so it runs only when --only names it, until tblaunch serves
-// that.
+// debugger.evaluate of the protocol's IDE (tblaunch 76.0 or later).
 //
 // The exit code is 0 when every case agrees, 1 when one differs, 2 for a usage error.
 
@@ -162,7 +161,7 @@ const RUN_CASES = [
     flags: ["--tests"],
   },
   // its last case never ends, so it meets the limit, which its case Lasts (3 s) does not
-  { name: "tests-cases", src: fixture("TestDemo"), flags: ["--tests", "--compiler-run-timeout", "10"], evaluates: true },
+  { name: "tests-cases", src: fixture("TestDemo"), flags: ["--tests", "--compiler-run-timeout", "10"] },
 ];
 const only = values.only ? values.only.split(",") : null;
 const unknown = (only ?? []).filter((n) => n !== "twice" && ![...CASES, ...RUN_CASES].some((c) => c.name === n));
@@ -170,7 +169,7 @@ if (unknown.length) {
   console.error(`no such case: ${unknown.join(", ")}`);
   process.exit(2);
 }
-const picked = (name) => (only ? only.includes(name) : !RUN_CASES.some((c) => c.name === name && c.evaluates));
+const picked = (name) => !only || only.includes(name);
 
 // ------------------------------------------------------------------ running a tool
 function run(tool, args, protocol) {
