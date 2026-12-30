@@ -28,7 +28,7 @@ documentation's checkout.
 | `sweep_attributes`, `tbbuild`, `probe_build_twice` | whole |
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. The compile cases of `--tests` agree with CDP. Its `[TestCase]` Subs have run against the stand-in only, through `runTest` and not through `tbrun`, which gives the IDE a packed project |
 | `bug_repro` | its `compile`, `build` and `run` reproducers, and the 5 `test` ones that hold compile cases alone. The other 52 `test` ones wait for tblaunch to serve `debugger.evaluate`; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
-| `check_examples` | its compile-only run and its `--build`, over all 3,765 samples. `--llvm`, `--propose` and `--fresh` have not been compared; `--show` is refused |
+| `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `--propose` and `--fresh` have not been compared; `--show` is refused |
 
 **Once tblaunch serves `debugger.evaluate`** (its contract 76): run `tests-cases` of
 `compare-tools.mjs` and the 52 reproducers of `compare-repro.mjs`. Both scripts leave them out unless
@@ -62,6 +62,8 @@ the units `tests-*` of `jobs/port-tools.job.json`.
   Start one after the other has ended; `port-repro` takes about 35 minutes.
 - **`port-examples`** splits `check_examples` by page into four parts (`t`, `u-z`, `a-s`, `reference`) that
   together hold every page. A part's exit code can be 1 on both sides, for a finding of the documentation's own.
+  **Run its `llvm-*` units two at a time** (`--only`): six at once load the machine so that the CDP side meets
+  its limits, a build's 10 s among them, and gives another report or none.
 - **`--only` is one pattern**; give it once for each unit.
 - **`bug_repro verify` packs beside the sources**, so it runs on a copy (`BUG_REPRO_BUGS`), never on the
   documentation's own `bugs/`.

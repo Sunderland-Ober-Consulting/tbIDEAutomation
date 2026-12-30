@@ -458,6 +458,214 @@
         "--out",
         "out\\port\\examples-build-64-reference.json"
       ]
+    },
+    {
+      "name": "llvm-32-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-32-t.json"
+      ]
+    },
+    {
+      "name": "llvm-32-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-32-u-z.json"
+      ]
+    },
+    {
+      "name": "llvm-32-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-32-a-s.json"
+      ]
+    },
+    {
+      "name": "llvm-32-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-32-reference.json"
+      ]
+    },
+    {
+      "name": "llvm-64-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-64-t.json"
+      ]
+    },
+    {
+      "name": "llvm-64-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-64-u-z.json"
+      ]
+    },
+    {
+      "name": "llvm-64-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-64-a-s.json"
+      ]
+    },
+    {
+      "name": "llvm-64-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--llvm",
+        "--out",
+        "out\\port\\examples-llvm-64-reference.json"
+      ]
     }
   ]
 }

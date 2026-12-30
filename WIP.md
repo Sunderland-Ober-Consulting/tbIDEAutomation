@@ -251,7 +251,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   on both arches, over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,
   its cases split over eleven units per arch, `tbrun`'s in the units `run-*` and `tests-*`;
   **`jobs/port-examples.job.json`** runs `port/compare-examples.mjs`, `check_examples` in four parts by
-  page, with 32-bit and 64-bit tblaunch, compile only (`compile-*`) and with `--build` (`build-*`); and
+  page, with 32-bit and 64-bit tblaunch, compile only (`compile-*`), with `--build`
+  (`build-*`) and with `--llvm` (`llvm-*`); and
   **`jobs/port-repro.job.json`** runs `port/compare-repro.mjs` in twelve shards, which `only`,
   comma-separated slugs, narrows. Their `ide` names the twinBASIC.exe of the BETA that both sides
   run (default: the one the documentation's `findIde` picks, the newest).
@@ -335,8 +336,7 @@ documentation repository's `ide-automation` branch, where the design was done.
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
    `tbbuild`, `probe_build_twice`, and `tbrun`, whose `[TestCase]` Subs wait for tblaunch to be compared.
    `bug_repro` runs through `tbbuild` and `tbrun`, and all its reproducers that go through them have
-   been compared but those with such Subs. `check_examples` is ported too, and compared but with
-   `--llvm`.
+   been compared but those with such Subs. `check_examples` is ported and compared too.
 6. Handing it to Wayne, and publishing the specification.
 
 ## Rules
