@@ -25,7 +25,7 @@
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { EDITS } from "./lane/edits.mjs";
+import { isLaneFile, ported } from "./lane/edits.mjs";
 
 if (!process.env.PORT_EXE) throw new Error("PORT_EXE must name the IDE");
 const build = new URL("./tb-build-shim.mjs", import.meta.url).href;
@@ -40,14 +40,9 @@ const docsUrl = (rel) => pathToFileURL(path.join(process.env.TB_DOCS, rel)).href
 registerHooks({
   load(url, context, next) {
     const loaded = next(url, context);
-    const name = Object.keys(EDITS).find((f) => url === docsUrl(f));
-    if (!name) return loaded;
-    let source = String(loaded.source);
-    for (const [from, to] of EDITS[name]) {
-      if (source.split(from).length !== 2) throw new Error(`${name}: port/lane/edits.mjs no longer fits: ${from}`);
-      source = source.replace(from, () => to);
-    }
-    return { ...loaded, source };
+    const root = docsUrl("test/").replace(/test\/$/, "");
+    const name = url.startsWith(root) ? url.slice(root.length) : "";
+    return isLaneFile(name) ? { ...loaded, source: ported(name, String(loaded.source)) } : loaded;
   },
   resolve(specifier, context, next) {
     if (specifier.startsWith("docs:")) return next(docsUrl(`scripts/lib/${specifier.slice(5)}`), context);

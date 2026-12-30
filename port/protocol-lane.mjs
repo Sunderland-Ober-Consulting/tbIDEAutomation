@@ -3,7 +3,7 @@
 // documentation's own: port/over-protocol.mjs gives them these functions in place of the ones of the
 // same names in tb-ide.mjs, tb-ide-console.mjs, tb-ide-addins.mjs and tb-operate.mjs (port/lane/).
 //
-// The connection a test holds is `connection`'s: `request` for the protocol, and no page to
+// The connection a test holds is `connection`'s: `request`, `ask` and `command` for the protocol, and no page to
 // evaluate JavaScript in, so a test that still does so fails with a message that says what it sent. The mouse
 // events a test sends itself, in CDP's form, go to input.pointer. port/protocol-operate.mjs has the helpers
 // that click, type and read.
@@ -21,7 +21,7 @@
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { mouseEvent } from "./protocol-operate.mjs";
+import { ask, command, mouseEvent } from "./protocol-operate.mjs";
 import { BUILD_NEEDS } from "./protocol-run.mjs";
 import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, rowText } from "./protocol-build.mjs";
 
@@ -65,6 +65,8 @@ export function connection(ide) {
     // JavaScript dialogs the page opened, which the lane reports: the protocol tells of the IDE's boxes.
     dialogs: [],
     request: (...a) => ide.c.request(...a),
+    ask: (method, params) => ask(c, method, params),
+    command: (id) => command(c, id),
     async send(method, params) {
       if (method === "Emulation.setDeviceMetricsOverride" && params.width === PAGE.width && params.height === PAGE.height) return {};
       if (method === "Input.dispatchMouseEvent") return mouseEvent(c, params);

@@ -11,14 +11,14 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-run.mjs` | `pressBuild` and `captureRun` (`tb-ide.mjs`, `tb-run.mjs`): a `[RunAfterBuild]` procedure's output, from the console's, build's and run's events |
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
-| `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each |
+| `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each: `RULES` for every test, `EDITS` for one |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
 | `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
 | `tb-session-shim.mjs` | what `check_examples.mjs`, and no other module, gets for `tb-session` |
 | `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs`, `compare-lanes.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify`, `check_examples` and the lane tests both ways, and report the differences |
-| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
+| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs`, `edits.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; `captureRun` over scripted events with no IDE; and `lane/edits.mjs` against the documentation's tests as they are now, with no IDE |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
 documentation's checkout.
@@ -32,10 +32,12 @@ documentation's checkout.
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `--propose` and `--fresh` have not been compared; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
+| lane tests written, never run | `ide:assert`, `ide:debugger`, `ide:break-into` and `ide:watches`: they wait for an IDE that serves what "What the four debugger tests wait for" lists |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
-still needs: each goes into `lane/edits.mjs`. An IDE with no project, one shown or kept, and a lane that shares its IDE are
+still needs: each goes into `lane/edits.mjs`, after which `node --test port/edits.test.mjs` (`TB_DOCS` set, a second, no IDE) says
+whether it fits. `` c.evaluate(`executeIdeCommand("<id>")`) `` needs no edit: a rule makes it `c.command`, in every test. An IDE with no project, one shown or kept, and a lane that shares its IDE are
 refused. `compare-lanes.mjs` takes no lane that names `settings`: the documentation's own runner guards the user's
 saved settings for those.
 
@@ -60,8 +62,24 @@ four tests that click them (`packages`, `samples`, `vb6-import`, `references`) n
 
 **A test's own `Input.dispatchMouseEvent`** goes to `input.pointer`, one event for one. A key event a test sends itself is refused.
 
+## What the four debugger tests wait for
+
+`command.*`, `debugger.get` and `console.*` for all four; `debugger.errorPanel.press` for `assert` and `debugger`; `input.key` for `debugger` and
+`watches`; `editor.get` and `editor.decorations` for `break-into`; `editor.open` and `editor.setCursor` for `watches`; `debugger.addWatch` for
+`break-into` and `watches`, and `debugger.watches` for `watches`. `assert` needs commands, the debugger's state and the error panel alone, so it is the first to try.
+Three things in them are read from SPEC.md and seen on no IDE:
+
+- a call stack frame's `text` is the procedure's name alone (`Main`), as the page's frame has it;
+- the line stopped on has the page's class `activeDebugLineClass` in `editor.decorations`' `classes`, whose names SPEC.md leaves to the IDE;
+- `console.execute` answers when what it evaluates ends the program with an access violation (`break-into`).
+
 ## Differences that stay
 
+- **`ide:typing-after-open`** has nothing to port. It types within 700 ms of an open, while the page still puts the cursor back, and
+  `editor.open` answers only once that has ended.
+- **The error panel's label `DESCRIPTION:`** is the page's drawing. `debugger.get` gives the header and the text, so `ide:debugger` checks those.
+- **`ide:drag-drop-option`** compares the IDE's option with the editor's own, which the protocol does not give; only its
+  menu and the option can be ported.
 - **`listViewItems`** gives each item's text and not its HTML, which no test reads.
 - **A click that fails** names the protocol's error and its data, and saves no picture of the page.
 - **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect

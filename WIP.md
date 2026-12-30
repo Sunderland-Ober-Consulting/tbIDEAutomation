@@ -254,7 +254,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   Lanes defines it, since a case of `afterbuild.test.mjs` compiles with LLVM.
 - **`jobs/port.job.json`** runs `port/selftest.test.mjs`, `port/tests.test.mjs`,
   `port/session.test.mjs` and `port/operate.test.mjs` against the stand-in on win32 and win64, and
-  `port/capture.test.mjs`. Five more run by hand, against an installed tblaunch (parameter
+  `port/capture.test.mjs` and `port/edits.test.mjs`, which need no IDE. Five more run by hand, against an installed tblaunch (parameter
   `tblaunch`), and write their reports to `out/port/`, which git ignores:
   **`jobs/port-tblaunch.job.json`** runs the self-test, the session's tests and `port/compare.mjs`
   on both arches, over `batches` batches (default 4); **`jobs/port-tools.job.json`** runs `port/compare-tools.mjs`,

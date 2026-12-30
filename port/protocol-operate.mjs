@@ -3,7 +3,7 @@
 // same answers. port/lane/tb-operate.mjs gives them to the tests.
 //
 //   * click on one of the IDE's own buttons is command.execute of its command, and on a menu of the bar
-//     menu.open; on anything else it is element.click, which aims, waits, scrolls and checks where the press lands as tb-click.mjs
+//     menu.open; on a button of the debugger's error panel debugger.errorPanel.press; on anything else it is element.click, which aims, waits, scrolls and checks where the press lands as tb-click.mjs
 //     does (SPEC.md section 5.2). port/lane/targets.mjs says what a target of the page becomes.
 //   * The keys are input.key and input.text, which press the modifiers in the same order.
 //   * openFile, setCursor and select are the editor's requests, which answer once the cursor is final, so
@@ -15,7 +15,7 @@
 // error names no picture of the page. An IDE that does not list a request answers it `unsupported`, and
 // the helper throws that.
 
-import { COMMANDS, MENUS, named, selectorOf } from "./lane/targets.mjs";
+import { COMMANDS, ERROR_PANEL_BUTTON, MENUS, named, selectorOf } from "./lane/targets.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // SPEC.md's default limit of a request, and how much longer the client waits for the answer.
@@ -23,7 +23,7 @@ const LIMIT_MS = 30000;
 const ANSWER_MS = 5000;
 
 // The request's result; throws an Error with the answer's `code` and `data`.
-async function ask(c, method, params = {}, limit = LIMIT_MS) {
+export async function ask(c, method, params = {}, limit = LIMIT_MS) {
   const r = await c.request(method, { ...params, timeout: limit }, { timeout: limit + ANSWER_MS });
   if (r.result) return r.result;
   const e = r.error ?? {};
@@ -66,7 +66,7 @@ async function find(c, target) {
 }
 
 // Runs a command once it is enabled.
-async function command(c, id, until) {
+export async function command(c, id, until = Date.now() + 5000) {
   for (;;) {
     try {
       return await ask(c, "command.execute", { id });
@@ -77,8 +77,22 @@ async function command(c, id, until) {
   }
 }
 
+// Presses a button of the debugger's error panel, once the panel is shown with it. The IDE waits for the panel
+// to stand still.
+async function pressErrorPanel(c, button, until) {
+  for (;;) {
+    try {
+      return await ask(c, "debugger.errorPanel.press", { button });
+    } catch (e) {
+      if (!["refused", "noSuchElement"].includes(e.code) || Date.now() >= until) throw e;
+    }
+    await sleep(100);
+  }
+}
+
 export async function click(c, target, { timeout = 5000, clickCount = 1 } = {}) {
   const until = Date.now() + timeout;
+  if (target.css === ERROR_PANEL_BUTTON) return void (await pressErrorPanel(c, target.text, until));
   if (typeof target === "string" && Object.hasOwn(COMMANDS, target)) return void (await command(c, COMMANDS[target], until));
   if (typeof target === "string" && Object.hasOwn(MENUS, target)) return void (await ask(c, "menu.open", { path: [MENUS[target]], waitMs: timeout }, timeout + LIMIT_MS));
   let why = "there is no such element";

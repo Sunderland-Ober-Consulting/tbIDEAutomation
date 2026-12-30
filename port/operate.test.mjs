@@ -199,6 +199,15 @@ test("a command that is disabled is tried again until it is enabled", async () =
   await assert.rejects(op.click(scripted({ "command.execute": fails("disabled") }), "trashIcon", { timeout: 150 }), /command\.execute: disabled/);
 });
 
+test("a click on the error panel's button is errorPanel.press, tried again until the panel is there", async () => {
+  let n = 0;
+  const s = scripted({ "debugger.errorPanel.press": () => (++n < 3 ? fails("refused") : {}) });
+  await op.click(s, { css: ".errorWidgetButton", text: "Stop" });
+  assert.deepEqual(s.asked, Array(3).fill(["debugger.errorPanel.press", { button: "Stop" }]));
+  const none = scripted({ "debugger.errorPanel.press": fails("noSuchElement") });
+  await assert.rejects(op.click(none, { css: ".errorWidgetButton", text: "Nope" }, { timeout: 150 }), /debugger\.errorPanel\.press: noSuchElement/);
+});
+
 test("a click in a tool window searches it, and searches again when it was drawn anew", async () => {
   let root = 7;
   const s = scripted({

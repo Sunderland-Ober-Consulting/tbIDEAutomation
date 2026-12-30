@@ -235,6 +235,16 @@
         "--test",
         "port\\capture.test.mjs"
       ]
+    },
+    {
+      "name": "edits",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "--test",
+        "port\\edits.test.mjs"
+      ]
     }
   ]
 }

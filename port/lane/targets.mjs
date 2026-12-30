@@ -5,11 +5,13 @@
 // IDE's own is its command here, COMMANDS, and one on a menu of the bar opens the menu, MENUS. That the
 // buttons themselves work is the conformance suite's to show (input.test.mjs).
 //
+// A button of the debugger's error panel, ERROR_PANEL_BUTTON, is debugger.errorPanel.press.
+//
 // Any other target is a Selector (SPEC.md section 4). A CSS selector says where an element is in the page,
 // which no other IDE has. What can be kept of it:
 //   #<id>              in a tool window, the add-in's own id
-//   anything + text    the text, in the tool window when one is named; a button for the two classes that are
-//                      always buttons
+//   anything + text    the text, in the tool window when one is named; a button for the class that is
+//                      always one
 // The rest (an id of a dialog's button, a class alone) says nothing without the page, and is refused by
 // name: the test's own line then goes into edits.mjs.
 
@@ -29,7 +31,9 @@ export const MENUS = {
   rootMenuWindows: "Window",
   rootMenuHelp: "Help",
 };
-const BUTTON_CLASS = /\.(?:msgBoxButton|errorWidgetButton)$/;
+/** The class of the error panel's buttons, which debugger.errorPanel.press presses by their text. */
+export const ERROR_PANEL_BUTTON = ".errorWidgetButton";
+const BUTTON_CLASS = /\.msgBoxButton$/;
 
 /** A target as a message names it, as tb-click.mjs names it. */
 export function named(target) {
