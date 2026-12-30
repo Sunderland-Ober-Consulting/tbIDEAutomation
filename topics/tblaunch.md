@@ -7,6 +7,18 @@ page in a WebView2 window of its own: it owns the WebView2 (the DevTools protoco
 compiler socket, runs the page server and the compilers in its job, and serves a client-named
 pipe. That is why the `WebViewBackend` lives there (owner, 2026-12-25).
 
+## What it serves, and what comes next
+
+tblaunch 77.0 serves the lifecycle, the registry tree, the compiler and its problems, the console (but `console.input`),
+the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), and `debugger.evaluate` in the `test`
+context. It withholds every other name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details.
+
+**The user interface is proposed next** (SPEC.md 5.2 to 5.5), in three slices: commands and boxes, with the private clipboard, the
+network and `shell.requested`; then elements and input; then menus. 60 of the 68 tools of the documentation that are still to be
+ported need it, and no other order opens much before it. The brief was sent to tbLauncher-10 on 2026-12-30. Three decisions are
+the owner's, and not taken: the slices and their order, whether `debugger.get`, `debugger.stopped` and the breakpoints follow
+the first slice, and whether the editor or the designer follows the third.
+
 ## Its control pipe: the prior art
 
 tblaunch already has an IDE control channel over a named pipe, given by `--control <name>`. Its
@@ -80,17 +92,19 @@ is taken as a release, fixed by its version and SHA-256 (WIP.md, "Local checkout
   `Sources/Automation`; outside them only `Launcher.twin` uses what is inside, in three places. The
   lasting cost is building and checking both. The core still needs the documentation repository, for
   `impexp` and the broker, so it is best made after `impexp` has moved to tbLauncher and the broker
-  to PicoLanes. The replay job would keep needing the IDE mode.
+  to PicoLanes, and the owner has decided so (2026-12-30). The replay job would keep needing the IDE mode.
 
 ## What the compiler does in a test case
 
-For the backend that serves `debugger.evaluate` in the `test` context (`spec/SPEC.md` section 5.12),
-over CDP in BETA 1064 on both arches, and told to tbLauncher-10:
+What a backend that serves `debugger.evaluate` in the `test` context (`spec/SPEC.md` section 5.12) has to
+expect, over CDP in BETA 1064 on both arches. tblaunch has served it from 76.0:
 
 - The compiler sends `continued` and thread events for a case, which must not raise `run.started`.
 - A breakpoint does not pause a case, and no stop event comes. A `Stop` passes too (BETA 1067).
 - A failed assertion and a run-time error come with their line, and the next case runs.
 - "main thread is busy" is answered at once, as `success` false with that message, now and then for
   a case that nothing blocks. The case did not run, and can be sent again.
+- **The pipe's thread answers a `timeout` by itself**, before the server's own clock says so. Whatever asks whether a
+  request's time has run out goes through `IaCall.TimedOut`, which asks the output (`IaOutput.Taken`).
 - The page's restart of the compiler takes about 2.6 s while a case loops, and the new compiler runs
   the next case.

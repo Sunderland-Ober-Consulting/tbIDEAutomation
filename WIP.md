@@ -11,7 +11,7 @@ loaded automatically**: open the one covering what you are about to change.
 
 | About to | Read first |
 |---|---|
-| work on the `WebViewBackend`, or anything tblaunch has to provide | [topics/tblaunch.md](topics/tblaunch.md) --- its control pipe, the prior art this protocol grew from, and how work with its session goes |
+| work on the `WebViewBackend`, or anything tblaunch has to provide | [topics/tblaunch.md](topics/tblaunch.md) --- what it serves and what comes next, its control pipe, the prior art this protocol grew from, and how work with its session goes |
 | work on `port/`, or compare a tool over the protocol with its CDP run | [topics/port.md](topics/port.md) --- the port's files, what is ported, the differences that stay, and what a comparison depends on |
 
 **Where a note belongs: this file holds what every session must follow.** A rule or a fact that
@@ -141,7 +141,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   `addinsRoot` kept as the first one's `<arch>` subfolder.
 - **Each add-in in `compiler.get` names the folder it came from** (owner, 2026-12-29;
   `spec/DESIGN.md` decision 31): `root`, an entry of `addinsRoots` or `null` when the IDE cannot
-  tell, beside `file`, in protocol 1.4. tblaunch does not serve it yet.
+  tell, beside `file`, in protocol 1.4.
 - **`editor.open` opens a designer, and the open designer is the active tab's** (owner,
   2026-12-29; `spec/DESIGN.md` decision 29): no `designer.open`, and the protocol stays at 1.3.
 - **`build.ended` comes once a build can no longer be refused, and `run.started` follows it**
@@ -154,6 +154,8 @@ documentation repository's `ide-automation` branch, where the design was done.
   `spec/DESIGN.md` decision 33): a case that failed has an `error`, one that did not run a
   `message`, and one that outlasts its `timeout` keeps the actions `busy` until it ends, but for
   `compiler.restart`, which ends it (decision 34).
+- **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
+  nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
   `Pump` or before any other line, so that a flood costs less (`IaSoonOutput`, `IaPipeHost`).
 - **SPEC.md's readings are approved** (2026-12-28): where the specification left a case open,
