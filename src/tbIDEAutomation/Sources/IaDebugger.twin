@@ -145,16 +145,31 @@ End Class
 [COMCreatable(False)]
 Class IaMemoryRow
     Public Address As String
-    ' The bytes as the pane shows them.
+    ' The cells as the pane shows them, with a space between.
     Public Bytes As String
     ' The bytes as text, as the pane shows them.
     Public Text As String
+    ' The state of each cell of Bytes, in order: "read", "loading" or "unreadable". Empty when every
+    ' cell has been read.
+    Public Cells As New Collection
 
     Public Function ToJson() As IaValue
         Dim v As IaValue = IaJson.NewObject()
         v.SetMember "address", IaJson.NewString(Address)
         v.SetMember "bytes", IaJson.NewString(Bytes)
         v.SetMember "text", IaJson.NewString(Text)
+        Dim a As IaValue = IaJson.NewArray()
+        Dim state As Variant
+        If Cells.Count > 0 Then
+            For Each state In Cells
+                a.AddItem IaJson.NewString(CStr(state))
+            Next
+        ElseIf Len(Trim$(Bytes)) > 0 Then
+            For Each state In Split(Trim$(Bytes), " ")
+                a.AddItem IaJson.NewString("read")
+            Next
+        End If
+        v.SetMember "cells", a
         Return v
     End Function
 End Class
@@ -277,7 +292,9 @@ Class IaDebuggerModel
     Public Sub PressErrorButton(ByVal button As String, ByVal op As IaOperation)
     End Sub
 
-    ' Shows the memory pane at the expression; the backend completes op once its rows show it.
+    ' Enters the expression in the memory pane's box; the backend completes op once the rows show it,
+    ' or the pane has marked it as one it cannot show (which is no failure), or has left both as they
+    ' were. Cells can still be loading then.
     Public Sub ShowMemory(ByVal expression As String, ByVal op As IaOperation)
     End Sub
 
@@ -285,8 +302,17 @@ Class IaDebuggerModel
     Public Function MemoryRows() As Collection
     End Function
 
-    ' The address the memory pane shows; "" for none.
+    ' The address the pane's expression names, whole: upper-case hexadecimal digits, no prefix and no
+    ' leading zeros; "" while the pane has shown none.
     Public Function MemoryAddress() As String
+    End Function
+
+    ' What the memory pane's box holds; "" before anything is entered.
+    Public Function MemoryExpression() As String
+    End Function
+
+    ' False while the pane marks its expression as one it cannot show; true otherwise.
+    Public Function MemoryValid() As Boolean
     End Function
 End Class
 
@@ -579,10 +605,7 @@ Class IaDebugger
                 op.Init Me, c
                 mModel.ShowMemory s, op
             Case "debugger.memory.get"
-                Set r = IaJson.NewObject()
-                r.SetMember "rows", MemoryJson()
-                r.SetMember "address", IaJson.NewString(mModel.MemoryAddress())
-                c.Respond r
+                c.Respond MemoryJson()
             Case Else
                 Err.Raise 5, "IaDebugger", "not a request of section 5.12: " & c.Method
         End Select
@@ -947,6 +970,9 @@ Class IaDebugger
     End Function
 
     Private Function MemoryJson() As IaValue
+        Dim v As IaValue = IaJson.NewObject()
+        v.SetMember "expression", IaJson.NewString(mModel.MemoryExpression())
+        v.SetMember "valid", IaJson.NewBool(mModel.MemoryValid())
         Dim a As IaValue = IaJson.NewArray()
         Dim rows As Collection = mModel.MemoryRows()
         Dim m As IaMemoryRow
@@ -955,7 +981,9 @@ Class IaDebugger
                 a.AddItem m.ToJson()
             Next
         End If
-        Return a
+        v.SetMember "rows", a
+        v.SetMember "address", IaJson.NewString(mModel.MemoryAddress())
+        Return v
     End Function
 
     ' ---- the operations --------------------------------------------------------------------------
@@ -992,7 +1020,7 @@ Class IaDebugger
             Case "debugger.hover"
                 If op.HasText Then r.SetMember "text", IaJson.NewString(op.Text) Else r.SetMember "text", IaJson.NewNull()
             Case "debugger.memory.show"
-                r.SetMember "rows", MemoryJson()
+                Set r = MemoryJson()
             Case Else
                 ' debugger.errorPanel.press: {}
         End Select

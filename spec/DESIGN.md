@@ -1343,6 +1343,14 @@ ones marked **asks the launcher session** need that session's work and so the ow
 39. **`visible` is true of an element that is only scrolled out of view** (`SPEC.md` section 4).
     **Taken (owner, 2026-12-30).** `element.click` scrolls to such an element and refuses a hidden
     one, so the two have to differ; `element.bounds` has `clipped` for what is out of view.
+40. **The memory pane gives its state, not its bytes alone** (`SPEC.md` section 5.12). **Taken (owner,
+    2026-12-31).** A person sees which expression the box holds, whether it is marked, and which
+    cells are still being read, and the documentation's `memory` test checks all three; the rows
+    alone cannot tell a cell that is loading from one that cannot be read, since the pane draws both
+    as `??`. An expression the pane cannot show answers `valid: false` and is no error, because the
+    pane has taken it and shows so. The alternatives weighed: the element tree (what marks a box or a
+    cell is the widget's own, so each client would have to know each IDE's), and `refused` for such
+    an expression (what the pane then shows would be lost). Protocol 1.6.
 
 ## 14. Open questions, for the lead and for Wayne
 

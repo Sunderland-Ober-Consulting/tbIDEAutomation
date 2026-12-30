@@ -163,11 +163,30 @@ test("setValue and hover need a pause, and errorPanel.press a panel", async (t) 
   assert.equal(r.error?.code, "refused", JSON.stringify(r));
 });
 
+// The memory pane's state (protocol 1.6), after memory.show of VarPtr(n) answered `shown`: the expression,
+// every cell's state, and an expression the pane cannot show, which is no error and leaves the rows.
+async function memoryState(c, shown) {
+  assert.equal(shown.expression, "VarPtr(n)", JSON.stringify(shown));
+  assert.equal(shown.valid, true);
+  assert.match(shown.address, /^[1-9A-F][0-9A-F]*$/);
+  for (const row of shown.rows) {
+    assert.equal(row.cells.length, row.bytes.split(" ").length, JSON.stringify(row));
+    assert.ok(row.cells.every((s) => ["read", "loading", "unreadable"].includes(s)), JSON.stringify(row));
+  }
+  assert.deepEqual(shown.rows[0].cells.slice(0, 4), Array(4).fill("read"));
+  const r = await c.request("debugger.memory.show", { expression: "noSuchName" });
+  assert.equal(r.result?.expression, "noSuchName", JSON.stringify(r));
+  assert.equal(r.result.valid, false);
+  assert.equal(r.result.address, shown.address);
+  assert.deepEqual(r.result.rows.map((x) => x.address), shown.rows.map((x) => x.address));
+  assert.deepEqual((await c.request("debugger.memory.get", {})).result, r.result);
+}
+
 test("a run stops at a breakpoint, its locals are read and edited, and it continues to its end", async (t) => {
   if (
     skipUnless(t, "command.execute", "debugger.setBreakpoint", "debugger.clearBreakpoints", "debugger.variables",
       "debugger.setValue", "debugger.hover", "debugger.addWatch", "debugger.watches", "debugger.clearWatches",
-      "debugger.evaluate", "debugger.memory.show", "debugger.stopped", "run.ended", "console.line")
+      "debugger.evaluate", "debugger.memory.show", "debugger.memory.get", "debugger.stopped", "run.ended", "console.line")
   )
     return;
   const { c } = run;
@@ -210,6 +229,7 @@ test("a run stops at a breakpoint, its locals are read and edited, and it contin
   assert.match(r.result.value ?? "", /42/);
   r = await c.request("debugger.memory.show", { expression: "VarPtr(n)" });
   assert.match(r.result?.rows?.[0]?.bytes ?? "", /^2A 00 00 00/i, JSON.stringify(r));
+  if (run.hello.params.protocol.minor >= 6) await memoryState(c, r.result);
 
   // on to the end, which prints the value edited
   assert.deepEqual((await c.request("debugger.clearBreakpoints", {})).result, { breakpoints: [] });

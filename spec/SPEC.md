@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-30, protocol version 1.5; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.6; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -871,6 +871,8 @@ expression (one that does not list `substitutions`) refuses `regex: true` with `
 
 ```
 TreeRow = { path: string[], name, value: string, type: string, expanded: boolean, hasChildren: boolean, editable: boolean, children?: TreeRow[] }
+MemoryRow = { address: string, bytes: string, text: string, cells: ("read" | "loading" | "unreadable")[] }
+Memory = { expression: string, valid: boolean, rows: MemoryRow[], address: string }
 ```
 
 | request | result |
@@ -886,8 +888,8 @@ TreeRow = { path: string[], name, value: string, type: string, expanded: boolean
 | `debugger.evaluate {expression, context: "repl" | "test"}` **A** | `{ ok: boolean, value?: string, message?: string, error?: {description, lineNumber?} }`; `test` runs a `[TestCase]`, as below |
 | `debugger.hover {file, line, column}` **A** | `{ text: string | null }`: the debug hover's value at a place while paused |
 | `debugger.errorPanel.press {button}` **A** | `{}` after the panel has stopped moving |
-| `debugger.memory.show {expression}` **A** | `{ rows: {address, bytes: string, text}[] }` |
-| `debugger.memory.get {}` | `{ rows, address: string }` |
+| `debugger.memory.show {expression}` **A** | `Memory` once the pane has taken the expression |
+| `debugger.memory.get {}` | `Memory` |
 
 Run, stop, step and break are `command.execute` of the IDE's commands (`tbDebug_StartOrContinue`,
 `tbDebug_Stop`, `tbDebug_StepInto`, `tbDebug_StepOut`, `tbDebug_BreakInto`,
@@ -942,6 +944,21 @@ draws beside it.
 have is `noSuchElement` with `{button}`. The panel moves after it is drawn, so the IDE presses only
 once the panel's bounds have not changed for 100 ms and the `ui` condition has held as long. It
 answers once the press has been taken.
+
+**The memory pane.** `expression` is what its box holds, `""` before anything is entered. `valid` is
+false while the pane marks the expression as one it cannot show, and true otherwise. A row's
+`address` and `text` are as the pane's columns show them, and its `bytes` are its cells as the pane
+shows them, with one space between. `cells` has the state of each cell, in the same order: `read`,
+`loading` while its byte has been asked for and has not come, or `unreadable` when it cannot be
+read. `address` is the address the expression names, in upper-case hexadecimal digits with no prefix
+and no leading zeros. It is the whole address, also where the rows show less of it, and `""` while
+the pane has shown none.
+
+`debugger.memory.show` enters the expression as a user does. It answers once the rows show it, or the
+pane has marked it, or the pane has left both as they were; a cell can still be `loading` then. An
+expression the pane cannot show is no error: it answers `valid: false`, with the `rows` and the
+`address` of before. `expression`, `valid`, `cells`, and the `address` of `debugger.memory.show`'s
+answer are protocol 1.6's.
 
 `debugger.get`'s `version` grows when anything it gives changes. `debugger.changed` is raised when
 `running`, `paused` or `place` changes. `debugger.stopped` is raised each time the debugger comes

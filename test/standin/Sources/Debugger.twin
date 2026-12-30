@@ -27,7 +27,7 @@
 ' <Module>.<Sub> to its end, breakpoints and Stop passed over and a Pause waited for, ok unless it
 ' raised an error or its Assert.Strict.AreEqual of two literals failed. The hover gives
 ' "<name> = <value>" of the local under the place; the memory pane shows a Long local's four bytes,
-' given as <name> or VarPtr(<name>).
+' given as <name> or VarPtr(<name>), and marks any other expression.
 
 ' A run of one Sub: its statements, where it stands, and its locals.
 [COMCreatable(False)]
@@ -402,6 +402,9 @@ Class StandinDebugger
 
     Private mMemory As New Collection
     Private mAddress As String
+    Private mMemoryExpression As String
+    ' Whether the pane marks the expression as one it cannot show.
+    Private mMemoryMarked As Boolean
     ' When the debugger last came to rest, for the idle condition.
     Private mRestMs As Double
 
@@ -967,15 +970,18 @@ Class StandinDebugger
 
     Public Sub ShowMemory(ByVal expression As String, ByVal op As IaOperation)
         Dim r As IaTreeRow
+        mMemoryExpression = expression
+        mMemoryMarked = False
         Dim e As String = Trim$(expression)
         If StrComp(Left$(e, 7), "VarPtr(", vbTextCompare) = 0 And Right$(e, 1) = ")" Then e = Trim$(VBA.Mid$(e, 8, Len(e) - 8))
         If Not mRun Is Nothing Then Set r = mRun.Lookup(e)
-        If r Is Nothing Then
-            op.Fail IaWire.ErrRefused, "the stand-in shows the memory of a local alone"
-            Exit Sub
+        ' the memory of a Long local alone
+        If Not r Is Nothing Then
+            If r.HasChildren Then Set r = Nothing
         End If
-        If r.HasChildren Then
-            op.Fail IaWire.ErrRefused, "the stand-in shows the memory of a Long local alone"
+        If r Is Nothing Then
+            mMemoryMarked = True
+            op.Complete
             Exit Sub
         End If
         Dim index As Long
@@ -1006,7 +1012,7 @@ Class StandinDebugger
         m.Text = chars
         Set mMemory = New Collection
         mMemory.Add m
-        mAddress = m.Address
+        mAddress = Hex$(&H19F500 + index * 16)
         op.Complete
     End Sub
 
@@ -1016,5 +1022,13 @@ Class StandinDebugger
 
     Public Function MemoryAddress() As String
         Return mAddress
+    End Function
+
+    Public Function MemoryExpression() As String
+        Return mMemoryExpression
+    End Function
+
+    Public Function MemoryValid() As Boolean
+        Return Not mMemoryMarked
     End Function
 End Class

@@ -2373,6 +2373,9 @@ Class FakeDebugger
     Public BadLine As Long
     Public Memory As New Collection
     Public Address As String
+    Public Expression As String
+    ' Whether the memory pane marks its expression.
+    Public Marked As Boolean
     ' The children an expansion loads, by the path joined with "/"; a row not listed gets none.
     Public Lazy As New Collection
 
@@ -2586,6 +2589,14 @@ Class FakeDebugger
 
     Private Function IaDebuggerModel_MemoryAddress() As String
         Return Address
+    End Function
+
+    Private Function IaDebuggerModel_MemoryExpression() As String
+        Return Expression
+    End Function
+
+    Private Function IaDebuggerModel_MemoryValid() As Boolean
+        Return Not Marked
     End Function
 
     ' ---- IaCompilerModel, by Compiler ----

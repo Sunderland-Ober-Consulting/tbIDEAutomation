@@ -456,9 +456,11 @@ Module DebuggerTests
     End Sub
 
     [TestCase]
-    Public Sub Memory_ShowAnswersTheRows()
+    Public Sub Memory_ShowAnswersThePane()
         Kit.BeginDebugger
         Dim d As FakeDebugger = Kit.DebuggerFake
+        Request "debugger.memory.get"
+        Assert.Strict.AreEqual "{""expression"":,valid:true,rows:[],address:}", Kit.Field(Kit.Sink.LastLine, "result")
         Request "debugger.memory.show", "{""expression"":""VarPtr(x)""}"
         Assert.Strict.AreEqual "memory VarPtr(x)", d.TakeLog()
         Dim m As New IaMemoryRow
@@ -466,10 +468,40 @@ Module DebuggerTests
         m.Bytes = "05 00 00 00"
         m.Text = "...."
         d.Memory.Add m
-        d.Address = "0019F5A0"
+        d.Address = "19F5A0"
+        d.Expression = "VarPtr(x)"
         d.LastOp.Complete
-        Assert.Strict.AreEqual "{""id"":1,""result"":{""rows"":[{""address"":""0019F5A0"",""bytes"":""05 00 00 00"",""text"":""....""}]}}", Kit.Sink.LastLine
+        Dim shown As String = "{""expression"":""VarPtr(x)"",""valid"":true,""rows"":[{""address"":""0019F5A0"",""bytes"":""05 00 00 00"",""text"":""....""," & _
+            """cells"":[""read"",""read"",""read"",""read""]}],""address"":""19F5A0""}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":" & shown & "}", Kit.Sink.LastLine
         Request "debugger.memory.get", "{}", 2
-        Assert.Strict.AreEqual """0019F5A0""", Kit.Field(Kit.Sink.LastLine, "result.address")
+        Assert.Strict.AreEqual shown, Kit.Field(Kit.Sink.LastLine, "result")
+    End Sub
+
+    [TestCase]
+    Public Sub Memory_AMarkedExpressionIsNoError()
+        Kit.BeginDebugger
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        Request "debugger.memory.show", "{""expression"":""nope""}"
+        d.Expression = "nope"
+        d.Marked = True
+        d.LastOp.Complete
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""expression"":""nope"",""valid"":false,""rows"":[],""address"":""""}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Memory_GivesTheStateOfEachCell()
+        Kit.BeginDebugger
+        Dim d As FakeDebugger = Kit.DebuggerFake
+        Dim m As New IaMemoryRow
+        m.Address = "00000000"
+        m.Bytes = "05 ?? ??"
+        m.Cells.Add "read"
+        m.Cells.Add "loading"
+        m.Cells.Add "unreadable"
+        d.Memory.Add m
+        Request "debugger.memory.get"
+        Assert.Strict.AreEqual "[{""address"":""00000000"",""bytes"":""05 ?? ??"",""text"":"""",""cells"":[""read"",""loading"",""unreadable""]}]", _
+            Kit.Field(Kit.Sink.LastLine, "result.rows")
     End Sub
 End Module

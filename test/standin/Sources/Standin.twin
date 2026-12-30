@@ -598,6 +598,14 @@ Class StandinBackend
         Return Debugger.MemoryAddress()
     End Function
 
+    Private Function IaDebuggerModel_MemoryExpression() As String
+        Return Debugger.MemoryExpression()
+    End Function
+
+    Private Function IaDebuggerModel_MemoryValid() As Boolean
+        Return Debugger.MemoryValid()
+    End Function
+
     Private Function IaCommandTable_HasCommand(ByVal id As String) As Boolean
         Return Not Debugger.CommandById(id) Is Nothing
     End Function
