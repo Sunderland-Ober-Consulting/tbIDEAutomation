@@ -18,10 +18,10 @@
   "services": [
     {
       "name": "tbbroker",
-      "cwd": "..",
+      "cwd": "/",
       "run": [
         "python",
-        "ext/PicoLanes/services/tbbroker/hold.py"
+        "{root}/../ext/PicoLanes/services/tbbroker/hold.py"
       ],
       "scope": "machine",
       "version": "broker-hold-4",

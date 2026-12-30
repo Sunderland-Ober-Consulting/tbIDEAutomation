@@ -200,7 +200,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   Releases carry the `.twinproj` alone so far; how the exe comes from one is still to be settled
   ([topics/tblaunch.md](topics/tblaunch.md)).
 - **PicoLanes is a submodule at `ext/PicoLanes`**, from its GitHub origin, pinned at its release
-  tag `spec-0.34.0`. As with tbLauncher, the pin is a tag the owner names, the submodule is
+  tag `spec-0.34.1`. As with tbLauncher, the pin is a tag the owner names, the submodule is
   read-only from here, and moving the pin is a commit here on the owner's word. The Lanes session
   says when a release is out; every project moves to it together, because jobs that declare a
   shared service at two versions take turns instead of sharing it.

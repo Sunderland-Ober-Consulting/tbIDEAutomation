@@ -21,10 +21,10 @@
   "services": [
     {
       "name": "tbbroker",
-      "cwd": "..",
+      "cwd": "/",
       "run": [
         "python",
-        "ext/PicoLanes/services/tbbroker/hold.py"
+        "{root}/../ext/PicoLanes/services/tbbroker/hold.py"
       ],
       "scope": "machine",
       "version": "broker-hold-4",
@@ -35,10 +35,10 @@
     },
     {
       "name": "llvm-cache",
-      "cwd": "..",
+      "cwd": "/",
       "run": [
         "python",
-        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "{root}/../ext/PicoLanes/services/llvm-cache/hold.py",
         "2"
       ],
       "scope": "machine",
