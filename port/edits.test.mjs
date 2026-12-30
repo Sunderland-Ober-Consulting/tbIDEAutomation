@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
-import { EDITS, isLaneFile, ported } from "./lane/edits.mjs";
+import { EDITS, LEFT, isLaneFile, ported } from "./lane/edits.mjs";
 
 const read = (rel) => readFileSync(path.join(process.env.TB_DOCS, rel), "utf8");
 const files = ["test/ide", "test/addin"].flatMap((d) => readdirSync(path.join(process.env.TB_DOCS, d)).map((f) => `${d}/${f}`)).filter(isLaneFile);
@@ -19,12 +19,12 @@ function parses(rel, source) {
 }
 
 for (const rel of Object.keys(EDITS)) {
-  test(`${rel}: its edits fit, and leave nothing for the page`, () => {
+  test(`${rel}: its edits fit, and leave for the page only what LEFT names`, () => {
     assert.ok(files.includes(rel), "the documentation has no such test");
     const source = ported(rel, read(rel));
     parses(rel, source);
-    const left = source.split("\n").filter((l) => /\.evaluate\(|\w+_JS\b/.test(l));
-    assert.deepEqual(left, []);
+    const left = source.split("\n").filter((l) => !/^\s*\/\//.test(l) && /\.evaluate\(|\w+_JS\b/.test(l));
+    assert.deepEqual(left, LEFT[rel] ?? []);
     const asked = [...source.matchAll(/\bc\.(?:ask|request)\("([^"]+)"/g)].map((m) => m[1]);
     assert.ok(asked.length > 0);
     assert.deepEqual(asked.filter((m) => !methods.has(m)), [], "not a request of the protocol");
@@ -40,7 +40,7 @@ test("the rules fit other tests, change nothing but the lines they name, and wha
     changed++;
     const [a, b] = [before.split("\n"), after.split("\n")];
     assert.equal(a.length, b.length, rel);
-    for (const [i, l] of b.entries()) if (l !== a[i]) assert.match(l, /c\.(?:command\("tb\w+"\)|ask\("debugger\.addWatch", \{ expression: "[^"]*" \}\))/, rel);
+    for (const [i, l] of b.entries()) if (l !== a[i]) assert.match(l, /c\.(?:command\("tb\w+"\)|ask\("debugger\.addWatch", \{ expression: "[^"]*" \}\)|ask\("project\.get"\)\.then\(\(p\) => !?p\.dirty\))/, rel);
     parses(rel, after);
   }
   assert.ok(changed > 5, `the rules changed ${changed} files`);
@@ -84,6 +84,18 @@ test("the debugger's state, running, paused and before the stack is there", asyn
     );
   assert.deepEqual(await breakInto(PAUSED), { paused: true, running: true, line: 9, stack: ["Main"], marked: [9], stop: true, pause: false });
   assert.equal((await breakInto({ ...PAUSED, callStack: [], stackReady: false })).stack, null);
+});
+
+test("the margin's breakpoints, in order", async () => {
+  const lines = [{ line: 9, breakpoint: true }, { line: 4, breakpoint: false }, { line: 3, breakpoint: true }];
+  assert.deepEqual(await reader("test/ide/breakpoints.test.mjs", "readGlyphs")(answers({ "editor.decorations": { lines } })), [3, 9]);
+});
+
+test("the memory pane: its box, its marking and its cells", async () => {
+  const rows = [{ address: "&H00000010", bytes: "D2 ??", text: "", cells: ["read", "loading"] }, { address: "&H00000020", bytes: "00", text: "", cells: ["read"] }];
+  assert.deepEqual(await reader("test/ide/memory.test.mjs", "readPane")(answers({ "debugger.memory.get": { expression: "n", valid: false, rows, address: "10" } }), 1), {
+    box: "n", invalid: true, focusedAddr: "10", rows: [{ addr: "&H00000010", cells: ["D2", "??"], loading: 1, invalidMem: 0 }],
+  });
 });
 
 test("the watches by name, null until one is evaluated", async () => {

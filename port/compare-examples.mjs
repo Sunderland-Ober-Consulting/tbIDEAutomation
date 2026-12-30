@@ -2,7 +2,7 @@
 // an IDE that serves it (port/over-protocol.mjs), and report where they differ.
 //
 //     node port/compare-examples.mjs --exe <protocol IDE> [--args <JSON>] [--ide <twinBASIC.exe>]
-//          [--only <regex>] [--jobs <n>] [--build] [--llvm] [--out <file>]
+//          [--only <regex>] [--jobs <n>] [--build] [--llvm] [--propose] [--fresh] [--out <file>]
 //
 // --exe, --args and --ide are as in compare-tools.mjs; the others are check_examples' own. It runs
 // with --json, one side after the other. The two agree when the exit codes, the samples that passed
@@ -32,11 +32,13 @@ const { values } = parseArgs({
     jobs: { type: "string", default: "2" },
     build: { type: "boolean" },
     llvm: { type: "boolean" },
+    propose: { type: "boolean" },
+    fresh: { type: "boolean" },
     out: { type: "string" },
   },
 });
 if (!values.exe) {
-  console.error("usage: node port/compare-examples.mjs --exe <protocol IDE> [--args <JSON>] [--ide <twinBASIC.exe>] [--only <regex>] [--jobs <n>] [--build] [--llvm]");
+  console.error("usage: node port/compare-examples.mjs --exe <protocol IDE> [--args <JSON>] [--ide <twinBASIC.exe>] [--only <regex>] [--jobs <n>] [--build] [--llvm] [--propose] [--fresh]");
   process.exit(2);
 }
 const IDE = findIde(values.ide || undefined);
@@ -50,6 +52,8 @@ function run(protocol) {
   if (values.only) flags.push("--only", values.only);
   if (values.build) flags.push("--build");
   if (values.llvm) flags.push("--llvm");
+  if (values.propose) flags.push("--propose");
+  if (values.fresh) flags.push("--fresh");
   return new Promise((resolve, reject) => {
     const t0 = Date.now();
     const p = spawn(process.execPath, [...hook, path.join(docs, "scripts", "check_examples.mjs"), ...flags], { env, cwd: docs, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });

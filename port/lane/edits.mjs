@@ -13,6 +13,7 @@
 export const RULES = [
   ["an IDE command", /\bc\.evaluate\(`executeIdeCommand\("(\w+)"\)(?:, null)?`\)/g, 'c.command("$1")'],
   ["a watch added", /\bc\.evaluate\(`addNewWatchExpression\(("[^"`]*")\)`\)/g, 'c.ask("debugger.addWatch", { expression: $1 })'],
+  ["whether the project has changes", /\bc\.evaluate\("(!?)projectIsDirty"\)/g, 'c.ask("project.get").then((p) => $1p.dirty)'],
 ];
 
 // A line entered in the DEBUG CONSOLE by a test that is about its answer, not about the typing.
@@ -136,6 +137,184 @@ const TWO_FRAMES_JS = "new Promise((r) => requestAnimationFrame(() => requestAni
     [`const was = await c.evaluate("activeDebuggingFrameId || 0");`, `const was = (await state()).version;`],
     [`(await c.evaluate("activeDebuggingFrameId || 0")) !== was`, `s.version !== was`],
     ENTER,
+  ],
+
+  "test/ide/breakpoints.test.mjs": [
+    [
+      `const GLYPHS_JS = \`editor.getModel().getAllDecorations()
+  .filter((d) => (d.options.glyphMarginClassName || "").includes("breakpointActiveGlyph"))
+  .map((d) => d.range.startLineNumber).sort((a, b) => a - b)\`;
+const STATE_JS = \`({ paused: !!context.atBreakpoint.value, running: !!context.codeExecuting.value,
+  line: activeDebuggingLine })\`;`,
+      `const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter((l) => l.breakpoint).map((l) => l.line).sort((a, b) => a - b);
+const readState = async (c) => {
+  const { paused, running, place } = await c.ask("debugger.get");
+  return { paused, running, line: place?.line };
+};`,
+    ],
+    [
+      `// window.__heldAnswer, which it sets when the answer arrives, is called.
+const HOLD_ANSWER_JS = \`(() => {
+  const real = lspSocket.request;
+  window.__heldAnswer = null;
+  lspSocket.request = function (method, params, done) {
+    if (method !== "textDocument/didChangeV2" || params.contentChanges === null) return real.apply(this, arguments);
+    lspSocket.request = real;
+    return real.call(this, method, params, (answer) => {
+      window.__heldAnswer = () => done(answer);
+    });
+  };
+})()\`;`,
+      `// test.releaseResponses. Answers with the wait for the answer's arrival, started before the edit.
+const holdAnswer = async (c) => {
+  await c.ask("test.holdResponse", { channel: "language", method: "textDocument/didChangeV2" });
+  return { arrived: c.ask("wait.event", { event: "test.responseHeld" }) };
+};`,
+    ],
+    ["c.evaluate(GLYPHS_JS)", "readGlyphs(c)"],
+    ["c.evaluate(STATE_JS)", "readState(c)"],
+    [
+      `    if (heldBack) await c.evaluate(HOLD_ANSWER_JS);
+`,
+      `    const held = heldBack ? await holdAnswer(c) : null;
+    answerHeld = heldBack;
+`,
+    ],
+    [`await waitFor(c, () => c.evaluate("!!window.__heldAnswer"))`, `(await held.arrived).event`],
+    [
+      `const deliverAnswer = () => c.evaluate("window.__heldAnswer()");`,
+      `const deliverAnswer = async () => {
+    assert.equal((await c.ask("test.releaseResponses")).released, 1);
+    answerHeld = false;
+    assert.ok(await waitForEditAnswer(c), "the IDE did not take the answer");
+  };`,
+    ],
+    // While the edit's answer is held the editor is not idle, so F9's own answer is known by the count of
+    // the requests that wait for one. F9 sends its change from a timer: hence the pause before.
+    [
+      `  async function f9(line) {
+    await setCursor(c, line, 9);
+    await pressKey(c, "F9");
+`,
+      `  let answerHeld = false;
+  async function f9(line) {
+    await setCursor(c, line, 9);
+    await pressKey(c, "F9");
+    if (answerHeld) {
+      await sleep(500);
+      assert.ok(await waitFor(c, async () => (await c.ask("language.pending")).count === 1), "the compiler never answered F9");
+      return;
+    }
+`,
+    ],
+  ],
+
+  "test/ide/memory.test.mjs": [
+    [
+      `const STATE_JS = \`({ paused: !!context.atBreakpoint.value, running: !!context.codeExecuting.value })\`;`,
+      `const readState = async (c) => {
+  const { paused, running } = await c.ask("debugger.get");
+  return { paused, running };
+};`,
+    ],
+    ["c.evaluate(STATE_JS)", "readState(c)"],
+    // the IDE's settings are its profile's and its registry tree's, so there is no user's registry to guard
+    [
+      `    await c.evaluate(GUARD_JS);
+`,
+      "",
+    ],
+    [
+      `const GUARD_JS = \`(() => {
+  if (window.__guarded) return;
+  window.__guarded = true;
+  const blocked = new Set(["ChangeWindowSetting", "RemoveRecentsList"]);
+  hostAppObject = new Proxy(hostAppObject, {
+    get(target, key) {
+      if (blocked.has(key)) return async () => undefined;
+      return Reflect.get(target, key);
+    },
+  });
+})()\`;
+`,
+      "",
+    ],
+    [
+      `const PANE_JS = (rows) => \`(() => {
+  const h = hexEditorPanel.outerDiv.querySelector(".hexedr");
+  const box = h.querySelector(".addr-input");
+  const trs = [...h.querySelectorAll("tbody tr")].slice(0, \${rows});
+  const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest("td") : null;
+  return {
+    box: box.value,
+    invalid: box.classList.contains("invalidExpression"),
+    focusedAddr: focused && focused.dataset.addr ? BigInt(focused.dataset.addr).toString(16).toUpperCase() : null,
+    rows: trs.map((tr) => ({
+      addr: tr.querySelector("th.addr").textContent,
+      cells: [...tr.querySelectorAll("td.cell")].map((td) => td.textContent),
+      loading: tr.querySelectorAll("td.cell.loading").length,
+      invalidMem: tr.querySelectorAll("td.cell.invalidMem").length,
+    })),
+  };
+})()\`;`,
+      `const readPane = async (c, rows) => {
+  const m = await c.ask("debugger.memory.get");
+  const count = (r, state) => r.cells.filter((s) => s === state).length;
+  return {
+    box: m.expression,
+    invalid: !m.valid,
+    focusedAddr: m.address,
+    rows: m.rows.slice(0, rows).map((r) => ({
+      addr: r.address, cells: r.bytes.split(" "), loading: count(r, "loading"), invalidMem: count(r, "unreadable"),
+    })),
+  };
+};`,
+    ],
+    ["c.evaluate(PANE_JS(rows))", "readPane(c, rows)"],
+    [
+      `    await c.evaluate(
+      \`(() => { const i = hexEditorPanel.outerDiv.querySelector(".addr-input"); i.focus(); i.select(); })()\`,
+    );
+    await typeText(c, text);
+    await pressKey(c, "Enter");
+`,
+      `    await c.ask("debugger.memory.show", { expression: text });
+`,
+    ],
+    [
+      `    const view = await c.evaluate(
+      \`(() => { const q = rootMenuView.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; })()\`,
+    );
+    await clickAt(c, view.x, view.y);
+    await sleep(500);
+    const item = await c.evaluate(\`(() => {
+      const it = [...document.querySelectorAll("#contextMenu > *")].find((e) => e.innerText.replace(/\\\\s+/g, " ").trim().startsWith("MEMORY 1") && e.getBoundingClientRect().width);
+      if (!it) return null;
+      const q = it.getBoundingClientRect();
+      return { x: q.x + q.width / 2, y: q.y + q.height / 2 };
+    })()\`);
+    assert.ok(item, "the View menu has no item MEMORY 1");
+    await clickAt(c, item.x, item.y);
+    assert.ok(
+      await waitFor(c, () => c.evaluate(\`!!hexEditorPanel.outerDiv.querySelector(".hexedr .addr-input")\`)),
+      "the MEMORY 1 pane did not open",
+    );`,
+      `    const item = (await c.ask("menu.open", { path: ["View"] })).items.find((i) => i.text.trim().startsWith("MEMORY 1"));
+    assert.ok(item, "the View menu has no item MEMORY 1");
+    await c.ask("menu.invoke", { path: ["View", item.text] });
+    assert.ok(
+      await waitFor(c, async () => (await c.ask("layout.get")).panels.some((p) => p.shown && p.title.trim().startsWith("MEMORY 1"))),
+      "the MEMORY 1 pane did not open",
+    );`,
+    ],
+  ],
+};
+
+/** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
+export const LEFT = {
+  "test/ide/breakpoints.test.mjs": [
+    // two commands in one task of the page, so that the timer between them cannot fire
+    "    await c.evaluate(`(() => {",
   ],
 };
 

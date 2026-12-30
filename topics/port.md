@@ -30,9 +30,9 @@ documentation's checkout.
 | `sweep_attributes`, `tbbuild`, `probe_build_twice` | whole |
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. `--tests` agrees with CDP, in its compile cases and its `[TestCase]` Subs, which need tblaunch 76.0 or later |
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
-| `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `--propose` and `--fresh` have not been compared; `--show` is refused |
+| `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
-| lane tests written, never run | `ide:assert`, `ide:debugger`, `ide:break-into` and `ide:watches`: they wait for an IDE that serves what "What the four debugger tests wait for" lists |
+| lane tests written, never run | six of the debugger's: "What the six debugger tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -62,16 +62,33 @@ four tests that click them (`packages`, `samples`, `vb6-import`, `references`) n
 
 **A test's own `Input.dispatchMouseEvent`** goes to `input.pointer`, one event for one. A key event a test sends itself is refused.
 
-## What the four debugger tests wait for
+## What the six debugger tests wait for
 
-`command.*`, `debugger.get` and `console.*` for all four; `debugger.errorPanel.press` for `assert` and `debugger`; `input.key` for `debugger` and
-`watches`; `editor.get` and `editor.decorations` for `break-into`; `editor.open` and `editor.setCursor` for `watches`; `debugger.addWatch` for
-`break-into` and `watches`, and `debugger.watches` for `watches`. `assert` needs commands, the debugger's state and the error panel alone, so it is the first to try.
-Three things in them are read from SPEC.md and seen on no IDE:
+`ide:assert`, `ide:debugger`, `ide:break-into`, `ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. Beyond what
+tblaunch 77.0 serves, each needs `command.*` and `debugger.get`, and:
+
+| Test | Also needs |
+|---|---|
+| `assert` | `debugger.errorPanel.press`, `wait.idle` for `editor`. The first to try |
+| `debugger` | `debugger.errorPanel.press`, `input.key` |
+| `break-into` | `debugger.addWatch`, `editor.get`, `editor.decorations` |
+| `watches` | `debugger.addWatch`, `debugger.watches`, `editor.open`, `editor.setCursor`, `input.key` |
+| `breakpoints` | `editor.*`, `input.key`, `language.pending`, `test.holdResponse` on the `language` channel, `test.responseHeld` and `test.releaseResponses` |
+| `memory` | `debugger.memory.*` of protocol 1.6, `menu.*`, `layout.get` |
+
+**Two cases of `breakpoints` fail by design**, with `not ported to the protocol: ...`: "F9 that clears ..." and "F9 that sets ...", each with
+Ctrl+S before its change is sent. They run two commands in one task of the page, so that the page's timer cannot fire between them. `LEFT` in
+`edits.mjs` names the line.
+
+Read from SPEC.md, and seen on no IDE:
 
 - a call stack frame's `text` is the procedure's name alone (`Main`), as the page's frame has it;
 - the line stopped on has the page's class `activeDebugLineClass` in `editor.decorations`' `classes`, whose names SPEC.md leaves to the IDE;
-- `console.execute` answers when what it evaluates ends the program with an access violation (`break-into`).
+- `console.execute` answers when what it evaluates ends the program with an access violation (`break-into`);
+- `debugger.memory.show` answers `valid: true`, with the rows as they were, for the names whose value the page cannot turn into an address (`memory`'s
+  `d`, `flag` and `udt`: the page throws and marks nothing);
+- `debugger.memory.get`'s `address` is the cell the page gives the focus to;
+- `language.pending` counts an answer that `test.holdResponse` holds.
 
 ## Differences that stay
 
@@ -111,6 +128,7 @@ Three things in them are read from SPEC.md and seen on no IDE:
   Start one after the other has ended; `port-repro` takes about 35 minutes.
 - **`port-examples`** splits `check_examples` by page into four parts (`t`, `u-z`, `a-s`, `reference`) that
   together hold every page. A part's exit code can be 1 on both sides, for a finding of the documentation's own.
+  The `propose-*` units compile the unmarked samples too, and `fresh-*` gives each project of part `t` an IDE of its own.
   **Run its `llvm-*` units two at a time** (`--only`): six at once load the machine so that the CDP side meets
   its limits, a build's 10 s among them, and gives another report or none.
 - **`--only` is one pattern**; give it once for each unit.

@@ -666,6 +666,266 @@
         "--out",
         "out\\port\\examples-llvm-64-reference.json"
       ]
+    },
+    {
+      "name": "propose-32-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-32-t.json"
+      ]
+    },
+    {
+      "name": "propose-32-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-32-u-z.json"
+      ]
+    },
+    {
+      "name": "propose-32-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-32-a-s.json"
+      ]
+    },
+    {
+      "name": "propose-32-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-32-reference.json"
+      ]
+    },
+    {
+      "name": "propose-64-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-64-t.json"
+      ]
+    },
+    {
+      "name": "propose-64-u-z",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[U-Zu-z]",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-64-u-z.json"
+      ]
+    },
+    {
+      "name": "propose-64-a-s",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^(?!Reference/)|^Reference/Contributed/(?![T-Zt-z])",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-64-a-s.json"
+      ]
+    },
+    {
+      "name": "propose-64-reference",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/(?!Contributed/)",
+        "--jobs",
+        "{n}",
+        "--propose",
+        "--out",
+        "out\\port\\examples-propose-64-reference.json"
+      ]
+    },
+    {
+      "name": "fresh-32-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--fresh",
+        "--out",
+        "out\\port\\examples-fresh-32-t.json"
+      ]
+    },
+    {
+      "name": "fresh-64-t",
+      "plain": true,
+      "cwd": "..",
+      "width": [
+        1,
+        2
+      ],
+      "run": [
+        "node",
+        "port\\compare-examples.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch64.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "^Reference/Contributed/[Tt]",
+        "--jobs",
+        "{n}",
+        "--fresh",
+        "--out",
+        "out\\port\\examples-fresh-64-t.json"
+      ]
     }
   ]
 }
