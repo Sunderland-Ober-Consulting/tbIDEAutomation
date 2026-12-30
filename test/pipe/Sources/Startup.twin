@@ -25,6 +25,8 @@ Module Startup
             "Held_IdeGetAfterALineIsNoOlderThanIt", _
             "Held_ATimeoutIsAnsweredWhileTheHostIsAway", _
             "Held_TheBackendsLateAnswerIsDropped", _
+            "Held_ARestartRightAfterATimeoutRuns", _
+            "Held_AnActionThatTimedOutBeforeReadyIsDone", _
             "Held_TwoLinesInOneWriteAreTwoRequests", _
             "Held_NothingIsAnsweredAfterALineThatIsNotAnObject", _
             "Held_TheWorkerChecksTheWholeLine", _
@@ -61,6 +63,8 @@ Module Startup
             Case "Held_IdeGetAfterALineIsNoOlderThanIt": PipeTests.Held_IdeGetAfterALineIsNoOlderThanIt
             Case "Held_ATimeoutIsAnsweredWhileTheHostIsAway": PipeTests.Held_ATimeoutIsAnsweredWhileTheHostIsAway
             Case "Held_TheBackendsLateAnswerIsDropped": PipeTests.Held_TheBackendsLateAnswerIsDropped
+            Case "Held_ARestartRightAfterATimeoutRuns": PipeTests.Held_ARestartRightAfterATimeoutRuns
+            Case "Held_AnActionThatTimedOutBeforeReadyIsDone": PipeTests.Held_AnActionThatTimedOutBeforeReadyIsDone
             Case "Held_TwoLinesInOneWriteAreTwoRequests": PipeTests.Held_TwoLinesInOneWriteAreTwoRequests
             Case "Held_NothingIsAnsweredAfterALineThatIsNotAnObject": PipeTests.Held_NothingIsAnsweredAfterALineThatIsNotAnObject
             Case "Held_TheWorkerChecksTheWholeLine": PipeTests.Held_TheWorkerChecksTheWholeLine

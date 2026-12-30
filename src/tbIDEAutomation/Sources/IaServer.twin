@@ -23,6 +23,7 @@ Class IaCall
     Private mRunning As Boolean
     Private mFinished As Boolean
     Private mTimedOut As Boolean
+    Private mLapsed As Boolean
 
     Friend Sub Init(ByVal server As IaServer, ByVal serial As Long, ByVal lineNo As Long, ByVal req As IaRequest, _
             ByVal deadline As Double, ByVal isAction As Boolean)
@@ -61,8 +62,10 @@ Class IaCall
     End Property
 
     ' Whether the request's time ran out. An answer after that is not sent, but it still ends
-    ' the action, so the backend answers every call it was handed.
+    ' the action, so the backend answers every call it was handed. The transport can have answered
+    ' timeout by itself, before the server's own clock says so: the client may act on that at once.
     Public Property Get TimedOut() As Boolean
+        If Not mTimedOut And Not mServer Is Nothing Then mTimedOut = mServer.AnsweredLate(mLineNo)
         Return mTimedOut
     End Property
 
@@ -118,6 +121,15 @@ Class IaCall
 
     Friend Property Let TimedOut(ByVal value As Boolean)
         mTimedOut = value
+    End Property
+
+    ' Whether the server's Tick has seen the call's time run out.
+    Friend Property Get Lapsed() As Boolean
+        Return mLapsed
+    End Property
+
+    Friend Property Let Lapsed(ByVal value As Boolean)
+        mLapsed = value
     End Property
 
     ' The wait a wait.* or element.wait request starts once it runs; Nothing for any other.
@@ -712,7 +724,7 @@ Class IaServer
         Do While mQueue.Count > 0
             Set c = mQueue.Item(1)
             mQueue.Remove 1
-            If Not c.TimedOut And Not mEnded Then Run c
+            If Not mEnded Then RunInTime c
         Loop
     End Sub
 
@@ -1019,16 +1031,20 @@ Class IaServer
         Dim due As New Collection
         Dim c As IaCall
         For Each c In mCalls
-            If Not c.TimedOut And c.Deadline <= now Then due.Add c
+            If Not c.Lapsed And c.Deadline <= now Then due.Add c
         Next
         Dim data As IaValue
         Dim state As IaValue
         For Each c In due
-            c.TimedOut = True
-            Set data = IaJson.NewObject()
-            data.SetMember "state", IdeView()
-            mOut.WriteAnswer c.LineNo, IaWire.ErrorLine(c.Id, IaWire.ErrTimeout, _
-                c.Method & " did not finish within its timeout", data)
+            c.Lapsed = True
+            ' the transport may have answered it
+            If Not c.TimedOut Then
+                c.TimedOut = True
+                Set data = IaJson.NewObject()
+                data.SetMember "state", IdeView()
+                mOut.WriteAnswer c.LineNo, IaWire.ErrorLine(c.Id, IaWire.ErrTimeout, _
+                    c.Method & " did not finish within its timeout", data)
+            End If
             ' A call the backend never saw is done with; one it holds stays until it answers.
             If Not c.Running Then Forget c
             If mEnded Then Exit Sub
@@ -1202,8 +1218,27 @@ Class IaServer
         End If
     End Sub
 
+    ' From IaCall: whether the transport has answered the request on the line timeout by itself.
+    Friend Function AnsweredLate(ByVal lineNo As Long) As Boolean
+        If mEnded Then Return False
+        Return mOut.Taken(lineNo)
+    End Function
+
+    ' Runs a call that has waited, unless its time has run out: then it is done with.
+    Private Sub RunInTime(ByVal c As IaCall)
+        If c.TimedOut Then Forget c Else Run c
+    End Sub
+
+    ' Lets go of a running answer or action that no backend has seen and whose time has run out.
+    Private Sub DropLate(ByVal c As IaCall)
+        If c Is Nothing Then Exit Sub
+        If Not c.Running And c.TimedOut Then Forget c
+    End Sub
+
     ' The call that keeps a request of the method from running now, or Nothing.
     Private Function HeldBackBy(ByVal method As String) As IaCall
+        DropLate mAction
+        DropLate mAnswer
         ' an answer runs beside an action, which may be waiting for it, but not beside another answer
         If IaCatalogue.IsAnswer(method) Then Return mAnswer
         If Not IaCatalogue.IsAction(method) Then Return Nothing
@@ -1249,7 +1284,7 @@ Class IaServer
             Set c = mQueue.Item(i)
             If DecidesAnOpen(c.Method) Then
                 mQueue.Remove i
-                If Not c.TimedOut Then Run c
+                RunInTime c
                 Exit Sub
             End If
         Next
@@ -1264,7 +1299,9 @@ Class IaServer
         Do While mHeld.Count > 0 And mDialogs.NativeCount = 0 And Not mEnded
             Set c = mHeld.Item(1)
             mHeld.Remove 1
-            If Not c.TimedOut Then
+            If c.TimedOut Then
+                Forget c
+            Else
                 Set running = HeldBackBy(c.Method)
                 If Not running Is Nothing Then
                     Set b = IaJson.NewObject()

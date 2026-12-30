@@ -375,6 +375,28 @@ Module DebuggerTests
         Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "error.data.id")
     End Sub
 
+    ' The pipe's thread answers timeout by itself, and the client's restart can come before the
+    ' server's clock says that the evaluation's time has run out.
+    [TestCase]
+    Public Sub Restart_EndsAnEvaluationThatTheTransportAnsweredTimeout()
+        Kit.BeginDebugger
+        Kit.CompilerFake.State = "idle"
+        Kit.Send "{""id"":9,""method"":""ide.get""}"
+        Dim lineNo As Long = Kit.Sink.LineNos(Kit.Sink.LineNos.Count) + 1
+        Request "debugger.evaluate", "{""expression"":""Tests.Hangs"",""context"":""test"",""timeout"":10}"
+        Dim lines As Long = Kit.Sink.Count
+        Kit.Sink.TakenLines.Add lineNo
+        Request "compiler.restart", "{}", 2
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        ' the server's own clock passes the time later, and nothing is answered twice
+        Kit.Clock.Now = Kit.Clock.Now + 10
+        Kit.Server.Tick
+        Assert.Strict.AreEqual lines, Kit.Sink.Count
+        Kit.CompilerFake.LastOp.Complete
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "id")
+        Assert.Strict.AreEqual 0&, Kit.Server.PendingCount
+    End Sub
+
     [TestCase]
     Public Sub Restart_ThatFailsLeavesTheEvaluationRunning()
         Stall

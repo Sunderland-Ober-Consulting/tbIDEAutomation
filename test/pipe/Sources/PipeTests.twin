@@ -564,6 +564,64 @@ Module PipeTests
         host.Shutdown
     End Sub
 
+    ' The worker answers an evaluation timeout, and the client sends compiler.restart at once: the
+    ' server, which reads that line before its own clock is looked at, runs it.
+    Public Sub Held_ARestartRightAfterATimeoutRuns()
+        Dim backend As New FakeBackend
+        backend.Serve "debugger.evaluate", "compiler.restart"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        PipeKit.LastServer.SignalReady
+        Check.IsTrue client.ReadLine(host, 3000, line)
+        client.Send "{""id"":5,""method"":""debugger.evaluate"",""params"":{""expression"":""T.H"",""context"":""test"",""timeout"":300}}"
+        Do While backend.LastCall("debugger.evaluate") Is Nothing
+            host.Pump 5
+        Loop
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "timeout", Kit.ErrorCode(line)
+        client.Send "{""id"":6,""method"":""compiler.restart""}"
+        Dim i As Long
+        For i = 1 To 200
+            If Not backend.LastCall("compiler.restart") Is Nothing Then Exit For
+            host.Pump 5
+        Next
+        Check.IsFalse backend.LastCall("compiler.restart") Is Nothing, "the restart was refused"
+        backend.LastCall("compiler.restart").Respond Nothing
+        Check.IsTrue client.ReadLine(host, 3000, line)
+        Check.AreEqual "{""id"":6,""result"":{}}", line
+        host.Shutdown
+    End Sub
+
+    ' An action that waits for ready and that the worker has answered timeout holds back no other,
+    ' and does not run once ready comes.
+    Public Sub Held_AnActionThatTimedOutBeforeReadyIsDone()
+        Dim backend As New FakeBackend
+        backend.Serve "debugger.evaluate", "compiler.restart"
+        Dim client As PipeClient
+        Dim host As IaPipeHost = PipeKit.Ready(backend, client)
+        Dim line As String
+        client.Send "{""id"":5,""method"":""debugger.evaluate"",""params"":{""expression"":""T.H"",""context"":""test"",""timeout"":300}}"
+        Dim i As Long
+        For i = 1 To 200
+            If PipeKit.LastServer.PendingCount > 0 Then Exit For
+            host.Pump 5
+        Next
+        Check.IsTrue client.ReadLine(Nothing, 3000, line)
+        Check.AreEqual "timeout", Kit.ErrorCode(line)
+        client.Send "{""id"":6,""method"":""debugger.evaluate"",""params"":{""expression"":""T.P"",""context"":""test""}}"
+        Check.IsFalse client.ReadLine(host, 300, line), line
+        PipeKit.LastServer.SignalReady
+        Dim c As Variant
+        Dim runs As Long
+        For Each c In backend.Calls
+            If c.Method = "debugger.evaluate" Then runs = runs + 1
+        Next
+        Check.AreEqual 1&, runs
+        Check.AreEqual "6", IaJson.Serialize(backend.LastCall("debugger.evaluate").Id)
+        host.Shutdown
+    End Sub
+
     Public Sub Held_TwoLinesInOneWriteAreTwoRequests()
         Dim backend As New FakeBackend
         Dim client As PipeClient
