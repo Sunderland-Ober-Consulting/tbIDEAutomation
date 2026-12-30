@@ -460,7 +460,7 @@ Module DebuggerTests
         Kit.BeginDebugger
         Dim d As FakeDebugger = Kit.DebuggerFake
         Request "debugger.memory.get"
-        Assert.Strict.AreEqual "{""expression"":,valid:true,rows:[],address:}", Kit.Field(Kit.Sink.LastLine, "result")
+        Assert.Strict.AreEqual "{""expression"":"""",""valid"":true,""rows"":[],""address"":""""}", Kit.Field(Kit.Sink.LastLine, "result")
         Request "debugger.memory.show", "{""expression"":""VarPtr(x)""}"
         Assert.Strict.AreEqual "memory VarPtr(x)", d.TakeLog()
         Dim m As New IaMemoryRow
