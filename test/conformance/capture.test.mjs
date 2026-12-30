@@ -160,7 +160,10 @@ test("a forbidden word drawn fails the capture, with no picture", async (t) => {
     return;
   }
   const word = drawn.text.trim().slice(0, 3);
-  const other = await readyIde({ forbidden: [word] }, { project: stage.open });
+  // a copy of its own: an IDE may refuse a project folder that another has open
+  const own = stageProject();
+  t.after(() => own.remove());
+  const other = await readyIde({ forbidden: [word] }, { project: own.open });
   try {
     if (!lacks(other.hello, "project.get").length) await loadedProject(other.c);
     const methods = ["capture.raster", ...(lacks(other.hello, "capture.vector").length ? [] : ["capture.vector"])];

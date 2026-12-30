@@ -37,6 +37,14 @@ function skipUnless(t, ...names) {
   return skipsFor(t, run?.hello, failed, ...names);
 }
 
+// A copy of the project for a second IDE, removed after the case: the first IDE keeps `stage` open, and an
+// IDE may refuse a project folder that another has open.
+function ownProject(t) {
+  const own = stageProject();
+  t.after(() => own.remove());
+  return own;
+}
+
 test("project.get names the project opened on the command line", async (t) => {
   if (skipUnless(t, "project.get")) return;
   const p = await loadedProject(run.c);
@@ -128,11 +136,12 @@ test("project.close and project.open raise their events, and no project is noPro
 
 test("under projectOpens \"hold\" an open waits for project.proceed, and project.cancel drops it", { timeout: 180000 }, async (t) => {
   if (skipUnless(t, "projectOpens.hold", "project.open", "project.proceed", "project.cancel", "project.opening")) return;
+  const own = ownProject(t);
   const other = await readyIde({ projectOpens: "hold" });
   try {
     const { c } = other;
     assert.deepEqual((await c.request("subscribe", { events: ["project.*"] })).result, {});
-    const opened = c.request("project.open", { path: stage.open }, { timeout: 60000 });
+    const opened = c.request("project.open", { path: own.open }, { timeout: 60000 });
     const opening = await c.event("project.opening");
     assert.equal(opening.params.source, "api", JSON.stringify(opening));
     assert.equal((await c.request("project.get", {})).result.path, null);
@@ -140,7 +149,7 @@ test("under projectOpens \"hold\" an open waits for project.proceed, and project
     assert.deepEqual((await opened).result, {}, "project.open");
     await c.event("project.opened");
     assert.deepEqual((await c.request("project.close", { discard: true }, { timeout: 30000 })).result, {});
-    const again = c.request("project.open", { path: stage.open }, { timeout: 60000 });
+    const again = c.request("project.open", { path: own.open }, { timeout: 60000 });
     await c.event("project.opening");
     assert.deepEqual((await c.request("project.cancel", {})).result, {});
     const r = await again;
@@ -156,8 +165,9 @@ test("under projectOpens \"hold\" an open waits for project.proceed, and project
 
 test("under projectOpens \"hold\" the command line's open waits for project.proceed, and ready for the project", { timeout: 180000 }, async (t) => {
   if (skipUnless(t, "projectOpens.hold", "project.proceed", "project.get")) return;
+  const own = ownProject(t);
   const other = await readyIde({ projectOpens: "hold" }, {
-    project: stage.open,
+    project: own.open,
     beforeReady: async (c) => {
       // held, the project keeps ready back
       await sleep(1500);
@@ -177,8 +187,9 @@ test("under projectOpens \"hold\" the command line's open waits for project.proc
 
 test("a project.cancel sent before the command line's open is held drops it, and ready names no project", { timeout: 180000 }, async (t) => {
   if (skipUnless(t, "projectOpens.hold", "project.cancel", "project.get")) return;
+  const own = ownProject(t);
   const other = await readyIde({ projectOpens: "hold" }, {
-    project: stage.open,
+    project: own.open,
     beforeReady: async (c) => assert.deepEqual((await c.request("project.cancel", {}, { timeout: 60000 })).result, {}),
   });
   try {
