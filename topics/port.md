@@ -11,11 +11,12 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-run.mjs` | `pressBuild` and `captureRun` (`tb-ide.mjs`, `tb-run.mjs`): a `[RunAfterBuild]` procedure's output, from the console's, build's and run's events |
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
+| `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
 | `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
 | `tb-session-shim.mjs` | what `check_examples.mjs`, and no other module, gets for `tb-session` |
-| `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify` and `check_examples` both ways, and report the differences |
+| `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs`, `compare-lanes.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify`, `check_examples` and the lane tests both ways, and report the differences |
 | `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `capture.test.mjs` | the port against one IDE; the session against one; `runTest` against one and over scripted answers; and `captureRun` over scripted events with no IDE |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
@@ -29,9 +30,20 @@ documentation's checkout.
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. `--tests` agrees with CDP, in its compile cases and its `[TestCase]` Subs, which need tblaunch 76.0 or later |
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `--propose` and `--fresh` have not been compared; `--show` is refused |
+| lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
+
+**A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
+a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
+still needs: each goes into `lane/edits.mjs`. An IDE with no project, one shown or kept, and a lane that shares its IDE are
+refused. `compare-lanes.mjs` takes no lane that names `settings`: the documentation's own runner guards the user's
+saved settings for those.
 
 ## Differences that stay
 
+- **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect
+  in the page (`console-cleared-at-open`); `ide:console-cleared`, which shows it, has nothing to port.
+- **A lane's add-ins** come from its copy of the install alone, through `--addins`. Under `--automation` tblaunch loads none from APPDATA,
+  so `addin:appdata` and `addin:arch`, which are about those folders, are not ported.
 - **A stop at an unhandled error.** CDP names the error and its line. The port does so where the IDE
   lists `debugger.stopped` and `debugger.get`, as the stand-in does. Elsewhere the quiet period ends
   the run, with the same exit code 5. `compare-tools.mjs` calls this difference known (`run-stops`).

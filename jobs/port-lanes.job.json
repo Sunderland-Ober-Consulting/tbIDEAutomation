@@ -1,0 +1,112 @@
+{
+  "project": "tbIDEAutomation",
+  "job": "port-lanes",
+  "version": "0.10",
+  "params": {
+    "docs": null,
+    "tblaunch": null,
+    "ide": ""
+  },
+  "env": {
+    "TB_DOCS": "{docs}",
+    "NODE_NO_WARNINGS": "1"
+  },
+  "logs": "../out/drover/port-lanes",
+  "needs": [
+    {
+      "tree": ".."
+    }
+  ],
+  "services": [
+    {
+      "name": "tbbroker",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/tbbroker/hold.py"
+      ],
+      "scope": "machine",
+      "version": "broker-hold-4",
+      "ready": {
+        "line": "\"broker\":\"ready\""
+      },
+      "hold": 60
+    },
+    {
+      "name": "llvm-cache",
+      "cwd": "..",
+      "run": [
+        "python",
+        "ext/PicoLanes/services/llvm-cache/hold.py",
+        "2"
+      ],
+      "scope": "machine",
+      "version": "lease-v6-t2-2",
+      "ready": {
+        "line": "\"serverPid\""
+      },
+      "hold": 15,
+      "lanes": 2,
+      "busy": "start"
+    }
+  ],
+  "processes": [
+    {
+      "name": "restart-file-order",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:restart-file-order",
+        "--out",
+        "out\\port\\lanes-restart-file-order.json"
+      ]
+    },
+    {
+      "name": "entry-env",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:entry,addin:env",
+        "--out",
+        "out\\port\\lanes-entry-env.json"
+      ]
+    },
+    {
+      "name": "parent",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:parent",
+        "--out",
+        "out\\port\\lanes-parent.json"
+      ]
+    }
+  ]
+}

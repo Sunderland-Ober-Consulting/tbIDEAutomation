@@ -144,7 +144,7 @@ export async function licenceOf({ c }) {
 
 // Builds the open project: {ok, file, message, log}, as buildProject answers. `crashed` settles at a
 // crash of the compiler.
-async function build(c, { timeout, crashed }) {
+export async function build(c, { timeout, crashed }) {
   const failed = (message, log = []) => ({ ok: false, message, log });
   const sub = await c.request("subscribe", { events: ["build.ended"] });
   if (!sub.result) return failed(`subscribe: ${JSON.stringify(sub.error)}`);
@@ -203,9 +203,12 @@ async function unlessCrashed(ide, work) {
  * @param {{exe: string, args?: string[]}} o.ide
  * @param {object} [o.slot]
  * @param {string[]} [o.needs]
+ * @param {object} [o.env]  the IDE's whole environment; by default this process's
+ * @param {object} [o.configure]  configure's params
+ * @param {string[]} [o.events]  more events to subscribe to before `ready`
  * @returns {Promise<{c: object, caps: Set<string>, run: object, pid: number, profile: string, crashed: Promise<object | null>}>}
  */
-export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
+export async function openIde({ project, ide, slot = null, needs = NEEDS, env, configure = {}, events = [] }) {
   const pipe = `tbia-port-${process.pid}-${randomBytes(4).toString("hex")}`;
   const opened = { c: null, caps: null, run: null, pid: null, profile: mkdtempSync(path.join(tmpdir(), "tbia-port-profile-")), crashed: null };
   try {
@@ -216,6 +219,7 @@ export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
         desktop: slot?.desktop,
         tag: "tbia-port",
         dialogs: "close",
+        ...(env ? { env } : {}),
       });
       opened.pid = opened.run.pid;
       opened.c = await connect(pipe);
@@ -228,10 +232,10 @@ export async function openIde({ project, ide, slot = null, needs = NEEDS }) {
     opened.caps = new Set(hello.params.capabilities);
     const missing = needs.filter((n) => !opened.caps.has(n));
     if (missing.length) throw new Error(`the IDE does not serve ${missing.join(", ")}`);
-    const configured = await c.request("configure", {}, { timeout: READY_MS });
+    const configured = await c.request("configure", configure, { timeout: READY_MS });
     if (!configured.result) throw new Error(`configure: ${JSON.stringify(configured.error)}`);
     const sub = await c.request("subscribe", {
-      events: ["compile.ended", ...["compiler.crashed", "compiler.safeMode"].filter((n) => opened.caps.has(n))],
+      events: ["compile.ended", ...events, ...["compiler.crashed", "compiler.safeMode"].filter((n) => opened.caps.has(n))],
     });
     if (!sub.result) throw new Error(`subscribe: ${JSON.stringify(sub.error)}`);
     watchCrashes(opened);

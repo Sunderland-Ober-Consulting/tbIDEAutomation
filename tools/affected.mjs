@@ -194,7 +194,7 @@ function place(p) {
   if (p === "test/conformance/lib/client.mjs" || p.startsWith("test/standin/")) pick.port = true;
   if (p.startsWith("port/") || p === "jobs/port.job.json")
     return void ((pick.port = true), pick.why.push(`${p}: the port job`));
-  if (p === "jobs/port-tblaunch.job.json" || p === "jobs/port-tools.job.json" || p === "jobs/port-repro.job.json" || p === "jobs/port-examples.job.json") return void pick.why.push(`${p}: nothing (it runs against an installed tblaunch, by hand)`);
+  if (p === "jobs/port-tblaunch.job.json" || p === "jobs/port-tools.job.json" || p === "jobs/port-repro.job.json" || p === "jobs/port-examples.job.json" || p === "jobs/port-lanes.job.json") return void pick.why.push(`${p}: nothing (it runs against an installed tblaunch, by hand)`);
   if (p === "ext/tbLauncher" || p === "ext/PicoLanes" || p === ".gitmodules") return everything(`${p}: the tools every job runs`);
   if ((m = /^src\/tbIDEAutomation\/Sources\/(\w+)\.twin$/.exec(p))) {
     const source = m[1];
