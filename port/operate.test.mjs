@@ -93,8 +93,8 @@ test("typeText and pressKey write at the cursor and over a selection", async (t)
   assert.equal(lf((await op.editorState(c)).selectedText), lf(await op.editorText(c)));
 });
 
-test("click presses the Build button, by the page's id for it", async (t) => {
-  if (needs(t, "element.click", "element.find", "build.ended")) return;
+test("click on the page's Build button runs its command", async (t) => {
+  if (needs(t, "command.execute", "element.find", "build.ended")) return;
   const r = await op.elementRect(c, "buildIcon");
   assert.ok(r.width > 0 && r.height > 0, JSON.stringify(r));
   assert.deepEqual((await c.request("subscribe", { events: ["build.ended"] })).result, {});
@@ -102,6 +102,14 @@ test("click presses the Build button, by the page's id for it", async (t) => {
   await op.click(c, "buildIcon");
   const ended = await until(() => ide.c.log.slice(n).find((m) => m.event === "build.ended"), 20000);
   assert.ok(ended, "no build.ended came after the click");
+});
+
+test("click on a menu of the bar opens it", async (t) => {
+  if (needs(t, "menu.open", "menu.items", "input.key")) return;
+  await op.click(c, "rootMenuFile");
+  assert.equal((await c.request("menu.items", {})).result.open.length, 1);
+  await op.pressKey(c, "Escape");
+  assert.deepEqual((await c.request("menu.items", {})).result.open, []);
 });
 
 test("clickAt and a test's own mouse events: the File menu, and the editor's context menu", async (t) => {
@@ -166,11 +174,29 @@ function scripted(answers) {
 const fails = (code, data) => ({ error: { code, message: code, data } });
 
 test("what a target of the page becomes", () => {
-  assert.deepEqual(selectorOf("addinButton-ShowToolWindow"), { selector: { id: "ShowToolWindow", role: "button" } });
+  assert.deepEqual(selectorOf("addinButton-ShowToolWindow"), { addinButton: "ShowToolWindow" });
+  assert.deepEqual(selectorOf("trashIcon"), { selector: { role: "button", command: "tbBuild_Clean" } });
   assert.deepEqual(selectorOf({ toolWindow: "W", css: "#myButton11" }), { selector: { id: "W/myButton11" } });
   assert.deepEqual(selectorOf({ toolWindow: "W", css: ".colMatch", text: "Dim x" }), { selector: { text: "Dim x" }, toolWindow: "W" });
   assert.deepEqual(selectorOf({ css: ".msgBoxButton", text: "OK", last: true }), { selector: { role: "button", text: "OK", last: true } });
   assert.throws(() => selectorOf({ css: ".modalTitleBarCloseBtn" }), /not ported to the protocol: the page's element \.modalTitleBarCloseBtn/);
+});
+
+test("an add-in's toolbar button is found among the add-ins, by its own id", async () => {
+  const s = scripted({
+    "compiler.get": { addins: [{ name: "One" }, { name: "Two" }] },
+    "element.find": ({ selector }) => (selector.id === "addin/Two/Show" ? { nodes: [{ handle: 5 }] } : fails("noSuchElement")),
+  });
+  await op.click(s, "addinButton-Show");
+  assert.deepEqual(s.asked.at(-1)[1].selector, { id: "addin/Two/Show", role: "button" });
+});
+
+test("a command that is disabled is tried again until it is enabled", async () => {
+  let n = 0;
+  const s = scripted({ "command.execute": () => (++n < 3 ? fails("disabled") : { dispatched: true }) });
+  await op.click(s, "restartIcon");
+  assert.deepEqual(s.asked, Array(3).fill(["command.execute", { id: "tbCompiler_Restart" }]));
+  await assert.rejects(op.click(scripted({ "command.execute": fails("disabled") }), "trashIcon", { timeout: 150 }), /command\.execute: disabled/);
 });
 
 test("a click in a tool window searches it, and searches again when it was drawn anew", async () => {

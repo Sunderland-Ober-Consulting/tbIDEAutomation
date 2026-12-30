@@ -10,7 +10,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { BUILD_BUTTON, readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
 // How long a read may take while a dialog is up: section 7 has it answered without the UI thread.
@@ -158,10 +158,11 @@ test("with the IDE's own message box up, ide.get, dialog.list and wait.idle answ
 
 test("with the save prompt shown from the menu, a click on an element beneath it is covered", { timeout: 180000 }, async (t) => {
   if (skipUnless(t, "dialog.close", "editor.open", "editor.replace", "project.files", "element.find", "element.click", "menu.bar", "menu.open", "menu.invoke", "menu.close")) return;
+  if (skipsBefore(t, run.hello, 5, "a selector's command")) return;
   const { c } = run;
-  const found = await c.request("element.find", { selector: { id: "toolbar.build" } });
+  const found = await c.request("element.find", { selector: BUILD_BUTTON });
   if (!found.result) {
-    t.skip(`the IDE has no toolbar.build: ${JSON.stringify(found)}`);
+    t.skip(`the IDE has no Build button: ${JSON.stringify(found)}`);
     return;
   }
   const close = await fileItem(t, c, "close project");
@@ -171,7 +172,7 @@ test("with the save prompt shown from the menu, a click on an element beneath it
   assert.deepEqual(r.result, {}, `menu.invoke: ${JSON.stringify(r)}`);
   const d = await ownDialog(t, c);
   if (!d) return;
-  const click = await c.request("element.click", { selector: { id: "toolbar.build" }, waitMs: 500 }, { timeout: 15000 });
+  const click = await c.request("element.click", { selector: BUILD_BUTTON, waitMs: 500 }, { timeout: 15000 });
   assert.equal(click.error?.code, "covered", `element.click beneath the box: ${JSON.stringify(click)}`);
   assert.equal(typeof click.error.data?.by?.handle, "number", JSON.stringify(click));
   const x = await c.request("dialog.close", { handle: d.handle }, { timeout: 30000 });

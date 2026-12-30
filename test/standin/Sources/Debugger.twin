@@ -414,6 +414,7 @@ Class StandinDebugger
 
     Public Function Commands() As Collection
         Dim r As New Collection
+        r.Add NewCommand("tbBuild_Start", "Build", "", Work.Loaded)
         r.Add NewCommand("tbDebug_StartOrContinue", "Start / Continue", "F5", Work.Loaded And (mRun Is Nothing Or mPaused))
         r.Add NewCommand("tbDebug_Stop", "Stop", "Shift+F5", Not mRun Is Nothing)
         r.Add NewCommand("tbDebug_StepInto", "Step Into", "F8", mPaused)
@@ -427,7 +428,7 @@ Class StandinDebugger
         Dim c As New IaCommand
         c.Id = id
         c.Caption = caption
-        c.Keys.Add key
+        If Len(key) > 0 Then c.Keys.Add key
         c.Enabled = enabled
         Return c
     End Function
@@ -526,6 +527,8 @@ Class StandinDebugger
 
     Private Sub RunCommand(ByVal id As String)
         Select Case id
+            Case "tbBuild_Start"
+                Build.StartFromButton
             Case "tbDebug_StartOrContinue"
                 If mRun Is Nothing Then
                     StartFromEditor

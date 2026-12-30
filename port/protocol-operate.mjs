@@ -2,19 +2,20 @@
 // tb-operate.mjs, tb-click.mjs, tb-input.mjs and tb-editor.mjs do over CDP, by the same names and with the
 // same answers. port/lane/tb-operate.mjs gives them to the tests.
 //
-//   * click is element.click, which aims, waits, scrolls and checks where the press lands as tb-click.mjs
+//   * click on one of the IDE's own buttons is command.execute of its command, and on a menu of the bar
+//     menu.open; on anything else it is element.click, which aims, waits, scrolls and checks where the press lands as tb-click.mjs
 //     does (SPEC.md section 5.2). port/lane/targets.mjs says what a target of the page becomes.
 //   * The keys are input.key and input.text, which press the modifiers in the same order.
 //   * openFile, setCursor and select are the editor's requests, which answer once the cursor is final, so
 //     nothing here waits out the 700 ms in which the page may put it back.
-//   * setCursor and select promise the focus to what types next. SPEC.md does not say that
-//     editor.setCursor and editor.setSelection give it, so they throw when the answer says otherwise.
+//   * setCursor and select promise the focus to what types next, as SPEC.md section 5.8 does from protocol
+//     1.5 on; they throw when the answer says otherwise.
 //
 // Two answers have less in them than over CDP: listViewItems gives an item's text and no HTML, and an
 // error names no picture of the page. An IDE that does not list a request answers it `unsupported`, and
 // the helper throws that.
 
-import { named, selectorOf } from "./lane/targets.mjs";
+import { COMMANDS, MENUS, named, selectorOf } from "./lane/targets.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // SPEC.md's default limit of a request, and how much longer the client waits for the answer.
@@ -31,9 +32,28 @@ async function ask(c, method, params = {}, limit = LIMIT_MS) {
 
 // ------------------------------------------------------------------ finding and clicking
 
-// The selector of a target, with the tool window's root in it; null when there is no such window now.
+// The first element that matches now, or null.
+async function first(c, selector) {
+  try {
+    return (await ask(c, "element.find", { selector })).nodes[0] ?? null;
+  } catch (e) {
+    // `stale`: the tool window went since its root was read
+    if (e.code === "noSuchElement" || e.code === "stale") return null;
+    throw e;
+  }
+}
+
+// The selector of a target, with the tool window's root in it, or the add-in whose button it is; null when
+// there is no such window or button now.
 async function resolve(c, target) {
-  const { selector, toolWindow } = selectorOf(target);
+  const { selector, toolWindow, addinButton } = selectorOf(target);
+  if (addinButton) {
+    for (const { name } of (await ask(c, "compiler.get")).addins) {
+      const own = { id: `addin/${name}/${addinButton}`, role: "button" };
+      if (await first(c, own)) return own;
+    }
+    return null;
+  }
   if (!toolWindow) return selector;
   const w = (await ask(c, "toolWindow.list")).windows.find((x) => x.id === toolWindow);
   return w ? { ...selector, within: w.root } : null;
@@ -42,18 +62,25 @@ async function resolve(c, target) {
 // The element a target names now, or null.
 async function find(c, target) {
   const selector = await resolve(c, target);
-  if (!selector) return null;
-  try {
-    return (await ask(c, "element.find", { selector })).nodes[0] ?? null;
-  } catch (e) {
-    // `stale`: the tool window went between the two requests
-    if (e.code === "noSuchElement" || e.code === "stale") return null;
-    throw e;
+  return selector && first(c, selector);
+}
+
+// Runs a command once it is enabled.
+async function command(c, id, until) {
+  for (;;) {
+    try {
+      return await ask(c, "command.execute", { id });
+    } catch (e) {
+      if (e.code !== "disabled" || Date.now() >= until) throw e;
+    }
+    await sleep(100);
   }
 }
 
 export async function click(c, target, { timeout = 5000, clickCount = 1 } = {}) {
   const until = Date.now() + timeout;
+  if (typeof target === "string" && Object.hasOwn(COMMANDS, target)) return void (await command(c, COMMANDS[target], until));
+  if (typeof target === "string" && Object.hasOwn(MENUS, target)) return void (await ask(c, "menu.open", { path: [MENUS[target]], waitMs: timeout }, timeout + LIMIT_MS));
   let why = "there is no such element";
   for (;;) {
     const selector = await resolve(c, target);
@@ -179,7 +206,7 @@ export async function select(c, { startLine, startColumn, endLine, endColumn }) 
 // ------------------------------------------------------------------ tool windows and lists
 
 // The text of everything in a tool window, a line for each innermost element that has some, drawn or
-// scrolled out: SPEC.md does not say whether a container's `text` holds its children's.
+// scrolled out: an element's `text` is its own alone (SPEC.md section 4).
 async function textUnder(c, root) {
   const { nodes, children } = await ask(c, "element.tree", { root });
   const byHandle = new Map(nodes.map((n) => [n.handle, n]));

@@ -7,7 +7,7 @@
 '     menuBar           0,0 800x20
 '       menu.file       0,0 40x20, the File menu: Open Project... (a picker), Close Project
 '     toolbar           0,20 800x24
-'       toolbar.build   4,22 60x20, Build, properties.command tbBuild_Build: a click starts a build
+'       toolbar.build   4,22 60x20, Build, properties.command tbBuild_Start: a click starts a build
 '     editor            200,80 600x480, shown while a file is open: a right click opens its
 '                       context menu (Cut, Copy, Paste), which runs nothing
 '     modal             0,0 800x600, while the save prompt is up, above everything else
@@ -288,7 +288,7 @@ Class StandinScreen
                 n.Bounds.SetTo 4, 22, 60, 20
                 n.Enabled = Work.Loaded
                 Set n.Properties = IaJson.NewObject()
-                n.Properties.SetMember "command", IaJson.NewString("tbBuild_Build")
+                n.Properties.SetMember "command", IaJson.NewString("tbBuild_Start")
             Case HEditor
                 If Not EditorShown() Then Return Nothing
                 n.Id = "editor"

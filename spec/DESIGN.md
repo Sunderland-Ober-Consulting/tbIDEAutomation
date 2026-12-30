@@ -1324,6 +1324,25 @@ ones marked **asks the launcher session** need that session's work and so the ow
     evaluation, and other actions would run beside one whose end is unknown). The evaluation before
     its timeout still keeps the restart `busy`, so that a restart never ends a case by accident. No
     shape changes, so the protocol's version stays.
+35. **`editor.open`, `editor.setCursor` and `editor.setSelection` give the focus** (`SPEC.md` section
+    5.8). **Taken (owner, 2026-12-30).** What a tool does next is type, and a click to take the focus
+    would move the cursor. The alternatives weighed: the cursor's calls alone, or none of them.
+36. **An add-in's toolbar button has the id `addin/<add-in>/<id>`** (`SPEC.md` section 4). **Taken
+    (owner, 2026-12-30).** It is in no tool window, whose id would come first. The alternatives
+    weighed: the add-in's id alone (two add-ins can use the same one) and `toolbar.<id>` (it can be
+    one of the IDE's own).
+37. **Tools issue commands, and a selector can name one** (`SPEC.md` sections 4 and 5.4). **Taken
+    (owner, 2026-12-30).** `command.execute` is how a tool builds, cleans or restarts, and a click on
+    a button only shows that the button works. No list of ids is fixed, so `Selector` has `command`,
+    which finds the button of a command. That needs the commands' ids to be the same in every IDE,
+    and they are the twinBASIC IDE's of today. The alternatives weighed: a short list of fixed ids,
+    and a table of ids in each tool. Protocol 1.5.
+38. **An element's `text` is its own, never its children's** (`SPEC.md` section 4). **Taken (owner,
+    2026-12-30).** A search by text then finds the innermost element, where a web page's
+    `textContent` finds each container around it too.
+39. **`visible` is true of an element that is only scrolled out of view** (`SPEC.md` section 4).
+    **Taken (owner, 2026-12-30).** `element.click` scrolls to such an element and refuses a hidden
+    one, so the two have to differ; `element.bounds` has `clipped` for what is out of view.
 
 ## 14. Open questions, for the lead and for Wayne
 

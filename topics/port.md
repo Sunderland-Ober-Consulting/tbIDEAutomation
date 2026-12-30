@@ -44,17 +44,16 @@ saved settings for those.
 The helpers run against the stand-in alone so far: tblaunch 77.0 serves neither `element.*`, `input.*`, `dialog.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. Before a test runs over them on a real IDE, that IDE has to give:
 
-- **These ids.** SPEC.md names `toolbar.build` as an example; the others are what `lane/targets.mjs` expects, and are proposals:
-  `toolbar.clean`, `toolbar.restart`, and `menu.file`, `menu.edit`, `menu.view`, `menu.project`, `menu.format`, `menu.debug`, `menu.run`,
-  `menu.tools`, `menu.addins`, `menu.window`, `menu.help`.
-- **An add-in's toolbar button** under the id the add-in gave it, with role `button`. SPEC.md section 4 prefixes an add-in's id with its
-  tool window's, and does not say what a button in no tool window has.
-- **The focus in the code editor** after `editor.setCursor` and `editor.setSelection`, since the tests type next. SPEC.md does not
-  say so; the helpers throw when `focused` is false.
+- **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
+  `command.execute` here (owner, 2026-12-30: a tool issues commands, and a click is for showing that a button works), and one on a menu of
+  the bar is `menu.open` by its text.
+- **An add-in's toolbar button** as `addin/<add-in>/<id>` (SPEC.md section 4), with role `button`. A test names the button alone, so the
+  helper looks under each add-in of `compiler.get`.
+- **The focus in the code editor** after `editor.setCursor` and `editor.setSelection` (SPEC.md section 5.8). The helpers throw when
+  `focused` is false.
 - **A list view's items** through `element.items` on the element with the add-in's own id.
 
-Two more points that SPEC.md leaves open, which the helpers work around: whether a container's `text` holds its children's (a tool
-window's text is read from its innermost elements), and whether `visible` is false for an element scrolled out of view.
+A tool window's text is put together from its innermost elements, since an element's `text` is its own alone.
 
 **Refused by name**, since only the page can say what they are: the dialogs' `#SAVEBTN` and `#OKBTN`, and `.modalTitleBarCloseBtn`. The
 four tests that click them (`packages`, `samples`, `vb6-import`, `references`) need a line each in `edits.mjs`.

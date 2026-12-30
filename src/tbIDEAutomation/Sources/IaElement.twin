@@ -62,19 +62,22 @@ End Class
 [COMCreatable(False)]
 Class IaNode
     Public Handle As Long
-    ' The automation id: given by the IDE, or <parent-id>/<role>[<n>].
+    ' The automation id: given by the IDE, or <parent-id>/<role>[<n>]; addin/<add-in>/<id> for a button
+    ' an add-in put on the toolbar.
     Public Id As String
     ' One of SPEC.md section 4's roles.
     Public Role As String
     Public Name As String
+    ' The text the element itself shows, never its children's.
     Public Text As String
     Public Bounds As IaRect
+    ' False when it, or an element that holds it, is hidden; true when it is only scrolled out of view.
     Public Visible As Boolean
     Public Enabled As Boolean
     Public Focused As Boolean
     ' The states that apply, as strings: selected, checked, expanded and the rest of section 4.
     Public States As Collection
-    ' The widget's own properties, an object; Nothing is {}.
+    ' The widget's own properties, an object; Nothing is {}. command is the id of the command it runs.
     Public Properties As IaValue
     ' For a webContent node, its frame's id (SPEC.md section 5.16); "" for any other.
     Public Frame As String
@@ -215,6 +218,8 @@ Class IaSelector
     Private mText As String
     Private mHasStarts As Boolean
     Private mStarts As String
+    Private mHasCommand As Boolean
+    Private mCommand As String
     Private mGiven As IaValue
 
     ' The handle to search under, its descendants only; 0 for the whole window.
@@ -260,6 +265,7 @@ Class IaSelector
         If Not ReadText(v, "name", prefix, mHasName, mName, badMember, problem) Then Return False
         If Not ReadText(v, "text", prefix, mHasText, mText, badMember, problem) Then Return False
         If Not ReadText(v, "textStartsWith", prefix, mHasStarts, mStarts, badMember, problem) Then Return False
+        If Not ReadText(v, "command", prefix, mHasCommand, mCommand, badMember, problem) Then Return False
         Dim m As IaValue = v.Member("within")
         If Not m Is Nothing Then
             If Not IaModel.IsHandle(m) Then
@@ -333,6 +339,13 @@ Class IaSelector
         End If
         If mHasName Then
             If StrComp(n.Name, mName, vbBinaryCompare) <> 0 Then Return False
+        End If
+        If mHasCommand Then
+            If n.Properties Is Nothing Then Return False
+            Dim cmd As IaValue = n.Properties.Member("command")
+            If cmd Is Nothing Then Return False
+            If cmd.Kind <> iaString Then Return False
+            If StrComp(cmd.StrValue, mCommand, vbBinaryCompare) <> 0 Then Return False
         End If
         If mHasText Or mHasStarts Then
             Dim t As String = TrimSpace(n.Text)

@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-29, protocol version 1.4; every owner decision taken.** A member
+**Status: draft 4, 2026-12-30, protocol version 1.5; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -305,7 +305,7 @@ Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuIte
        "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "caret" |
        "custom"
 Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
-             within?: Handle, visibleFirst?: boolean, nth?: int, last?: boolean }
+             command?: string, within?: Handle, visibleFirst?: boolean, nth?: int, last?: boolean }
 Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
 CompilerEndpoint = { url: string, key?: string }  // the compiler's root channel, as the IDE connects to its own
 Item = { index: int, text: string, columns?: string[], visible: boolean, selected: boolean,
@@ -317,8 +317,15 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   (`toolbar.build`, `menu.project.settings`, `panel.problems`, `dialog.projectSettings.ok`,
   `statusBar.errorCount`, `editor.tabs`); an element given none has `<parent-id>/<role>[<n>]`,
   stable within a session. The command a control runs, where there is one, is
-  `properties.command` (`tbBuild_Build`), never part of the id. An add-in's element keeps the id
-  the add-in gave it, prefixed by its tool window's id and a slash.
+  `properties.command` (`tbBuild_Start`), never part of the id. Which ids an IDE gives is its own
+  choice, so a client finds a control that runs a command by the command. An add-in's element keeps
+  the id the add-in gave it, prefixed by its tool window's id and a slash; a button that an add-in
+  puts on the IDE's toolbar has the id `addin/<add-in>/<id>`, with the add-in's `name` in
+  `compiler.get` and the id the add-in gave the button.
+- **`text`** is the text the element itself shows, never its children's: a container that shows none
+  of its own has `""`.
+- **`visible`** is false when the element, or one that holds it, is hidden. An element that is shown
+  and lies outside the view of what scrolls it is visible, and `element.bounds` says `clipped`.
 - **The editor's caret** is an element of role `caret`, a child of its editor, so that a
   selector can name it (`wait.idle`'s `except`).
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
@@ -327,7 +334,8 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   `file`, a list's `itemCount`, a tool window's `addin`.
 - A `Selector` matches an element when every member given holds: `id`, `role` and `name`
   are equal, case included; `text` equals the element's text with the white space at both ends
-  removed, and `textStartsWith` begins it. `within` searches the descendants of that element,
+  removed, and `textStartsWith` begins it; `command` equals the element's `properties.command`, case
+  included (protocol 1.5's: an IDE of 1.4 ignores it). `within` searches the descendants of that element,
   not the element itself; without it the search covers the whole window. The matches are taken
   in tree order (each element before its children, the children in the IDE's order), and with
   `visibleFirst` (default true) the visible matches come first and the hidden ones after them,
@@ -446,6 +454,11 @@ win, and releases them after, in reverse. `input.key` `down` presses the modifie
 | `menu.open {path: string[], waitMs?: int}` **A** | `{ items: MenuItem[] }`, the last menu opened, as a user would: a press on the bar item, a hover on each submenu item |
 | `menu.invoke {path: string[], waitMs?: int}` **A** | `{}`: `menu.open` of all but the last name, then a click on the last item |
 | `menu.close {}` **A** | `{}` once no menu is open: Escape, once for each open menu |
+
+**Tools operate the IDE through its commands.** `command.execute` does what a menu item or a toolbar
+button does, whatever the IDE's layout; `element.click` on such a button is for showing that the button
+works. A command keeps the id it has in the twinBASIC IDE, among them `tbBuild_Start`,
+`tbBuild_Clean`, `tbCompiler_Restart` and the `tbDebug_*` commands.
 
 ```
 MenuItem = { text, enabled, checked?: boolean, keys?: string, submenu: boolean, separator: boolean, bounds: Rect | null, id?: string, command?: string }
@@ -665,6 +678,10 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 | `editor.editAcknowledged` | `{file, version}` the compiler has taken the edit |
 | `editor.revealed` | `{file, line}` an open's reveal ended |
 | `editor.tabsChanged` | `{}` |
+
+**The focus.** `editor.open`, `editor.setCursor` and `editor.setSelection` give the keyboard focus to
+the editor they act on, the code editor or the designer, before they answer, so that `input.text` and
+`input.key` sent next reach it.
 
 **The text's version** is the file's own: the `version` of `editor.text`, `editor.changed` and
 `editor.editAcknowledged`, the answer of `editor.replace`, `editor.setText` and `editor.undoTo`,

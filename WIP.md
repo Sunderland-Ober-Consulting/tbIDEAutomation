@@ -154,6 +154,11 @@ documentation repository's `ide-automation` branch, where the design was done.
   `spec/DESIGN.md` decision 33): a case that failed has an `error`, one that did not run a
   `message`, and one that outlasts its `timeout` keeps the actions `busy` until it ends, but for
   `compiler.restart`, which ends it (decision 34).
+- **Tools issue commands; a click shows that a button works** (owner, 2026-12-30; `spec/DESIGN.md`
+  decision 37): no list of ids is fixed, a `Selector` has `command`, and the commands keep the
+  twinBASIC IDE's ids, in protocol 1.5. With it: the editor's requests give the focus, an add-in's
+  toolbar button is `addin/<add-in>/<id>`, `text` is an element's own, and `visible` is true of one
+  scrolled out of view (decisions 35, 36, 38 and 39).
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -331,7 +336,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.4, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.5, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.

@@ -344,6 +344,7 @@ Class IaEditorModel
     ' line and column are 0 when the request gave none. A form's or a report's designer file opens in
     ' its designer: op is completed once IaDesignerModel gives that file with its controls and the
     ' designer takes input, and line and column mean nothing.
+    ' OpenFile, SetCursor and SetSelection complete once the editor they act on has the keyboard focus too.
     Public Sub OpenFile(ByVal file As String, ByVal line As Long, ByVal column As Long, ByVal op As IaOperation)
     End Sub
 

@@ -10,18 +10,20 @@ Module ElementTests
     '       4 button toolbar.run        " Run " 70,5 50x20
     '     5 panel panel.problems        0,400 800x200
     '       6 list                      0,400 800x200
-    '         7 listItem "Row A"        hidden, 0,380 800x20 (scrolled out)
+    '         7 listItem "Row A"        hidden, 0,380 800x20
     '         8 listItem "Row A"        0,420 800x20
     '         9 listItem "Row B"        0,440 800x20
     Private Hidden As IaNode
+    Private BuildButton As IaNode
+    Private RunButton As IaNode
 
     Private Sub Build(Optional ByVal served As String = "", Optional ByVal ready As Boolean = True)
         Kit.BeginTree served, ready
         Dim t As FakeTree = Kit.TreeFake
         t.AddNode 0, "main", "window", "", True, 0, 0, 800, 600
         t.AddNode 1, "toolbar", "toolbar", "", True, 0, 0, 800, 30
-        t.AddNode 2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20
-        t.AddNode 2, "toolbar.run", "button", " Run ", True, 70, 5, 50, 20
+        Set BuildButton = t.AddNode(2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20)
+        Set RunButton = t.AddNode(2, "toolbar.run", "button", " Run ", True, 70, 5, 50, 20)
         t.AddNode 1, "panel.problems", "panel", "", True, 0, 400, 800, 200
         t.AddNode 5, "panel.problems/list[0]", "list", "", True, 0, 400, 800, 200
         Set Hidden = t.AddNode(6, "panel.problems/list[0]/listItem[0]", "listItem", "Row A", False, 0, 380, 800, 20)
@@ -75,6 +77,21 @@ Module ElementTests
         Assert.Strict.AreEqual "8,9,7", Handles()
         Find "{""role"":""button"",""text"":""Build""}"
         Assert.Strict.AreEqual "3", Handles()
+    End Sub
+
+    [TestCase]
+    Public Sub Find_ByTheCommandAControlRuns()
+        Build
+        Set BuildButton.Properties = IaJson.Parse("{""command"":""tbBuild_Start""}")
+        Set RunButton.Properties = IaJson.Parse("{""command"":1}")
+        Find "{""command"":""tbBuild_Start""}", ",""all"":true"
+        Assert.Strict.AreEqual "3", Handles()
+        Find "{""command"":""tbbuild_start""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Find "{""command"":""tbBuild_Start"",""role"":""panel""}"
+        Assert.Strict.AreEqual "noSuchElement", Kit.LastCode()
+        Find "{""command"":1}"
+        Assert.Strict.AreEqual """selector.command""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
     End Sub
 
     [TestCase]

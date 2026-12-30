@@ -1,32 +1,33 @@
 // What a click target of the documentation's tb-click.mjs is over the protocol. A target there names an
-// element of the page, by its id or by a CSS selector; here it is a Selector (SPEC.md section 4).
+// element of the page, by its id or by a CSS selector.
 //
-// The page's ids stand in PAGE_IDS, each with the automation id this expects of the IDE. SPEC.md gives
-// `toolbar.build` alone as an example; the others follow its rule for ids and are proposals
-// (topics/port.md, "What the helpers ask of an IDE").
+// A tool operates the IDE through its commands (SPEC.md section 5.4), so a click on a button of the
+// IDE's own is its command here, COMMANDS, and one on a menu of the bar opens the menu, MENUS. That the
+// buttons themselves work is the conformance suite's to show (input.test.mjs).
 //
-// A CSS selector says where an element is in the page, which no other IDE has. What can be kept of it:
+// Any other target is a Selector (SPEC.md section 4). A CSS selector says where an element is in the page,
+// which no other IDE has. What can be kept of it:
 //   #<id>              in a tool window, the add-in's own id
 //   anything + text    the text, in the tool window when one is named; a button for the two classes that are
 //                      always buttons
 // The rest (an id of a dialog's button, a class alone) says nothing without the page, and is refused by
 // name: the test's own line then goes into edits.mjs.
 
-const PAGE_IDS = {
-  buildIcon: "toolbar.build",
-  trashIcon: "toolbar.clean",
-  restartIcon: "toolbar.restart",
-  rootMenuFile: "menu.file",
-  rootMenuEdit: "menu.edit",
-  rootMenuView: "menu.view",
-  rootMenuProject: "menu.project",
-  rootMenuFormat: "menu.format",
-  rootMenuDebug: "menu.debug",
-  rootMenuRun: "menu.run",
-  rootMenuTools: "menu.tools",
-  rootMenuAddins: "menu.addins",
-  rootMenuWindows: "menu.window",
-  rootMenuHelp: "menu.help",
+/** The toolbar's buttons, by the page's ids: the command each runs. */
+export const COMMANDS = { buildIcon: "tbBuild_Start", trashIcon: "tbBuild_Clean", restartIcon: "tbCompiler_Restart" };
+/** The menus of the bar, by the page's ids: the text of each. */
+export const MENUS = {
+  rootMenuFile: "File",
+  rootMenuEdit: "Edit",
+  rootMenuView: "View",
+  rootMenuProject: "Project",
+  rootMenuFormat: "Format",
+  rootMenuDebug: "Debug",
+  rootMenuRun: "Run",
+  rootMenuTools: "Tools",
+  rootMenuAddins: "Add-Ins",
+  rootMenuWindows: "Window",
+  rootMenuHelp: "Help",
 };
 const BUTTON_CLASS = /\.(?:msgBoxButton|errorWidgetButton)$/;
 
@@ -44,15 +45,16 @@ export function named(target) {
 
 /**
  * The target as `{ selector, toolWindow }`: `toolWindow` is given when the search is of that window's
- * elements, whose root the caller puts in the selector as `within`. Throws for a target that only the
+ * elements, whose root the caller puts in the selector as `within`, and `addinButton`, an add-in's own id
+ * for its toolbar button, when the caller has to find whose it is. Throws for a target that only the
  * page can give.
  */
 export function selectorOf(target) {
   if (typeof target === "string") {
-    // An add-in's button is in no tool window, so its id is the add-in's own (SPEC.md section 4).
     const button = /^addinButton-(.+)$/.exec(target);
-    if (button) return { selector: { id: button[1], role: "button" } };
-    if (Object.hasOwn(PAGE_IDS, target)) return { selector: { id: PAGE_IDS[target] } };
+    if (button) return { addinButton: button[1] };
+    if (Object.hasOwn(COMMANDS, target)) return { selector: { role: "button", command: COMMANDS[target] } };
+    if (Object.hasOwn(MENUS, target)) return { selector: { role: "menuItem", text: MENUS[target] } };
     throw new Error(`not ported to the protocol: the page's element ${named(target)}`);
   }
   const { css, text, toolWindow, last } = target;

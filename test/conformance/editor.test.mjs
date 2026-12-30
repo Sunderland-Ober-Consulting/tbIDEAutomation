@@ -1,12 +1,12 @@
 // The editor and the language service (SPEC.md section 5.8), over the fixture project opened on the
 // command line: editor.open, get and tabs; the text and its versions through replace, undoTo and
 // editor.changed; the cursor and the selection; find, positionRect and decorations; the params'
-// errors; the language requests' shapes; and closing a tab. An IDE that does not list what a case
+// errors; the focus, which what is typed next needs; the language requests' shapes; and closing a tab. An IDE that does not list what a case
 // needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, lf } from "./lib/project.mjs";
 
 let stage = null;
@@ -106,6 +106,27 @@ test("editor.setSelection selects the text, and editor.setCursor moves the curso
   assert.equal(r.result.column, 9);
   assert.equal(r.result.selection, null);
   assert.equal(r.result.lineText, line(3));
+});
+
+test("editor.open, setCursor and setSelection give the editor the focus: what is typed next goes in", async (t) => {
+  if (skipUnless(t, "editor.setCursor", "editor.setSelection", "editor.text", "editor.undoTo", "input.text")) return;
+  if (skipsBefore(t, run.hello, 5, "the focus after them")) return;
+  const { c } = run;
+  const { version } = (await c.request("editor.text", { file: main })).result;
+  const start = { line: 4, column: 1 };
+  for (const [method, params, want] of [
+    ["editor.open", { file: main, ...start }, `7${line(4)}`],
+    ["editor.setCursor", start, `7${line(4)}`],
+    ["editor.setSelection", { range: { start, end: { line: 4, column: 5 } } }, `7${line(4).slice(4)}`],
+  ]) {
+    const r = await c.request(method, params, { timeout: 30000 });
+    assert.equal(r.result?.focused, true, `${method}: ${JSON.stringify(r)}`);
+    assert.deepEqual((await c.request("input.text", { text: "7" }, { timeout: 30000 })).result, {});
+    const { text } = (await c.request("editor.text", { file: main })).result;
+    assert.equal(lf(text).split("\n")[3], want, method);
+    const u = await c.request("editor.undoTo", { version }, { timeout: 30000 });
+    assert.equal(u.result?.version, version, JSON.stringify(u));
+  }
 });
 
 test("editor.find, editor.positionRect and editor.decorations read the active editor", async (t) => {

@@ -153,6 +153,17 @@ export function skipsFor(t, hello, failed, ...names) {
   return false;
 }
 
+// The Build button's selector, by the command it runs (protocol 1.5): an IDE's ids are its own choice.
+export const BUILD_BUTTON = { role: "button", command: "tbBuild_Start" };
+
+// Skips the case, and is true, when the IDE speaks a protocol before 1.`minor`; `what` is that one's.
+export function skipsBefore(t, hello, minor, what) {
+  const has = hello.params.protocol.minor;
+  if (has >= minor) return false;
+  t.skip(`the IDE speaks protocol 1.${has}; ${what} is 1.${minor}'s`);
+  return true;
+}
+
 // The names of `want` that hello's capabilities lack: a case skips when any is missing, since an IDE
 // need not serve them (SPEC.md section 10).
 export function lacks(hello, ...want) {

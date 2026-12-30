@@ -1,5 +1,6 @@
 // Input (SPEC.md sections 5.2 to 5.4, and section 11's input item), over the fixture project opened
-// on the command line: element.click on the Build button (toolbar.build) starts a build, and a right
+// on the command line: element.click on the Build button (found by its command) starts a build, as
+// command.execute of that command does; no container's text is its children's; and a right
 // click on the editor opens a context menu that menu.items reads and menu.close closes. A click on a
 // covered element is in modal.test.mjs, beneath the IDE's own message box. A key pair that fires an
 // add-in's shortcut waits for an add-in the suite can load. An IDE that does not list what a case
@@ -7,7 +8,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { BUILD_BUTTON, readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
 const COMPILE_MS = 60000;
@@ -50,16 +51,18 @@ async function element(t, c, selector) {
 
 test("element.click on the Build button starts a build", { timeout: 300000 }, async (t) => {
   if (skipUnless(t, "element.click", "build.started", "build.ended")) return;
+  if (skipsBefore(t, run.hello, 5, "a selector's command")) return;
   const { c } = run;
-  const button = await element(t, c, { id: "toolbar.build" });
+  const button = await element(t, c, BUILD_BUTTON);
   if (!button) return;
   assert.equal(button.role, "button", JSON.stringify(button));
+  assert.equal(button.properties.command, BUILD_BUTTON.command, JSON.stringify(button));
   assert.deepEqual((await c.request("subscribe", { events: ["build.*"] })).result, {});
   if (!lacks(run.hello, "compiler.get").length) {
     const idle = await c.request("wait.idle", { for: ["compiler"], timeout: COMPILE_MS }, { timeout: COMPILE_MS + 5000 });
     assert.equal(idle.result?.idle, true, JSON.stringify(idle));
   }
-  const r = await c.request("element.click", { selector: { id: "toolbar.build" } }, { timeout: 30000 });
+  const r = await c.request("element.click", { selector: BUILD_BUTTON }, { timeout: 30000 });
   assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
   assert.equal(r.result.node.handle, button.handle, JSON.stringify(r));
   assert.equal(typeof r.result.at?.x, "number", JSON.stringify(r));
@@ -69,6 +72,32 @@ test("element.click on the Build button starts a build", { timeout: 300000 }, as
   assert.deepEqual(started.params, { kind: "build" });
   const ended = await c.event("build.ended", { timeout: BUILD_MS });
   assert.equal(ended.params.kind, "build", JSON.stringify(ended));
+});
+
+test("command.execute of the Build button's command starts a build", { timeout: 300000 }, async (t) => {
+  if (skipUnless(t, "command.execute", "command.get", "build.started", "build.ended")) return;
+  if (skipsBefore(t, run.hello, 5, "a command's id")) return;
+  const { c } = run;
+  const id = BUILD_BUTTON.command;
+  const cmd = await c.request("command.get", { id });
+  assert.equal(cmd.result?.id, id, JSON.stringify(cmd));
+  assert.deepEqual((await c.request("subscribe", { events: ["build.*"] })).result, {});
+  const r = await c.request("command.execute", { id }, { timeout: 30000 });
+  assert.deepEqual(r.result, { dispatched: true }, JSON.stringify(r));
+  assert.deepEqual((await c.event("build.started", { timeout: BUILD_MS })).params, { kind: "build" });
+  await c.event("build.ended", { timeout: BUILD_MS });
+});
+
+test("no container's text is its children's", async (t) => {
+  if (skipUnless(t, "element.tree")) return;
+  if (skipsBefore(t, run.hello, 5, "the rule for an element's text")) return;
+  const { nodes, children } = (await run.c.request("element.tree", {}, { timeout: 30000 })).result;
+  const textOf = new Map(nodes.map((n) => [n.handle, n.text.trim()]));
+  for (const n of nodes) {
+    const under = (children[n.handle] ?? []).map((h) => textOf.get(h)).filter(Boolean);
+    // one child alone can show what its parent says too, as a dialog's label does
+    if (under.length > 1) assert.ok(!under.every((x) => n.text.includes(x)), `${n.id} has the text of its children: ${JSON.stringify(n.text.slice(0, 200))}`);
+  }
 });
 
 test("a right click on the editor opens a context menu, which menu.items reads and menu.close closes", { timeout: 120000 }, async (t) => {
