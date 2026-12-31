@@ -373,12 +373,13 @@ export async function rowTip(c, p) {
   if (said === null) throw new Error(`the row ${p} showed no tooltip`);
   return said;
 }
-/** Whether a file is linked, and whether its file on disk is missing, as its row's tooltip says; null with no such row. */
+/** Whether a file is linked, and whether its file on disk is missing (protocol 1.8); null with no such row. */
 export async function linkState(c, p) {
-  const tip = await rowTip(c, p);
-  if (tip === null) return null;
-  const isError = /ERROR: file not found/.test(tip);
-  return { isLinked: isError || /^Absolute path: /m.test(tip), isError };
+  const all = (items) => items.flatMap((i) => [i, ...all(i.children ?? [])]);
+  const row = all((await ask(c, "explorer.get")).rows).find((i) => i.data.path.toLowerCase() === p.toLowerCase());
+  if (!row) return null;
+  if (row.data.linked === undefined) throw new Error("the IDE does not say whether a file is linked, which is protocol 1.8's");
+  return { isLinked: row.data.linked, isError: row.data.missing };
 }
 /** Opens the dialog that links the file `p`, by File storage > Linked File of its row's menu. `k` is the projects kit. */
 export async function openLinkDialog(c, k, p) {

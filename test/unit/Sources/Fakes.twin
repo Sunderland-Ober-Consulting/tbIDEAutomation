@@ -1422,6 +1422,9 @@ Class FakeProject
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "path", IaJson.NewString(path)
         d.SetMember "type", IaJson.NewString(kind)
+        ' the module is linked, and its file on disk is missing
+        d.SetMember "linked", IaJson.NewBool(kind = "twin")
+        d.SetMember "missing", IaJson.NewBool(kind = "twin")
         Set it.Data = d
         Return it
     End Function

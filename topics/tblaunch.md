@@ -21,6 +21,9 @@ are empty, since the page's fields have no id or label to go by. Of its commands
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
 `dialog.startPage`'s `section` and `focused` and the state `dropTarget`. Its session was told on 2026-12-31.
 
+**What protocol 1.8 (0.49.0) asks of it**, once it serves `explorer.get`: `linked` and `missing` in each row's `data` (the page's nodes have `isLinked` and
+`isError`), and `Changed "explorer.get"` when either changes. Its session has not been told.
+
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
 documentation that are still to be ported need the user interface. What is known of it for the backend:

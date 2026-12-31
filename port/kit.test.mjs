@@ -186,8 +186,8 @@ test("a menu's item by the start of its text, and the check box of a row", async
   assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 4 }]);
 });
 
-test("a row's tooltip says whether its file is linked, and whether it is missing", async () => {
-  const row = { index: 0, text: "U.twin", visible: true, data: { path: "/P/U.twin", type: "twin" } };
+test("whether a row's file is linked and whether it is missing, and the row's tooltip", async () => {
+  const row = { index: 0, text: "U.twin", visible: true, data: { path: "/P/U.twin", type: "twin", linked: true, missing: false } };
   const at = (tip) => {
     let over = false;
     return fake({
@@ -197,12 +197,12 @@ test("a row's tooltip says whether its file is linked, and whether it is missing
       "element.find": () => (over ? { nodes: [{ handle: 9, role: "tooltip", visible: true, text: tip }] } : { code: "noSuchElement", message: "none" }),
     });
   };
-  assert.deepEqual(await kit.linkState(at("/P/U.twin"), "/P/U.twin"), { isLinked: false, isError: false });
   const linked = "/P/U.twin\n\nRelative path: \\U.twin\nAbsolute path: C:\\U.twin";
   assert.equal(await kit.rowTip(at(linked), "/P/U.twin"), linked);
   assert.deepEqual(await kit.linkState(at(linked), "/P/U.twin"), { isLinked: true, isError: false });
-  assert.deepEqual(await kit.linkState(at("/P/U.twin\n\nERROR: file not found or is not accessible"), "/P/U.twin"), { isLinked: true, isError: true });
   assert.equal(await kit.linkState(at(""), "/P/None.twin"), null);
+  delete row.data.linked;
+  await assert.rejects(kit.linkState(at(""), "/P/U.twin"), /protocol 1\.8/);
 });
 
 test("the dialog that links a file: its title, labels, box and the place it resolves to", async () => {

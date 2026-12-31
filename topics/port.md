@@ -116,10 +116,10 @@ that twinBASIC.exe's own host misses, which another IDE's host does not have.
 | `building` | `menu.*`, `input.*`, `dialog.startPage`, `project.get`, `project.settings`, a picker's `fileName` (1.7) |
 | `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `element.*` with the state `dropTarget` (1.7), `project.open` |
 | `starting` | `dialog.startPage` with `section` and `focused` (1.7), `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
-| `projects`, `projects-linked`, `linked-watch` | what `projects-loss` needs but `dropTarget`, which `projects` alone needs of them, and `editor.text`. `projects`: `explorer.setMode` and the object view's rows, `dialog.close`, `ide.internalError`. The other two: an element of role `tooltip`, a submenu's `checked`, and the Hex Editor add-in loaded |
+| `projects`, `projects-linked`, `linked-watch` | what `projects-loss` needs but `dropTarget`, which `projects` alone needs of them, and `editor.text`. `projects`: `explorer.setMode` and the object view's rows, `dialog.close`, `ide.internalError`. The other two: a row's `linked` and `missing` (1.8), an element of role `tooltip`, a submenu's `checked`, and the Hex Editor add-in loaded |
 
-**Whether a file is linked, and whether it is missing on disk**, no request says: `explorer.get` has neither. `linkState` of `lane/kit.mjs` reads both from the
-tooltip of the file's row, which it shows with the mouse. The two icons of the row are not checked.
+**Whether a file is linked, and whether it is missing on disk**, is `linked` and `missing` of its row in `explorer.get` (`linkState` of `lane/kit.mjs`). The two icons
+of the row are not checked.
 
 **The guard** that each kit puts in the page is `guard()` of `lane/kit.mjs`: the IDE's events, and an answer to each picker as it opens. A
 fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of them.

@@ -405,7 +405,7 @@ export const menu = (c, root, item) => port.menu(c, root, item);
     ],
     ["c.evaluate(SUB_TICKS_JS)", "port.submenuTicks(c)"],
     [/c\.evaluate\(LINK_DIALOG_JS\)/g, "port.linkDialog(c)"],
-    // the two icons of a row are the page's drawing
+    // the row's data says what its two icons show
     ["c.evaluate(MARKS_JS(p))", "port.linkState(c, p)"],
     [/, linkIcon: \w+, errorIcon: \w+/g, ""],
     ["c.evaluate(TIP_JS(p), { awaitPromise: true })", "port.rowTip(c, p)"],

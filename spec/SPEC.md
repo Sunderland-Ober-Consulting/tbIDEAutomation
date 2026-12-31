@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.7; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.8; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -143,7 +143,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 7}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 8}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -633,9 +633,15 @@ still. `layout.show` and `layout.hide` answer the panel's `bounds` then, null wh
 | `project.export {dir}` **A** | `{ files: string[] }` |
 | `project.setTraceMode {on: boolean}` **A** | `{}` |
 | `project.proceed {}` **A**, `project.cancel {}` **A** | `{}` under `projectOpens: "hold"` |
-| `explorer.get {}` | `{ rows: Item[], mode: "object" | "file", filter: string, selected: string[], version }`; an `Item`'s `data` is `{path, type}` |
+| `explorer.get {}` | `{ rows: Item[], mode: "object" | "file", filter: string, selected: string[], version }`; an `Item`'s `data` is `{path, type, linked: boolean, missing: boolean}` |
 | `explorer.expand {path}` **A**, `explorer.collapse {path}` **A**, `explorer.select {paths}` **A**, `explorer.reveal {path}` **A** | `{ bounds }` |
 | `explorer.setMode {mode}` **A**, `explorer.setFilter {text}` **A** | `{}` |
+
+In the file view, a row's `linked` is true of a file that the project holds as a link to a file on disk
+(File storage > Linked File), and `missing` is true of a linked file whose file on disk is not there or
+cannot be read, as the row's icon shows. Both are false of a folder and of a file kept in the project. In
+the object view an IDE can leave both out. A change of either gives `explorer.get` a new `version`, so that
+`wait.change` can wait for it. Both are protocol 1.8's.
 
 `project.close` with `discard` answers the save prompt of a project with changes itself: `true`
 discards them, `false` saves them, and no prompt is shown. Without `discard` the IDE shows its
@@ -1397,6 +1403,8 @@ and asserts, among the rest:
   not pause a case; and `compiler.restart` ends a case that has timed out, after which the next runs;
 - designer: `editor.open` of a form's designer file answers with `kind: "designer"`, and
   `designer.get` gives the form's controls at once; with a code tab active it gives none;
+- explorer: in the file view every row has `linked` and `missing`, and no row is `missing` that is not
+  `linked`; a project with no linked file has neither true;
 - add-ins: `compiler.get`'s `addinsRoots` is `[]` without `--addins`, and names the `--addins`
   folder with it, and `addinsRoot` agrees with both; an add-in's `root` is `null` or an entry of
   `addinsRoots`, and a `file` that is given lies under it;

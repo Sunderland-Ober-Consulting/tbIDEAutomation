@@ -1366,6 +1366,13 @@ ones marked **asks the launcher session** need that session's work and so the ow
     tree (each client would have to know how each IDE builds the dialog); for the mark, an answer
     member of `input.drag` (it tells of the last point alone, and only for a drag made in one
     request). Protocol 1.7.
+43. **The explorer's rows say whether a file is linked, and whether it is missing on disk** (`SPEC.md`
+    section 5.7). **Taken (owner, 2026-12-31).** A person sees both as the row's icon, and the
+    documentation's tests of linked files check them. They are two members, not one of three values,
+    since a missing file is still a linked one. The alternatives weighed: the row's tooltip (it has to be
+    shown with the mouse, and its wording is the IDE's own), and members of `project.files` (it tells
+    what the project holds, and the state of a file on disk is what the explorer shows and watches).
+    Protocol 1.8.
 
 ## 14. Open questions, for the lead and for Wayne
 

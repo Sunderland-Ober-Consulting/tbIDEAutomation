@@ -550,6 +550,9 @@ Class StandinWork
         Dim d As IaValue = IaJson.NewObject()
         d.SetMember "path", IaJson.NewString(path)
         d.SetMember "type", IaJson.NewString(kind)
+        ' its projects hold no linked file
+        d.SetMember "linked", IaJson.NewBool(False)
+        d.SetMember "missing", IaJson.NewBool(False)
         Set it.Data = d
         Return it
     End Function

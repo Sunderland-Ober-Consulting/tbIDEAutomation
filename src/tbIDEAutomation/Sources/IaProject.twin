@@ -534,7 +534,8 @@ Class IaProjectModel
     Public Sub OpeningDecided(ByVal path As String, ByVal proceed As Boolean)
     End Sub
 
-    ' The explorer's rows as IaItem, each with data {path, type}, children under their folder.
+    ' The explorer's rows as IaItem, each with data {path, type, linked, missing}, children under their
+    ' folder. A file linked, embedded, gone from the disk or back is a change of the explorer.get view.
     Public Function ExplorerRows() As Collection
     End Function
 

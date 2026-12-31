@@ -340,11 +340,11 @@ Module ProjectTests
         Request "explorer.get"
         Assert.Strict.AreEqual "{""id"":1,""result"":{""rows"":[" & _
             "{""index"":0,""text"":""Sources"",""visible"":true,""selected"":false,""bounds"":{""x"":0,""y"":40,""w"":200,""h"":20}," & _
-            """data"":{""path"":""/Demo/Sources"",""type"":""folder""},""children"":[" & _
+            """data"":{""path"":""/Demo/Sources"",""type"":""folder"",""linked"":false,""missing"":false},""children"":[" & _
             "{""index"":0,""text"":""Main.twin"",""visible"":false,""selected"":false,""bounds"":null," & _
-            """data"":{""path"":""/Demo/Sources/Main.twin"",""type"":""twin""}}],""expanded"":false}," & _
+            """data"":{""path"":""/Demo/Sources/Main.twin"",""type"":""twin"",""linked"":true,""missing"":true}}],""expanded"":false}," & _
             "{""index"":1,""text"":""Settings"",""visible"":true,""selected"":false,""bounds"":{""x"":0,""y"":60,""w"":200,""h"":20}," & _
-            """data"":{""path"":""/Demo/Settings"",""type"":""json""}}]," & _
+            """data"":{""path"":""/Demo/Settings"",""type"":""json"",""linked"":false,""missing"":false}}]," & _
             """mode"":""object"",""filter"":"""",""selected"":[],""version"":0}}", Kit.Sink.LastLine
     End Sub
 

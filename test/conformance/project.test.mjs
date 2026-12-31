@@ -6,7 +6,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath, rowOf, lf, PROJECT_NAME } from "./lib/project.mjs";
 
 let stage = null;
@@ -113,6 +113,23 @@ test("the explorer lists the file, reveals and selects it, and filters", async (
   assert.deepEqual((await c.request("explorer.setFilter", { text: "" })).result, {});
   r = await c.request("explorer.reveal", { path: `${main}.nope` });
   assert.equal(r.error?.code, "noSuchElement", JSON.stringify(r));
+});
+
+test("each row of the file view says whether its file is linked, and whether it is missing on disk", async (t) => {
+  if (skipUnless(t, "explorer.get")) return;
+  if (skipsBefore(t, run.hello, 8, "a row's linked and missing")) return;
+  const { c } = run;
+  const { mode } = (await c.request("explorer.get", {})).result;
+  if (mode !== "file") {
+    if (skipUnless(t, "explorer.setMode")) return;
+    assert.deepEqual((await c.request("explorer.setMode", { mode: "file" })).result, {});
+  }
+  const { rows } = (await c.request("explorer.get", {})).result;
+  const all = (items) => items.flatMap((i) => [i, ...all(i.children ?? [])]);
+  assert.ok(rowOf(rows, main), `no row for ${main}: ${JSON.stringify(rows)}`);
+  // the fixture has no linked file
+  for (const { data } of all(rows)) assert.deepEqual([data.linked, data.missing], [false, false], JSON.stringify(data));
+  if (mode !== "file") assert.deepEqual((await c.request("explorer.setMode", { mode })).result, {});
 });
 
 test("project.close and project.open raise their events, and no project is noProject", async (t) => {
