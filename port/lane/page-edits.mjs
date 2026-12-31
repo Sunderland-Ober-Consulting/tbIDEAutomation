@@ -435,6 +435,37 @@ const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter
     [/c\.evaluate\(GLYPHS_JS\)/g, "readGlyphs(c)"],
   ],
 
+  "test/ide/language.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "const GUARD_JS = `", until: 'scenario("language"' }, ""],
+    ["c.evaluate(STATE_JS)", "port.languageState(c)"],
+    // the messages are the compiler's rows, and the editor's marks are checked against them
+    [
+      `    if (JSON.stringify(s.markers) !== JSON.stringify(want)) return false;
+    // A row is the code, the message and the position: "TB0024Unused local variable 'unused' [5,13]".
+    const rows = s.rows.map((r) => r.replace(/ \\[\\d+,\\d+\\]$/, "").replace(/^(TB\\d{4})/, "$1: ")).sort();
+    return JSON.stringify(rows) === JSON.stringify(want);
+`,
+      `    return s.marked && JSON.stringify(s.rows) === JSON.stringify(want);
+`,
+    ],
+    [{ from: "    const root = await c.evaluate(", until: "  }\n\n  // Types `lines` below" }, "    await port.chooseLanguage(c, name);\n"],
+    ["    await c.evaluate(GUARD_JS);\n", ""],
+    // the packs are files: the install's, and the one the test has put in the lane's APPDATA
+    [
+      "    const codes = await c.evaluate(PACK_CODES_JS);",
+      '    const codes = port.packCodes(port.languagePacks(path.join(path.dirname(lane.copy()), "locale"), path.join(lane.appdataDir(), "twinBASIC", "locale")));',
+    ],
+    // the page's own table of the strings has no counterpart: TB0022's message below shows the same cut
+    [
+      { from: "    const read = await c.evaluate(`({", until: "    t.diagnostic(JSON.stringify({ help" },
+      `    const read = { file: port.languagePacks(path.join(path.dirname(lane.copy()), "locale"))["en-gb.lang"].includes(TB0022_WHOLE) };
+`,
+    ],
+    ["    assert.equal(read.table, TB0022_CUT);\n", ""],
+    ["x.markers.find(", "x.rows.find("],
+  ],
+
   "test/ide/quick-find-keys.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],

@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
@@ -857,4 +857,43 @@ test("page: what the IDE sends the compiler: the answered requests of a method, 
   const changes = kit.languageRequests(c, "textDocument/didChangeV2", 2);
   assert.deepEqual(changes.map((r) => [r.version, r.text, r.breakpoints]), [[2, "none", [4]], [4, "whole", []]]);
   assert.equal(kit.languageRequests(c, "textDocument/didChangeV2", 3), null);
+});
+
+test("page: the IDE's language: its captions, the compiler's messages with the editor's marks, and a pack chosen from the menu", async () => {
+  const bar = ["PFILE", "Edit", "PVIEW;WHOLE", "Project", "Format", "Debug", "Run", "Tools", "Add-&Ins", "&Window", "PHELP", "An add-in's"].map((text) => ({ text }));
+  const problem = (line, code, message, file = "/F") => ({ severity: 1, code, message, file, line, column: 1 });
+  // the two problems of line 7 have one mark
+  const rows = [problem(7, "TB5179", "cut short"), problem(7, "TB5079", "no such 'x'"), problem(5, "TB0024", "unused")];
+  const answers = (marks, problems = rows) => ({
+    "menu.bar": { items: bar },
+    "options.get": { options: [{ name: "fontSize", value: "13px" }, { name: "language", value: "zz-zz" }] },
+    "problems.get": { rows: problems },
+    "editor.get": { file: "/F" },
+    "editor.decorations": { lines: [...marks.map(([line, message]) => ({ line, marker: { severity: 1, message } })), { line: 9 }] },
+    "menu.open": ({ path: p }) => ({ items: p.length === 1 ? [{ text: "Panel Layouts" }, { text: "", separator: true }, { text: "&Language" }] : [{ text: "Probe Pack 2" }, { text: "Probe Pack" }] }),
+  });
+  const state = (...a) => kit.languageState(fake(answers(...a)));
+  const good = [[5, "TB0024: unused"], [7, "no such 'x'"]];
+  assert.deepEqual(await state(good), { language: "zz-zz", file: "PFILE", help: "PHELP", view: "PVIEW;WHOLE", rows: ["TB0024: unused", "TB5079: no such 'x'", "TB5179: cut short"], marked: true });
+  assert.equal((await state([[5, "TB0024: unused"]])).marked, false, "a problem's line with no mark");
+  assert.equal((await state([...good, [8, "TB0024: unused"]])).marked, false, "a mark on a line with no problem");
+  assert.equal((await state([[5, "TB0024: not used"], good[1]])).marked, false, "a mark with another text");
+  assert.equal((await state(good, [...rows, problem(3, "TB0001", "x", "/G")])).marked, true, "another file's problem has no mark here");
+
+  const c = fake(answers(good));
+  await kit.chooseLanguage(c, "Probe Pack");
+  assert.deepEqual(c.asked.at(-1), ["menu.invoke", { path: ["&Window", "&Language", "Probe Pack"] }]);
+  await assert.rejects(kit.chooseLanguage(c, "Klingon"), /has no item Klingon/);
+});
+
+test("page: the codes that language packs name, a later folder's pack in place of an earlier one's", (t) => {
+  const own = mkdtempSync(path.join(tmpdir(), "tbia-port-packs-"));
+  t.after(() => rmSync(own, { recursive: true, force: true }));
+  const [a, b] = ["a", "b"].map((d) => path.join(own, d));
+  for (const d of [a, b]) mkdirSync(d);
+  writeFileSync(path.join(a, "en-gb.lang"), 'FriendlyName: "E";\r\nTB0024:\t"x";\r\n  TB5079 : "TB0001: y";\r\n');
+  writeFileSync(path.join(a, "zz-zz.lang"), 'TB0001: "x";');
+  writeFileSync(path.join(a, "notes.txt"), 'TB0002: "x";');
+  writeFileSync(path.join(b, "zz-zz.lang"), 'MenuCaptionFile: "x";');
+  assert.deepEqual(kit.packCodes(kit.languagePacks(a, b)), { "en-gb.lang": ["TB0024", "TB5079"], "zz-zz.lang": [] });
 });

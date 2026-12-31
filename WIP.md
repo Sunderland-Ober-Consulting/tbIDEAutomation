@@ -370,7 +370,7 @@ documentation repository's `ide-automation` branch, where the design was done.
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
    `tbbuild`, `probe_build_twice`, `tbrun` and `check_examples`. `bug_repro` runs through `tbbuild` and
    `tbrun`, and all its reproducers that go through them have been compared.
-   The lane tests have begun: eight run over the protocol whole, and thirty-seven more are
+   The lane tests have begun: eight run over the protocol whole, and thirty-eight more are
    written and wait for what an IDE has yet to serve ([topics/port.md](topics/port.md)).
 6. Handing it to Wayne, and publishing the specification.
 

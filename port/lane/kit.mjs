@@ -12,6 +12,8 @@
 // 1.7's. Read from SPEC.md, and seen on no IDE: the window's title begins with the project's file name, as
 // the title drawn in the page does.
 
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { answerMessageBox, ask, clickAt, command, listViewItems, notifications, pressKey, typeText } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
@@ -977,6 +979,54 @@ export function languageRequests(c, method, n) {
       answered: true,
     }));
   return rows.length >= n ? rows : null;
+}
+
+// ------------------------------------------------------------------ the language of the IDE
+
+/** The language packs in some folders, by file name: the text of each. A pack of a later folder stands for an earlier one's. */
+export const languagePacks = (...folders) =>
+  Object.fromEntries(folders.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".lang")).map((f) => [f, readFileSync(path.join(dir, f), "utf8")])));
+/** Each pack's codes: the names of its strings that are a diagnostic's code. */
+export const packCodes = (packs) =>
+  Object.fromEntries(Object.entries(packs).map(([f, text]) => [f, [...text.matchAll(/(?:^|\n)[ \t]*(TB\d{4})[ \t]*:/g)].map((m) => m[1])]));
+
+// The bar's items in the IDE's order, for a bar whose captions a language pack has changed.
+const BAR = ["file", "edit", "view", "project", "format", "debug", "run", "tools", "addins", "window", "help"];
+/**
+ * The language chosen, the captions of the File, Help and View menus, the compiler's messages as "TB0024: ...", and
+ * `marked`, whether the open file's lines that the editor marks are those of its messages, each marked with one of its
+ * own. A line has one mark in editor.decorations, whatever the number of its messages.
+ */
+export async function languageState(c) {
+  const { items } = await ask(c, "menu.bar");
+  const caption = (name) => plain(items[BAR.indexOf(name)].text);
+  const { value: language } = (await ask(c, "options.get")).options.find((o) => o.name === "language");
+  const problems = (await ask(c, "problems.get")).rows;
+  const { file } = await ask(c, "editor.get");
+  const here = problems.filter((p) => p.file === file);
+  const marks = (await ask(c, "editor.decorations")).lines.filter((l) => l.marker);
+  const own = ({ line, marker }) => here.some((p) => p.line === line && p.message === marker.message.replace(/^TB\d{4}: /, ""));
+  return {
+    language,
+    file: caption("file"),
+    help: caption("help"),
+    view: caption("view"),
+    rows: problems.map((p) => `${p.code}: ${p.message}`).sort(),
+    marked: marks.every(own) && here.every((p) => marks.some((l) => l.line === p.line)),
+  };
+}
+/** Window > Language, then the pack with this name. */
+export async function chooseLanguage(c, name) {
+  const pick = (items, fits, what) => {
+    const item = items.find((i) => !i.separator && fits(plain(i.text)));
+    if (!item) throw new Error(`${what}: ${items.map((i) => i.text).join(" | ")}`);
+    return item.text;
+  };
+  const bar = (await ask(c, "menu.bar")).items[BAR.indexOf("window")].text;
+  const menuItem = pick((await ask(c, "menu.open", { path: [bar] })).items, (t) => t === "Language", "the Window menu has no Language item");
+  const pack = pick((await ask(c, "menu.open", { path: [bar, menuItem] })).items, (t) => t === name, `the Language submenu has no item ${name}`);
+  await ask(c, "menu.invoke", { path: [bar, menuItem, pack] });
+  await sleep(500);
 }
 
 // ------------------------------------------------------------------ export
