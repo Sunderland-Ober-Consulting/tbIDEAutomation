@@ -131,7 +131,7 @@ test("the New / Open Project dialog: its section, its selected item, the focus a
     node(2, "listItem", "", R(0, 40, 100, 20), { states: ["selected"] }),
     node(3, "label", "New", R(5, 42, 40, 16)),
     node(4, "label", "Recent", R(5, 72, 40, 16)),
-    node(5, "listItem", "", R(200, 40, 100, 100), { states: ["selected"], focused: true }),
+    node(5, "listItem", "", R(200, 40, 100, 100), { states: ["selected"] }),
     node(6, "label", "Standard EXE", R(210, 100, 80, 14)),
     node(7, "label", "(Console App)", R(210, 118, 80, 14)),
     node(8, "textBox", "", R(200, 5, 300, 20)),
@@ -140,7 +140,7 @@ test("the New / Open Project dialog: its section, its selected item, the focus a
     "dialog.list": { dialogs: [{ handle: 1, kind: "startPage", title: "New / Open Project", text: "", buttons: [{ caption: "Open", default: true }, { caption: "Cancel", default: false }] }] },
     "element.tree": { nodes, children: { 1: [2, 4, 5, 8], 2: [3], 5: [6, 7] } },
     "element.find": { nodes: [nodes[7]] },
-    "dialog.startPage": { sections: [{ id: "new", title: "New", items: [{ name: "Standard EXE", path: "$\\_Standard EXE", bounds: R(200, 40, 100, 100), selected: true }] }, { id: "recent", title: "Recent", items: [] }], search: "", focused: null },
+    "dialog.startPage": { sections: [{ id: "new", title: "New", items: [{ name: "Standard EXE", path: "$\\_Standard EXE", bounds: R(200, 40, 100, 100), selected: true }] }, { id: "recent", title: "Recent", items: [] }], section: "new", search: "", focused: "item:$\\_Standard EXE" },
   });
   assert.deepEqual(await kit.startDialog(c), { rail: "New", search: "", selected: "Standard EXE", focus: "card:Standard EXE", hilite: ["Open"] });
   assert.deepEqual(await kit.startItems(c), [["Standard EXE | (Console App)", "$\\_Standard EXE"]]);
@@ -149,6 +149,28 @@ test("the New / Open Project dialog: its section, its selected item, the focus a
   await kit.clickSearch(c);
   assert.deepEqual(c.asked.at(-1), ["input.pointer", { action: "click", x: 250, y: 15, button: "left", clickCount: 1 }]);
   assert.equal(await kit.startDialog(fake({ "dialog.list": { dialogs: [] } })), null);
+});
+
+test("a drag is seen half way: whether the row under it is marked, by itself or by what holds it", async () => {
+  const answers = (states) => ({
+    "element.hitTest": { node: { handle: 7, states: [] }, path: [7, 6, 1] },
+    "element.describe": ({ handle }) => ({ node: { handle, states: handle === 6 ? states : [] } }),
+  });
+  const c = fake(answers(["selected", "dropTarget"]));
+  assert.equal(await kit.drag(c, { x: 0, y: 0 }, { x: 60, y: 120 }), true);
+  const pointer = c.asked.filter(([m]) => m === "input.pointer").map(([, p]) => p);
+  assert.deepEqual(pointer.map((p) => p.action), ["move", "down", "move", "move", "move", "move", "move", "move", "up"]);
+  assert.deepEqual(pointer.at(-2), { action: "move", x: 60, y: 120 });
+  assert.equal(await kit.drag(fake(answers([])), { x: 0, y: 0 }, { x: 60, y: 120 }), false);
+});
+
+test("the name a Save As picker offers is told", async () => {
+  const c = fake();
+  await kit.guard(c);
+  const d = native(1, "saveProjectAs");
+  d.dialog.pickerArgs = { fileName: "NewProject", multi: false };
+  c.raise("dialog.opened", d);
+  assert.deepEqual(await kit.hostCalls(c), [["SaveProjectAs", ["NewProject"], ""]]);
 });
 
 test("a menu's item by the start of its text, and the check box of a row", async () => {
@@ -165,9 +187,8 @@ test("a menu's item by the start of its text, and the check box of a row", async
 });
 
 test("what a test asks of the next IDE is taken once", () => {
-  nextIde({ byRequest: true });
   nextIde({ configure: { firstRun: true } });
-  assert.deepEqual(takeNext(), { byRequest: true, configure: { firstRun: true } });
+  assert.deepEqual(takeNext(), { configure: { firstRun: true } });
   assert.deepEqual(takeNext(), {});
 });
 

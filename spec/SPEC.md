@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.6; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.7; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -143,7 +143,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 4}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 7}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -266,7 +266,8 @@ is cancelled, `ready` comes with `project: null`. `clientSize` is in
 whole units of `scale`, as `configure`'s is; `bounds` may hold fractions. The first compile is
 not waited for; `compile.ended` says when it has ended. A request that needs the UI before
 `ready` waits for it unless it says `waitReady: false`, in which case it is `notReady`.
-`project.proceed` and `project.cancel` do not wait for `ready` but for a held open (section 5.7).
+`project.proceed` and `project.cancel` do not wait for `ready` but for a held open (section 5.7), and
+the dialog requests do not wait for it as section 5.5 says.
 
 ### 3.5 `quit` (request) and `exiting` (event, unsubscribed)
 
@@ -329,7 +330,9 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
 - **The editor's caret** is an element of role `caret`, a child of its editor, so that a
   selector can name it (`wait.idle`'s `except`).
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
-  `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`.
+  `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`, `dropTarget`. `dropTarget` is
+  protocol 1.7's: while a drag is under way, the IDE gives it to the element it marks as the one that
+  would take the drop, such as a folder's row in the Project Explorer.
 - **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's
   `file`, a list's `itemCount`, a tool window's `addin`.
 - A `Selector` matches an element when every member given holds: `id`, `role` and `name`
@@ -436,7 +439,8 @@ win, and releases them after, in reverse. `input.key` `down` presses the modifie
   (1 to 3, default 1); `doubleClick` is a move and two presses and releases, counted 1 and 2;
   `wheel` is a move, then the wheel event with `deltaX` and `deltaY` (default 0).
 - `input.drag` makes `steps` moves (1 to 1000, default 10) at even spacing from `from`, the
-  last at `to`; `holdMs` (default 0) is a pause after the press.
+  last at `to`; `holdMs` (default 0) is a pause after the press. A client that looks at a drag under
+  way (an element's `dropTarget`) makes it of `input.pointer`'s `down`, `move` and `up`.
 - `input.text` presses Shift around each character that needs it on a US keyboard, presses
   Enter for a line end (`\n`, `\r\n` or `\r`) and Tab for a tab, and waits `delayMs`
   (default 0) between characters. A character that no US key types is `invalidParams` before
@@ -492,7 +496,7 @@ Dialog = { handle: Handle, kind: "dialog" | "messageBox" | "progress" | "native"
            title, text, buttons: {caption, default: boolean, enabled: boolean, bounds}[],
            fields: {id, label, kind: "text" | "check" | "combo" | "list" | "path", value, bounds}[],
            bounds: Rect, modal: boolean,
-           picker?: Picker, pickerArgs?: {title?, filter?, initialFolder?, multi?: boolean} }
+           picker?: Picker, pickerArgs?: {title?, filter?, initialFolder?, fileName?, multi?: boolean} }
 Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPackage" |
          "openProject" | "openProjectVBP" | "openTypeLibrary" | "saveProjectAs" | "messageBox"
 ```
@@ -505,7 +509,7 @@ Picker = "chooseFolder" | "openFiles" | "openIconCursor" | "openImage" | "openPa
 | `dialog.setField {handle, field, value}` **A** | `{}` |
 | `dialog.close {handle}` **A** | `{}`: the close box or Escape |
 | `dialog.queueAnswer {picker, answer: string | string[] | ""}` | `{}`: the next native call of that kind takes this answer without an event's round trip |
-| `dialog.startPage {}` | `{ sections: {id, title, items: {name, path, bounds, selected}[]}[], search: string, focused: string | null }`: the New / Open Project dialog's content |
+| `dialog.startPage {}` | `{ sections: {id, title, items: {name, path, bounds: Rect | null, selected}[]}[], section: string | null, search: string, focused: string | null }`: the New / Open Project dialog's content |
 | `notification.list {}` | `{ notifications: {handle, text, buttons: string[], bounds}[] }` |
 | `notification.press {handle, button}` **A**, `notification.dismiss {handle}` **A** | `{}` |
 
@@ -523,7 +527,23 @@ raised for it, `dialog.answer` answers it and waits get their own results. An un
 `dialog.list` lists the IDE's own dialogs bottom to top, and above them the native calls
 waiting, oldest first. A native call has `kind: "native"` and its `picker`; it is not drawn, so
 its `bounds` and each button's are null. A message box's `text` and `buttons` are the box's; a
-picker has no buttons and has `pickerArgs`.
+picker has no buttons and has `pickerArgs`, whose `fileName` is the name the picker offers for the
+file (`saveProjectAs`), left out when it offers none. `fileName` is protocol 1.7's. A button's `default`
+is true of the one the dialog marks as the button that Enter presses. Tab can move that mark, and
+`default` goes with it.
+
+**Before `ready`.** The project of the command line can show a dialog while it loads, and `ready` waits
+for the load. So `dialog.list`, `dialog.wait` and `dialog.queueAnswer` never wait for `ready`, and
+`dialog.answer`, `dialog.setField` and `dialog.close` do not wait for it while a dialog is up. One of
+these three sent when none is up waits for a dialog or for `ready`, whichever comes first; with
+`waitReady: false` it is `notReady`. The dialogs of the IDE's start and native calls are answered in the
+same way. An IDE of protocol 1.6 makes each of these requests but `dialog.list` wait for `ready`.
+
+**The New / Open Project dialog.** `dialog.startPage` is `refused` when the dialog is not up. `section` is
+the `id` of the section the dialog shows, `null` when it shows none, and an item's `bounds` are null
+when it is not drawn. `focused` says what in the dialog has the keyboard focus: `search` for its search box,
+`section:<id>`, `item:<path>` or `button:<caption>`, and `null` when nothing in the dialog has it. An item
+that is `selected` need not be the focused one. `section` is protocol 1.7's.
 
 `dialog.wait` answers with the topmost dialog whose `title` and `kind` are as given (each, when
 given, equal, case included): at once when one is up, and otherwise once one opens. When none
@@ -1351,7 +1371,8 @@ and asserts, among the rest:
 - modal states (section 7): with a message box of the IDE's own open, and again with a native
   picker call pending on the UI thread, `ide.get`, `dialog.list` and `wait.idle {for:
   ["unlocked"]}` answer within their limits, `dialog.answer` closes the box and the picker's
-  caller gets the answer given, and no request hangs past its `timeout`;
+  caller gets the answer given, and no request hangs past its `timeout`; a dialog that the command
+  line's project shows as it loads is listed and answered before `ready`, which then comes;
 
 - framing: an unknown method is `unknownMethod`; an unknown member is ignored; answers carry the
   `id` as written; `seq` is gapless per connection;

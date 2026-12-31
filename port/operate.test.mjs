@@ -15,7 +15,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { lf, mainPath, stageProject } from "../test/conformance/lib/project.mjs";
 import { attachIde, launchIde, shutdownIdeAsync, waitForCompile } from "./protocol-lane.mjs";
 import * as op from "./protocol-operate.mjs";
-import { nextIde } from "./lane/next.mjs";
 import { selectorOf } from "./lane/targets.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -81,23 +80,13 @@ async function eventAfter(name, work, ms) {
   return e.params;
 }
 
-test("an IDE starts with no project, and one asked for by request opens as a lane's does", async (t) => {
-  if (needs(t, "project.open", "project.get")) return;
+test("an IDE starts with no project", async (t) => {
+  if (needs(t, "project.get")) return;
   const none = await launchIde({ exe: install });
   try {
     assert.equal((await (await attachIde(none)).ask("project.get")).path, null);
   } finally {
     await shutdownIdeAsync(none);
-  }
-  const own = stageProject();
-  nextIde({ byRequest: true });
-  const asked = await launchIde({ exe: install, project: own.open });
-  try {
-    const first = await waitForCompile(await attachIde(asked), { project: own.open });
-    assert.equal(first.code, undefined, JSON.stringify(first));
-  } finally {
-    await shutdownIdeAsync(asked);
-    own.remove();
   }
 });
 

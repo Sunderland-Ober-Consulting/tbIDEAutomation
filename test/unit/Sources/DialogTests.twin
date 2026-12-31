@@ -271,6 +271,71 @@ Module DialogTests
     End Sub
 
     [TestCase]
+    Public Sub Native_ASavePickerGivesTheNameItOffers()
+        Kit.BeginDialogs
+        Subscribe
+        Dim nc As IaNativeCall = Picker("saveProjectAs")
+        nc.FileName = "NewProject"
+        nc.TimeoutMs = 20
+        Kit.Server.NativeCall nc
+        Assert.Strict.AreEqual "{""title"":""Pick"",""filter"":""*.twinproj"",""fileName"":""NewProject"",""multi"":false}", _
+            Kit.Field(Kit.LineWith("""event"":""dialog.opened"""), "params.dialog.pickerArgs")
+    End Sub
+
+    ' ---- before ready ---------------------------------------------------------------------------
+
+    [TestCase]
+    Public Sub BeforeReady_ADialogThatIsUpIsReadAndAnswered()
+        Kit.BeginDialogs False, "", False
+        Kit.ModelFake.AddDialog 5, "One"
+        Request "dialog.list", "{""waitReady"":false}", 1
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "result.dialogs.0.handle")
+        Request "dialog.wait", "{""title"":""One""}", 2
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.LineWith("""id"":2"), "result.dialog.handle")
+        Request "dialog.setField", "{""handle"":5,""field"":""name"",""value"":""b""}", 3
+        Assert.Strict.AreEqual "", Kit.ErrorCode(Kit.LineWith("""id"":3"))
+        Request "dialog.answer", "{""handle"":5,""button"":""OK""}", 4
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.LineWith("""id"":4")
+        Assert.Strict.IsFalse Kit.Server.Ready
+    End Sub
+
+    [TestCase]
+    Public Sub BeforeReady_WithNoneUpAnAnswerWaitsForADialogOrForReady()
+        Kit.BeginDialogs False, "", False
+        Request "dialog.answer", "{""handle"":5,""button"":""OK"",""waitReady"":false}", 1
+        Assert.Strict.AreEqual "notReady", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Request "dialog.answer", "{""handle"":5,""button"":""OK""}", 2
+        Kit.Server.Tick
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.ModelFake.AddDialog 5, "One"
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.LineWith("""id"":2")
+        Kit.ModelFake.RemoveDialog 5
+        Request "dialog.answer", "{""handle"":5,""button"":""OK""}", 3
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "", Kit.LineWith("""id"":3")
+        Kit.Server.SignalReady
+        Assert.Strict.AreEqual "stale", Kit.ErrorCode(Kit.LineWith("""id"":3"))
+    End Sub
+
+    [TestCase]
+    Public Sub BeforeReady_ANativeCallIsAnsweredAndAnAnswerCanBeQueued()
+        Kit.BeginDialogs False, "", False
+        Dim h As String = CStr(FIRST_NATIVE)
+        Request "dialog.wait", "{""kind"":""native""}", 1
+        Kit.Pump.Lines.Add "{""id"":2,""method"":""dialog.answer"",""params"":{""handle"":" & h & ",""button"":""No""}}"
+        Dim nc As IaNativeCall = MessageBox()
+        Assert.Strict.AreEqual """No""", IaJson.Serialize(Kit.Server.NativeCall(nc))
+        Assert.Strict.AreEqual h, Kit.Field(Kit.LineWith("""id"":1"), "result.dialog.handle")
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.LineWith("""id"":2")
+        Request "dialog.queueAnswer", "{""picker"":""openProject"",""answer"":""C:\\a""}", 3
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsFalse Kit.Server.Ready
+    End Sub
+
+    [TestCase]
     Public Sub Native_WithoutAPumpIsCancelledAtOnce()
         Kit.Begin
         Kit.Server.SignalReady

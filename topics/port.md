@@ -105,11 +105,11 @@ them (`projects`, `projects-linked`, `linked-watch`, `troubleshooting`, `trouble
 |---|---|
 | all eight | `dialog.*` with the pickers, `network.requested`, `shell.requested`, `wait.idle` for `licence` and `unlocked`, `command.*` |
 | `build-path-appdata` | nothing more. The first to try |
-| `building-hklm` | `project.open` that a box holds up, answered meanwhile; `project.settings` |
+| `building-hklm` | a box answered before `ready` (protocol 1.7); `project.settings` |
 | `building-llvm-box` | the Compiling... box in `dialog.list`, `dialog.closed`, `ide.get`'s `locked` |
-| `building` | `menu.*`, `input.*`, `dialog.startPage`, `project.get`, `project.settings` |
-| `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `input.drag`, `element.*`, `project.open` |
-| `starting` | `dialog.startPage`, `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
+| `building` | `menu.*`, `input.*`, `dialog.startPage`, `project.get`, `project.settings`, a picker's `fileName` (1.7) |
+| `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `element.*` with the state `dropTarget` (1.7), `project.open` |
+| `starting` | `dialog.startPage` with `section` and `focused` (1.7), `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
 
 **The guard** that each kit puts in the page is `guard()` of `lane/kit.mjs`: the IDE's events, and an answer to each picker as it opens. A
 fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of them.
@@ -118,18 +118,9 @@ fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of 
 which set the page's variables; the one of `building-llvm-box` that opens a second box from the page; and nine of `starting`: four on the marks in a search row, one that
 clicks the dialog's description line, and four on `--no-save-ide-settings`. The control beside those four, on the build target, means nothing in a run without that flag.
 
-**Three checks went with the page's own state**: the variables `g_UseLastMassagedSettings` and `g_IsLoadingVBP` of `starting`, whose effects its tests check beside them;
-the mark on the folder that a row is dragged over (`projects-loss`); and the file name that the Save As picker offers (`building`).
+**Two checks went with the page's own state**, the variables `g_UseLastMassagedSettings` and `g_IsLoadingVBP` of `starting`, whose effects its tests check beside them.
 
-**Where the specification falls short**, for the owner to decide:
-
-- A box that the load of the command line's project waits for cannot be answered: `ready` waits for the load, and `dialog.answer` for `ready`. `building-hklm`
-  and the damaged project of `projects-loss` start with no project and use `project.open`.
-- `dialog.startPage` does not say which section is shown, and SPEC.md does not say what its `focused` holds. The port reads both from the elements.
-- `pickerArgs` has no file name for `saveProjectAs`.
-- Nothing says that a folder is marked as a drag's target.
-
-Read from SPEC.md, and seen on no IDE: the header of `lane/kit.mjs` lists it.
+**The damaged project of `projects-loss` never finishes loading**, so its IDE starts with no project and opens it with `project.open`.
 
 ## Differences that stay
 

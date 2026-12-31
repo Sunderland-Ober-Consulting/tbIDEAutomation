@@ -8,11 +8,9 @@
 // guard() subscribes to them and answers each picker as it opens, from what setAnswer gave: every time, as
 // the page's guard does, and with Cancel when nothing was given. A message box is left to the test.
 //
-// Read from SPEC.md, and seen on no IDE:
-//   * the highlighted button of the New / Open Project dialog is the one whose `default` is true;
-//   * the section shown in it is the one whose title is drawn in an element with the state `selected`,
-//     since dialog.startPage does not say which it is;
-//   * the window's title begins with the project's file name, as the title drawn in the page does.
+// The New / Open Project dialog's section and focus, a picker's fileName and the state dropTarget are protocol
+// 1.7's. Read from SPEC.md, and seen on no IDE: the window's title begins with the project's file name, as
+// the title drawn in the page does.
 
 import { answerMessageBox, ask, clickAt, notifications, pressKey } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
@@ -93,10 +91,13 @@ export const setAnswer = async (c, name, value) => {
 };
 
 const shellText = (p) => p.command ?? p.url ?? "";
-/** Each picker and each command or link the IDE would run, as [name, [], answer]. The protocol gives no file name that a Save As picker offers. */
+/** Each picker, with the file name it offers, and each command or link the IDE would run, as [name, args, answer]. */
 export const hostCalls = async (c) =>
   recorded(c, "hostCalls", (event, p) => {
-    if (event === "dialog.opened" && isPicker(p.dialog)) return [[pickerName(p.dialog.picker), [], c.guard.given.get(p.dialog.handle) ?? ""]];
+    if (event === "dialog.opened" && isPicker(p.dialog)) {
+      const { fileName } = p.dialog.pickerArgs ?? {};
+      return [[pickerName(p.dialog.picker), fileName === undefined ? [] : [fileName], c.guard.given.get(p.dialog.handle) ?? ""]];
+    }
     return event === "shell.requested" ? [["Shell", [shellText(p)], ""]] : [];
   });
 export const shells = async (c) => recorded(c, "shells", (event, p) => (event === "shell.requested" ? [shellText(p)] : []), { keep: true });
@@ -278,9 +279,31 @@ export async function clip(c) {
 }
 export const lastTitle = async (c) => (await ask(c, "window.get")).title;
 
-/** Drags one row onto another. */
+// Whether the element at a point, or one that holds it, is marked as where a drag would drop.
+async function marked(c, { x, y }) {
+  const { node, path } = await ask(c, "element.hitTest", { x, y });
+  if (node.states.includes("dropTarget")) return true;
+  for (const handle of path) {
+    if (handle !== node.handle && (await ask(c, "element.describe", { handle })).node.states.includes("dropTarget")) return true;
+  }
+  return false;
+}
+/** Drags one row onto another; whether the other was marked as where it would drop. */
 export async function drag(c, from, to) {
-  await ask(c, "input.drag", { from, to, steps: 6, holdMs: 40 });
+  const at = (action, { x, y }, more = {}) => ask(c, "input.pointer", { action, x, y, ...more });
+  const button = { button: "left" };
+  await at("move", from);
+  await at("down", from, button);
+  for (let i = 1; i <= 6; i++) {
+    await at("move", { x: from.x + ((to.x - from.x) * i) / 6, y: from.y + ((to.y - from.y) * i) / 6 });
+    await sleep(40);
+  }
+  await sleep(200);
+  try {
+    return await marked(c, to);
+  } finally {
+    await at("up", to, button);
+  }
 }
 
 // ------------------------------------------------------------------ the New / Open Project dialog
@@ -310,15 +333,13 @@ async function startPage(c) {
 export async function startDialog(c) {
   const s = await startPage(c);
   if (!s) return null;
-  const { box, page, nodes, items } = s;
-  const chosen = nodes.filter((n) => n.states.includes("selected"));
-  const at = nodes.findLast((n) => n.focused);
-  const on = at && items.find((i) => holds(i.bounds, centre(at.bounds)));
+  const { box, page, items } = s;
+  const card = /^item:(.*)$/s.exec(page.focused ?? "");
   return {
-    rail: page.sections.find((x) => nodes.some((n) => flat(n.text) === x.title && chosen.some((k) => holds(k.bounds, centre(n.bounds)))))?.title,
+    rail: page.sections.find((x) => x.id === page.section)?.title,
     search: page.search,
     selected: items.find((i) => i.selected)?.name ?? null,
-    focus: !at ? "body" : at.role === "textBox" ? "search" : on ? `card:${on.name}` : at.role,
+    focus: card ? `card:${items.find((i) => i.path === card[1])?.name}` : (page.focused ?? "body"),
     hilite: box.buttons.filter((b) => b.default).map((b) => b.caption.trim()),
   };
 }

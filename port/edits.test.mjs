@@ -25,7 +25,7 @@ for (const rel of Object.keys(EDITS)) {
     parses(rel, source);
     const left = source.split("\n").filter((l) => !/^\s*\/\//.test(l) && /\.evaluate\(|\bev\(|\w+_JS\b/.test(l));
     assert.deepEqual(left, LEFT[rel] ?? []);
-    const asked = [...source.matchAll(/\bc\.(?:ask|request)\("([^"]+)"/g)].map((m) => m[1]);
+    const asked = [...source.matchAll(/\bcc?\.(?:ask|request)\("([^"]+)"/g)].map((m) => m[1]);
     assert.ok(asked.length > 0 || source.includes('from "port:kit.mjs"'));
     assert.deepEqual(asked.filter((m) => !methods.has(m)), [], "not a request of the protocol");
   });

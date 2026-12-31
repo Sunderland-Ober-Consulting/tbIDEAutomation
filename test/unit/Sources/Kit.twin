@@ -103,7 +103,7 @@ Module Kit
 
     ' A started, configured and ready server whose backend has dialogs and notifications, and
     ' takes input unless told not, with a FakePump as its nested pump.
-    Public Sub BeginDialogs(Optional ByVal withInput As Boolean = True, Optional ByVal served As String = "")
+    Public Sub BeginDialogs(Optional ByVal withInput As Boolean = True, Optional ByVal served As String = "", Optional ByVal ready As Boolean = True)
         Set DialogsFake = Nothing
         Dim b As IaIdeBackend
         If withInput Then
@@ -130,7 +130,7 @@ Module Kit
         Set Server.NestedPump = Pump
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
-        Server.SignalReady
+        If ready Then Server.SignalReady
     End Sub
 
     ' A started, configured (with the params given) and ready server whose backend has a layout.

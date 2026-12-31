@@ -86,11 +86,35 @@ Class StandinWork
     Public Sub StartOpen(ByVal path As String)
         If Len(path) = 0 Then Exit Sub
         If Server.Projects.Opening(path, "commandLine") Then
+            WarnOfMachineRegistration path
             OpenNow path, Nothing
         Else
             mPendingPath = path
             Set mPendingOp = Nothing
         End If
+    End Sub
+
+    ' The box the twinBASIC IDE shows, when it is not elevated, as it loads a project that registers in
+    ' HKEY_LOCAL_MACHINE; here a native call, on the command line's open alone. The open waits for its
+    ' answer, and ready for the open.
+    Private Sub WarnOfMachineRegistration(ByVal path As String)
+        Dim file As String = Trailless(path) & "\Settings"
+        If Not Exists(file) Then Exit Sub
+        Dim s As IaValue
+        Dim problem As String
+        If Not IaJson.TryParse(ReadText(file), s, problem) Then Exit Sub
+        If s.Kind <> iaObject Then Exit Sub
+        Dim v As IaValue = s.Member("project.dllRegisterLocalMachine")
+        If v Is Nothing Then Exit Sub
+        If v.Kind <> iaBool Then Exit Sub
+        If Not v.BoolValue Then Exit Sub
+        Dim nc As New IaNativeCall
+        nc.Picker = "messageBox"
+        nc.Title = "twinBASIC"
+        nc.Text = "WARNING: This project registers itself to the HKEY_LOCAL_MACHINE registry hive which requires ADMIN permissions."
+        nc.Buttons.Add "Continue Anyway"
+        nc.DefaultButton = "Continue Anyway"
+        Server.NativeCall nc
     End Sub
 
     ' Whether an open waits for the client's answer.

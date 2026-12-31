@@ -288,6 +288,8 @@ Class IaNativeCall
     Public Filter As String
     Public InitialFolder As String
     Public Multi As Boolean
+    ' The file name a picker that saves offers, "" for none.
+    Public FileName As String
     ' How long the call waits for its answer before it is cancelled.
     Public TimeoutMs As Long
 
@@ -327,6 +329,7 @@ Class IaNativeCall
             If Len(Title) > 0 Then a.SetMember "title", IaJson.NewString(Title)
             If Len(Filter) > 0 Then a.SetMember "filter", IaJson.NewString(Filter)
             If Len(InitialFolder) > 0 Then a.SetMember "initialFolder", IaJson.NewString(InitialFolder)
+            If Len(FileName) > 0 Then a.SetMember "fileName", IaJson.NewString(FileName)
             a.SetMember "multi", IaJson.NewBool(Multi)
             Set d.PickerArgs = a
         End If
@@ -418,6 +421,20 @@ Class IaDialogs
         If mNative.Count > 0 Then Return iaHeldNot
         If mFreeSinceMs < 0 Then Return 0
         Return mFreeSinceMs
+    End Function
+
+    ' Whether a request may run before ready (SPEC.md section 5.5): dialog.wait and dialog.queueAnswer
+    ' always, and one that acts on a dialog while one is up. dialog.list is a channel read.
+    Friend Function ServedBeforeReady(ByVal method As String) As Boolean
+        Select Case method
+            Case "dialog.wait", "dialog.queueAnswer"
+                Return True
+            Case "dialog.answer", "dialog.setField", "dialog.close"
+                If mNative.Count > 0 Then Return True
+                If mModel Is Nothing Then Return False
+                Return mModel.Dialogs().Count > 0
+        End Select
+        Return False
     End Function
 
     ' Whether a request may run while a native call waits: the reads, and the native call's answer.

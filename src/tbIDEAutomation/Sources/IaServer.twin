@@ -968,7 +968,7 @@ Class IaServer
         Dim inNative As Boolean = mDialogs.NativeCount > 0
         If Not inNative And mHeld.Count > 0 Then RunHeld
         If mEnded Or mCalls.Count = 0 Then Exit Sub
-        If Not mReady And Not inNative Then RunOpenAnswers
+        If Not mReady Then RunEarly
         If mEnded Then Exit Sub
         ' the ide view changes without the backend saying so: read it for a wait on it
         If WaitsOnIde() Then
@@ -1187,8 +1187,9 @@ Class IaServer
             Exit Sub
         End If
         Dim waits As Boolean = m <> "configure" And Not mReady And Not IaCatalogue.IsChannelRead(m)
-        ' ready waits for the command line's project, so the answer to its held open cannot wait for ready
-        If waits And DecidesAnOpen(m) Then waits = Not OpenIsHeld()
+        ' ready waits for the command line's project, so the answer to its held open, or to a dialog it
+        ' shows as it loads, cannot wait for ready
+        If waits Then waits = Not RunsBeforeReady(m)
         If waits And Not waitReady Then
             Reply req, IaWire.ErrNotReady, m & " needs the UI, which is not ready"
             Exit Sub
@@ -1273,16 +1274,25 @@ Class IaServer
         Return mProjects.HeldCount > 0
     End Function
 
-    ' Before ready: a project.proceed or project.cancel that came before an open was held runs once
-    ' one is. One answer runs at a time, so at most one waits. It runs on a tick, not from
-    ' IaProjects.Opening, so that the backend is not called back while it reports the open.
-    Private Sub RunOpenAnswers()
-        If Not OpenIsHeld() Then Exit Sub
+    ' Whether a request can run now, before ready: project.proceed and project.cancel once an open is
+    ' held, and the dialog requests as IaDialogs says (SPEC.md sections 5.5 and 5.7).
+    Private Function RunsBeforeReady(ByVal method As String) As Boolean
+        If DecidesAnOpen(method) Then Return OpenIsHeld()
+        Return mDialogs.ServedBeforeReady(method)
+    End Function
+
+    ' Before ready: a request that came before what it answers, a held open or a dialog, runs once that
+    ' is there, one a tick. It runs on a tick, not from IaProjects.Opening or Changed, so that the
+    ' backend is not called back while it reports. While a native call waits only what it serves runs.
+    Private Sub RunEarly()
         Dim i As Long
         Dim c As IaCall
+        Dim fits As Boolean
         For i = 1 To mQueue.Count
             Set c = mQueue.Item(i)
-            If DecidesAnOpen(c.Method) Then
+            fits = RunsBeforeReady(c.Method)
+            If fits And mDialogs.NativeCount > 0 Then fits = mDialogs.ServedDuringNative(c.Method, c.Params)
+            If fits Then
                 mQueue.Remove i
                 RunInTime c
                 Exit Sub

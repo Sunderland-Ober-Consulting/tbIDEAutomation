@@ -2,8 +2,7 @@
 // projects-kit.mjs and starting-kit.mjs of test/ide, and of the tests over them. A kit's functions keep their
 // names and answers; what they read and do is port/lane/kit.mjs.
 //
-// building-hklm's boxes come while its project loads, so its IDE starts with none and opens it by request
-// (port/lane/next.mjs). A fresh page of starting-kit.mjs is a new IDE here.
+// A fresh page of starting-kit.mjs is a new IDE here.
 
 const KIT = 'import * as port from "port:kit.mjs";';
 const after = (line) => [line, `${line}\n${KIT}`];
@@ -113,11 +112,9 @@ export const menu = (c, root, item) => port.menu(c, root, item);
     ],
     [
       { from: '    await c().send("Input.setInterceptDrags", { enabled: true });', until: "    await sleep(1200);\n" },
-      `    await port.drag(c(), a, b);
+      `    const zone = await port.drag(c(), a, b);
 `,
     ],
-    // the mark on the folder dragged over: the protocol has no view of it
-    ["    return { zone };", "    return {};"],
   ],
 
   "test/ide/starting-kit.mjs": [
@@ -228,17 +225,13 @@ export const menu = (c, root, item) => port.menu(c, root, item);
 `,
     ],
     ['c.evaluate(`typeof licenceIsSet !== "undefined" && licenceIsSet === true`)', 'port.idle(c, ["licence"])'],
-    // the protocol gives no file name that the picker offers
-    ['[["SaveProjectAs", ["NewProject"], target]]', '[["SaveProjectAs", [], target]]'],
   ],
 
   "test/ide/building-hklm.test.mjs": [
-    after('import { scenario } from "../addin/scenario.mjs";'),
     [
       "    const answered = [];\n",
       `    const answered = [];
     const seen = new Set();
-    port.nextIde({ byRequest: true });
 `,
     ],
     [
@@ -288,8 +281,7 @@ export const menu = (c, root, item) => port.menu(c, root, item);
     after('import { scenario } from "../addin/scenario.mjs";'),
     RENAME_BOX,
     ['await c.evaluate(`fs.tree.sectionRoot.querySelectorAll(".treeItem").length`)', "(await k.rows()).length"],
-    ['    const { zone } = await k.drag(P("Sources/Legacy.bas"), P("Sources/Helpers"));\n    assert.equal(zone, true, "the folder was not marked as a drop target");\n', '    await k.drag(P("Sources/Legacy.bas"), P("Sources/Helpers"));\n'],
-    // with the damaged project on the command line `ready` never comes: it is opened by request
+    // the damaged project never finishes loading, so with it on the command line `ready` never comes: it is opened by request
     ["    const run = await launchIde({\n      exe: lane.copy(),\n      project: copy,\n", "    const run = await launchIde({\n      exe: lane.copy(),\n"],
     [
       { from: "      const outcome = compileOutcome(await waitForCompile(c2", until: "    } finally {" },

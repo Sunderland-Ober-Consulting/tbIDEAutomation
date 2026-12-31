@@ -27,7 +27,7 @@ import { pathToFileURL } from "node:url";
 import { takeNext } from "./lane/next.mjs";
 import { ask, command, mouseEvent } from "./protocol-operate.mjs";
 import { BUILD_NEEDS } from "./protocol-run.mjs";
-import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, openProject, rowText } from "./protocol-build.mjs";
+import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, rowText } from "./protocol-build.mjs";
 
 const lib = (name) => import(pathToFileURL(path.join(process.env.TB_DOCS, "scripts", "lib", name)).href);
 const { ADDIN_TEST_ENV, normPath } = await lib("tb-ide.mjs");
@@ -46,12 +46,12 @@ const portArgs = () => (process.env.PORT_ARGS ? JSON.parse(process.env.PORT_ARGS
 // ------------------------------------------------------------------ starting, reaching and ending
 
 export async function launchIde({ exe, project, slot = null, show, keep, userSettings, env = {} }) {
-  const { configure = {}, byRequest = false } = takeNext();
+  const { configure = {} } = takeNext();
   const refused = Object.entries({ show, keep, userSettings }).filter(([, v]) => v);
   if (refused.length) throw new Error(`not ported to the protocol: ${refused.map(([k]) => k).join(", ")}`);
   const addins = path.join(path.dirname(path.resolve(exe)), "addins");
   const ide = await openIde({
-    project: byRequest ? null : (project ?? null),
+    project: project ?? null,
     ide: { exe: process.env.PORT_EXE, args: [...portArgs(), "--addins", addins] },
     slot,
     needs: LANE_NEEDS,
@@ -59,13 +59,12 @@ export async function launchIde({ exe, project, slot = null, show, keep, userSet
     configure: { window: { clientSize: { w: PAGE.width, h: PAGE.height } }, ...configure },
     events: CONSOLE,
   });
-  if (byRequest || !project) {
+  if (!project) {
     // with a project on the command line firstCompile waits for `ready`
     await ide.c.event("ready", { timeout: READY_MS }).catch(async (e) => {
       await endIde(ide);
       throw new Error(`the IDE with no project was not ready: ${e.message.split(";")[0]}`);
     });
-    if (project) openProject(ide, project);
   }
   // `port` is what the lane hands to attachIde.
   return Object.assign(ide, { addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });

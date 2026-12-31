@@ -6,10 +6,14 @@
 // on an element beneath it is covered. With a native picker pending on the UI thread (File > Open
 // Project...), the reads answer, a
 // request that needs the UI is answered timeout, and the picker's caller gets the answer given:
-// the project opens from the menu, from a packed file where run.mjs --picker-file gives one. An IDE that does not list what a case needs skips it.
+// the project opens from the menu, from a packed file where run.mjs --picker-file gives one. A box shown
+// while the command line's project loads is answered before ready. An IDE that does not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { BUILD_BUTTON, readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
@@ -218,4 +222,39 @@ test("with a native picker pending, the reads answer, a request that needs the U
   const inv = await invoking;
   assert.deepEqual(inv.result, {}, `menu.invoke: ${JSON.stringify(inv)}`);
   await unlocked(c);
+});
+
+// The twinBASIC IDE warns, when it is not elevated, as it loads a project that registers in HKEY_LOCAL_MACHINE.
+test("a box the command line's project shows as it loads is answered before ready, which then comes", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "dialog.answer") || skipsBefore(t, run.hello, 7, "an answer before ready")) return;
+  if (process.env.TBIA_PROJECT_FILE) return t.skip("the case changes the project folder's Settings, and the project is a packed file");
+  const own = stageProject();
+  t.after(() => own.remove());
+  const file = path.join(own.open, "Settings");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), "project.dllRegisterLocalMachine": true }, null, "\t"));
+  const caption = "Continue Anyway";
+  let answered = 0;
+  const beforeReady = async (c) => {
+    const isReady = () => c.log.some((m) => m.event === "ready");
+    for (const end = Date.now() + OPEN_MS; !isReady() && Date.now() < end; await sleep(100)) {
+      const list = await c.request("dialog.list", { timeout: 1000 }, { timeout: 10000 });
+      const box = list.result?.dialogs.findLast((d) => d.buttons.some((b) => b.caption.trim() === caption));
+      if (!box) continue;
+      assert.ok(!isReady(), "ready came while the project's load waited for the box");
+      const w = await c.request("dialog.wait", { title: box.title, timeout: 5000 }, { timeout: 10000 });
+      assert.ok(w.result?.dialog, `dialog.wait: ${JSON.stringify(w)}`);
+      const r = await c.request("dialog.answer", { handle: box.handle, button: caption }, { timeout: 35000 });
+      assert.deepEqual(r.result, {}, `dialog.answer: ${JSON.stringify(r)}`);
+      answered++;
+    }
+  };
+  const other = await readyIde({}, { project: own.open, beforeReady });
+  try {
+    if (!answered) return t.skip("the IDE shows no box for such a project (it is elevated, or does not warn)");
+    assert.ok(other.ready.project, `ready names no project: ${JSON.stringify(other.ready)}`);
+    assert.equal((await other.c.request("project.get", {})).result.loaded, true);
+  } finally {
+    other.c.close();
+    await stopIde(other.ide);
+  }
 });

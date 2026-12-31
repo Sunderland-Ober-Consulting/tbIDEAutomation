@@ -1351,6 +1351,21 @@ ones marked **asks the launcher session** need that session's work and so the ow
     pane has taken it and shows so. The alternatives weighed: the element tree (what marks a box or a
     cell is the widget's own, so each client would have to know each IDE's), and `refused` for such
     an expression (what the pane then shows would be lost). Protocol 1.6.
+41. **A dialog can be answered before `ready`** (`SPEC.md` sections 3.4 and 5.5). **Taken
+    (2026-12-31, on the owner's word to close the gap).** A project that registers in `HKEY_LOCAL_MACHINE` shows a warning as it loads, and a
+    damaged one shows a box. `ready` waits for the load, the load for the answer, and the answer
+    waited for `ready`, so a client could only quit. An answer now runs once a dialog is up,
+    as `project.proceed` runs once an open is held, and `dialog.wait` waits for the dialog alone, as
+    `dialog.list` has always answered at once. The alternative weighed: `ready` as soon as a dialog is
+    up (it would no longer say that the project is loaded). Protocol 1.7.
+42. **What a person sees of three things more** (`SPEC.md` sections 4 and 5.5). **Taken
+    (2026-12-31, on the owner's word to close the gaps).** The documentation's tests check them, and no call gave them: the section
+    the New / Open Project dialog shows, and what in it has the focus (`section`, `focused`); the
+    file name a Save As picker offers (`fileName`); and the folder marked while a row is dragged over
+    it (the state `dropTarget`). The alternatives weighed: for the section and the focus, the element
+    tree (each client would have to know how each IDE builds the dialog); for the mark, an answer
+    member of `input.drag` (it tells of the last point alone, and only for a drag made in one
+    request). Protocol 1.7.
 
 ## 14. Open questions, for the lead and for Wayne
 
