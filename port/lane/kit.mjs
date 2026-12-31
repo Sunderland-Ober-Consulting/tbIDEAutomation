@@ -1344,6 +1344,45 @@ export async function completeInConsole(c, text, { timeout = 5000, late = 500 } 
   return { answered, ...(await consoleInput(c)) };
 }
 
+// ------------------------------------------------------------------ the VARIABLES panel
+
+const variablesPane = async (c) => {
+  const pane = (await ask(c, "layout.get")).panels.find((p) => /^variables\b/i.test(p.title.trim()));
+  if (!pane?.shown) throw new Error("the IDE shows no VARIABLES pane");
+  return pane;
+};
+const shownIn = async (c, role, bounds) =>
+  (await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role }, all: true })).nodes)).filter((n) => n.visible && holds(bounds, centre(n.bounds)));
+
+/**
+ * A row under Locals in the VARIABLES panel: its value as shown, and where to press on it, right of its middle, once it is
+ * scrolled into view; null when Locals has none of that name. debugger.variables gives no places, so the row's element is
+ * looked for: the first after that of Locals whose text is the name, or begins with it and a character that no name has.
+ */
+export async function localRow(c, name) {
+  const { rows: top } = await unless(["noSuchElement"], { rows: [] }, () => ask(c, "debugger.variables", { expand: [["Locals"]] }));
+  const row = top.find((r) => r.name === "Locals")?.children?.find((r) => r.name === name);
+  if (!row) return null;
+  const [tree] = await shownIn(c, "tree", (await variablesPane(c)).bounds);
+  if (!tree) throw new Error("the VARIABLES pane shows no tree");
+  const items = (await elementsOf(c, tree.handle)).filter((n) => n.role === "treeItem");
+  const named = (n, what) => {
+    const text = flat(n.text);
+    return text.startsWith(what) && !/^\w/.test(text.slice(what.length));
+  };
+  const item = items.slice(items.findIndex((n) => named(n, "Locals")) + 1).find((n) => named(n, name));
+  if (!item) throw new Error(`the VARIABLES pane draws no row ${name}: ${JSON.stringify(items.map((n) => n.text))}`);
+  const { bounds: b } = await ask(c, "element.scrollIntoView", { handle: item.handle });
+  return { value: row.value, x: b.x + b.w * 0.6, y: b.y + Math.min(b.h, 20) / 2 };
+}
+/** The box that edits a value in the VARIABLES panel: what it holds, and whether it has the focus; null when none is open. */
+export async function variableBox(c) {
+  const [box] = await shownIn(c, "textBox", (await variablesPane(c)).bounds);
+  return box ? { value: box.properties.value, focused: box.focused } : null;
+}
+/** Whether no tooltip shows. */
+export const tooltipGone = async (c) => (await tooltip(c)) === null;
+
 // ------------------------------------------------------------------ the console's colours
 
 /**

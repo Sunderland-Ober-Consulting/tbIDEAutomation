@@ -975,6 +975,45 @@ test("page: the console's list after a text: typed so that no space accepts an e
   assert.deepEqual(await kit.completeInConsole(console_(false), "? tot", { late: 0 }), { answered: true, text: "? tot", names: null, focused: true });
 });
 
+test("the VARIABLES panel: a local's value and where it is pressed, the box that edits it, and a tooltip", async () => {
+  const pane = R(600, 700, 400, 200);
+  const local = (name, value) => ({ path: ["Locals", name], name, value, type: "", expanded: false, hasChildren: false, editable: true });
+  const node = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, bounds, visible: true, focused: false, states: [], properties: {}, ...more });
+  const boxes = [];
+  const tips = [];
+  let rows = [{ path: ["Locals"], name: "Locals", children: [local("d", "2.5"), local("dt", "#1/2/2020#"), local("s", '"it\'s"')] }];
+  const elements = {
+    tree: [node(1, "tree", "", R(0, 0, 200, 500)), node(2, "tree", "", pane)],
+    textBox: [node(20, "textBox", "", R(10, 10, 100, 20), { focused: true }), ...boxes],
+  };
+  const items = [node(3, "treeItem", "d", R(600, 700, 400, 20)), node(4, "treeItem", "Locals", R(600, 720, 400, 80)), node(5, "treeItem", "dt\t#1/2/2020#", R(600, 740, 400, 20)), node(6, "treeItem", "d  2.5", R(600, 960, 400, 40))];
+  const c = fake({
+    "layout.get": { panels: [{ title: "WATCHES", shown: true, bounds: R(0, 0, 1, 1) }, { title: "VARIABLES", shown: true, bounds: pane }] },
+    "debugger.variables": () => ({ rows }),
+    "element.find": ({ selector: { role } }) => {
+      const nodes = role === "tooltip" ? tips : [...elements[role], ...(role === "textBox" ? boxes : [])];
+      return nodes.length ? { nodes } : { code: "noSuchElement", message: "none" };
+    },
+    "element.tree": { nodes: [elements.tree[1], ...items], children: { 2: [3, 4], 4: [5, 6] } },
+    "element.scrollIntoView": ({ handle }) => ({ bounds: { ...items.find((n) => n.handle === handle).bounds, y: 800 } }),
+  });
+  assert.deepEqual(await kit.localRow(c, "d"), { value: "2.5", x: 840, y: 810 }, "the row under Locals, not one before it, nor dt");
+  assert.deepEqual(c.asked.at(-1), ["element.scrollIntoView", { handle: 6 }]);
+  assert.deepEqual(c.asked.find(([m]) => m === "debugger.variables")[1], { expand: [["Locals"]] });
+  assert.equal(await kit.localRow(c, "x"), null);
+  await assert.rejects(kit.localRow(c, "s"), /draws no row s: \["d","Locals"/);
+  rows = [];
+  assert.equal(await kit.localRow(c, "d"), null, "no Locals");
+
+  assert.equal(await kit.variableBox(c), null, "a box elsewhere is not the panel's");
+  boxes.push(node(21, "textBox", "", R(700, 800, 100, 20), { focused: true, properties: { value: '"it' } }));
+  assert.deepEqual(await kit.variableBox(c), { value: '"it', focused: true });
+
+  assert.equal(await kit.tooltipGone(c), true);
+  tips.push(node(30, "tooltip", "s = 1", R(1, 1, 1, 1)));
+  assert.equal(await kit.tooltipGone(c), false);
+});
+
 test("page: a place in the code editor is brought into view only when it is out of it", async () => {
   const editor = (visible) => {
     const it = { visible };

@@ -641,6 +641,61 @@ const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter
     [/c\.evaluate\(GLYPHS_JS\)/g, "readGlyphs(c)"],
   ],
 
+  "test/ide/debugging.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    // the IDE's settings are its profile's and its registry tree's, and a command it would run is an event, so there is no page to guard
+    [
+      { from: "// Blocks every call the flags do not guard", until: 'scenario("running and debugging"' },
+      `const readState = async (c) => {
+  const { paused, running, place, errorPanel } = await c.ask("debugger.get");
+  return { paused, running, line: place?.line, panel: errorPanel && \`\${errorPanel.header}\\n\${errorPanel.text}\` };
+};
+const readBox = async (c) => (await port.variableBox(c))?.value ?? null;
+const readHover = async (c) => (await port.hoverText(c))?.replace(/\\xa0/g, " ").replace(/\\n{2,}/g, "\\n").trim() ?? null;
+const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter((l) => l.breakpoint).map((l) => l.line);
+
+`,
+    ],
+    ["c.evaluate(STATE_JS)", "readState(c)"],
+    [/c\.evaluate\(GLYPHS_JS\)/g, "readGlyphs(c)"],
+    [/c\.evaluate\(EDIT_BOX_JS\)/g, "readBox(c)"],
+    ["c.evaluate(HOVER_JS)", "readHover(c)"],
+    ["c.evaluate(ROW_JS(name))", "port.localRow(c, name)"],
+    ["c.evaluate(TOOLTIP_GONE_JS)", "port.tooltipGone(c)"],
+    ['c.evaluate(`document.activeElement?.id === "renameInput"`)', "port.variableBox(c).then((b) => !!b?.focused)"],
+    [
+      '      await c.evaluate(`document.getElementById("renameInput").select()`);\n',
+      '      await pressKey(c, "End");\n      await pressKey(c, "Home", { shift: true });\n',
+    ],
+    // the tests that use the console are about its answers, not about the typing
+    [
+      '    await c.evaluate(`(() => { const i = debugConsoleEntry; i.focus(); i.value = ${JSON.stringify(text)}; })()`);\n    await pressKey(c, "Enter");\n',
+      '    await c.ask("console.execute", { text });\n',
+    ],
+    ["(await c.evaluate(`editor.getModel().getLineMaxColumn(${EDIT})`)) || 1", '(await c.ask("editor.get")).lineText.length + 1'],
+    [
+      '    assert.equal(await c.evaluate(GUARD_JS), true, "root.Shell could not be replaced: no test may click Search Online");\n',
+      '    assert.ok(c.caps.has("shell.requested"), "the IDE does not record what it would run: no test may click Search Online");\n    await port.guard(c);\n',
+    ],
+    [{ from: "    const p = await c.evaluate(`(() => {", until: "    assert.ok(p, `line" }, "    const p = await port.pointInView(c, line, column);\n"],
+    [
+      { from: "    // Checked again just before the click", until: "    await click(c, { css:" },
+      "    const before = (await port.shells(c)).length;\n",
+    ],
+    ["await c.evaluate(`window.__shell`)", "(await port.shells(c)).slice(before)"],
+    [
+      { from: "    await c.evaluate(\n      `editor.executeEdits(", until: "    // The compiler reports the line before F5." },
+      `    const start = { file: FILE, line: DIRECT_END, column: 1 };
+    await c.ask("editor.replace", { range: { start, end: start }, text: "        x = = 1\\n" });
+`,
+    ],
+    [
+      { from: "        c.evaluate(\n          `monaco.editor.getModelMarkers(", until: "      { timeout: 30 * 1000 },\n    );\n    t.diagnostic(`errors marked" },
+      `        c.ask("editor.decorations").then(({ lines }) => lines.filter((l) => l.marker?.severity === 1).length),
+`,
+    ],
+  ],
+
   "test/ide/language.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "const GUARD_JS = `", until: 'scenario("language"' }, ""],
