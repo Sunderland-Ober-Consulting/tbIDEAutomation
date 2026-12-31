@@ -180,6 +180,34 @@ const STATUS = /Imported ICO|Unsupported\\/corrupt ICO|New blank icon|Imported n
     ],
   ],
 
+  // the size the page is drawn at is the font of the menu bar's text, for the page's --ide-fontsize and its body
+  "test/ide/zoom.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "// The size as the options hold it and as the page applies it", until: 'scenario("zoom"' }, ""],
+    ["c.evaluate(STATE_JS)", "port.zoomState(c)"],
+    [
+      { from: '    const k = which === "+" ?', until: "  }\n  // A key press, then the state" },
+      `    const k = which === "+" ? { key: "+", code: "NumpadAdd", vk: 107 } : { key: "-", code: "NumpadSubtract", vk: 109 };
+    await c.ask("input.key", { action: "press", ...k, modifiers: ctrlAlt });
+`,
+    ],
+    [
+      { from: "      () =>\n        c.evaluate(\n          `(() => { try { return typeof liveIDEOptions", until: "      { timeout: 90 * 1000" },
+      `      async () => (await port.boxes(c)).some((b) => b.title.includes("New / Open")),
+`,
+    ],
+    [
+      { from: "    const cancel = await c.evaluate(`(() => {", until: "    await sleep(800);\n" },
+      `    await port.answer(c, "Cancel");
+`,
+    ],
+    ["c.evaluate(SPY_JS)", "port.guard(c)"],
+    [/^ *assert\.equal\(s1?\.body, .*\n/gm, ""],
+    [/\bs\.variable\b/g, "s.drawn"],
+    ["s1.variable", "s1.drawn"],
+    ["assert.equal(Number(s1.scaling), 14 / 13, `--generalScaling is ${s1.scaling}`);", "assert.ok(Math.abs(s1.scaling - 14 / 13) < 1e-6, `the zoom is ${s1.scaling}`);"],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],

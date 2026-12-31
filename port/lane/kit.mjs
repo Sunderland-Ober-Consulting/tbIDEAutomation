@@ -122,6 +122,15 @@ export const settingSaves = async (c) =>
       : [],
   );
 
+/** How many times the IDE has saved its options, the value GENERAL, since guard(). */
+export const optionSaves = async (c) =>
+  recorded(
+    c,
+    "optionSaves",
+    (event, p) => (event === "registry.changed" && /\\twinBASIC_IDE$/i.test(p.key) && p.name === "GENERAL" && p.value !== null ? [1] : []),
+    { keep: true },
+  ).length;
+
 /** What the IDE did, in order, by starting-kit.mjs's words. */
 export const happened = async (c) =>
   recorded(c, "events", (event, p) => {
@@ -811,6 +820,21 @@ function searchResult(text) {
   const m = /^\s*(.*?\.twin)\s*(\d+\+? match(?:es)?)(.*)$/s.exec(text);
   if (!m) throw new Error(`not a file's results: ${JSON.stringify(text)}`);
   return { path: m[1], count: m[2], matches: [...m[3].matchAll(/\s*(.*?)\s*(\[\d+,\d+\])/gs)].map(([, line, label]) => [line, label]) };
+}
+
+// ------------------------------------------------------------------ the zoom of the IDE
+
+/**
+ * The IDE Font Size as zoom.test.mjs reads it: as the options hold it, as the menu bar's first item is drawn, the
+ * scale the IDE derives from it, the height of the toolbar's Build button, and how often the options were saved.
+ */
+export async function zoomState(c) {
+  const { value: option } = (await ask(c, "options.get")).options.find((o) => o.name === "fontSize");
+  const label = plain((await ask(c, "menu.bar")).items[0].text);
+  const run = (await ask(c, "capture.text", { target: { window: true } })).runs.find((r) => r.text.trim() === label);
+  if (!run) throw new Error(`the IDE draws no text ${JSON.stringify(label)}, the menu bar's first item`);
+  const [build] = (await ask(c, "element.find", { selector: { command: "tbBuild_Start" } })).nodes;
+  return { option, drawn: `${run.font.size}px`, scaling: (await ask(c, "ide.get")).zoom, icon: build.bounds.h, saves: await optionSaves(c) };
 }
 
 // ------------------------------------------------------------------ an add-in's tool window and the panel layouts

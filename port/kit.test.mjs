@@ -531,3 +531,25 @@ test("page: a layout is made by placing the window's panel and saving under a na
   assert.deepEqual(c.asked.slice(-2), [["layout.set", { name: "Mine" }], ["layout.reset", {}]]);
   await assert.rejects(kit.saveLayout(layoutIde({ saves: false }).c, "Mine", { timeout: 200 }), /was not saved/);
 });
+
+test("page: the IDE Font Size as the options hold it, as it is drawn, and the saves of the options alone", async () => {
+  const c = fake({
+    "options.get": { options: [{ name: "language", value: "en" }, { name: "fontSize", value: "14px" }] },
+    "menu.bar": { items: [{ text: "&File" }, { text: "&Edit" }] },
+    "capture.text": { runs: [{ text: "Files", font: { size: 9 } }, { text: "File", font: { size: 14 } }] },
+    "element.find": { nodes: [{ handle: 3, bounds: R(0, 0, 17, 17.2) }] },
+    "ide.get": { zoom: 14 / 13 },
+  });
+  c.caps.add("registry.changed");
+  await kit.guard(c);
+  const key = "HKEY_CURRENT_USER\\Software\\VB and VBA Program Settings\\twinBASIC_IDE";
+  const saved = (name, k = key) => c.raise("registry.changed", { key: k, name, value: { type: "REG_SZ", data: "{}" } });
+  const state = { option: "14px", drawn: "14px", scaling: 14 / 13, icon: 17.2, saves: 0 };
+  assert.deepEqual(await kit.zoomState(c), state);
+  assert.deepEqual(c.asked.find(([m]) => m === "element.find")[1], { selector: { command: "tbBuild_Start" } });
+  saved("GENERAL");
+  saved("GENERAL2");
+  saved("GENERAL", `${key}\\Licence`);
+  assert.equal((await kit.zoomState(c)).saves, 1);
+  assert.equal((await kit.zoomState(c)).saves, 1, "counted from guard(), not from the last look");
+});
