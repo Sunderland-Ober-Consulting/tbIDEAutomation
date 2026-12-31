@@ -9,16 +9,16 @@ pipe. That is why the `WebViewBackend` lives there (owner, 2026-12-25).
 
 ## What it serves, and what comes next
 
-tblaunch 82.0 (contract 82, installed, on the library's 0.52.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
+tblaunch 83.0 (contract 83, installed, on the library's 0.53.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
 console (but `console.input`), the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), `command.*`,
-`dialog.*` for the page's boxes and the nine file pickers, `notification.*`, `element.*`, `input.*`, and of the debugger `debugger.get`, its stops, the error
+`dialog.*` for the page's boxes and the nine file pickers, `notification.*`, `element.*`, `input.*`, `menu.*`, and of the debugger `debugger.get`, its stops, the error
 panel, the breakpoints, `debugger.evaluate` in the `test` context, and `wait.idle` for `debugger` and `editor`. It withholds every other
 name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details. It withholds `dialog.setField`, and a box's `fields`
-are empty, since the page's fields have no id or label to go by. Of its commands the page's table gives none a caption, so
-`caption` is the command's id until the menus are served. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
+are empty, since the page's fields have no id or label to go by. A command's `caption` comes from the page's menus, for
+those that the menus have. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 A reading of 269 elements takes about 46 ms, and the first of a page of thousands about 0.5 s.
 
-The suite of 0.53.0 has no failure on it: 157 cases, 83 pass, 74 are skipped (tbLauncher-10's run, 2026-12-31).
+The suite of 0.53.1 has no failure on it: 157 cases, 84 pass, 73 are skipped (tbLauncher-10's run, 2026-12-31). The editor comes next (owner, 2026-12-31): its session has begun, and nothing is built.
 
 **What protocol 1.7 (0.48.0) asks of it**: its page's boxes in `IaDialogModel.Dialogs` while the project loads, before `SignalReady`, with input
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
@@ -44,8 +44,8 @@ Its session was sent word of both, and that the tag is on `origin`, on 2026-12-3
 file and the line, so column 1); role `link` for the links of a hover and of an add-in's widget; and `op.NotFound` in `Command` for an id the editor
 does not have. Its session was told on 2026-12-31, and that the tag is on `origin`.
 
-**The menus are being built** (contract 83, on 0.53.0, not installed on 2026-12-31), with the commands' captions and Quick Find's widget in the element tree: the boxes, the toggles, the buttons and
-the count, whose elements stay in the page, not `visible`, once the widget is closed. `git -C <checkout> log` and its `WIP.md` say how far that is.
+**The menus are contract 83's**, with the commands' captions and Quick Find's widget in the element tree: the boxes, the toggles, the buttons and
+the count, whose elements stay in the page, not `visible`, once the widget is closed.
 
 **The editor comes after them** (owner, 2026-12-31): `editor.*` of SPEC.md section 5.8, which more of the lane tests written for the protocol need than any other domain. Its session has the brief.
 Before an order is recommended again, look at what that session has begun: the owner may have chosen there.

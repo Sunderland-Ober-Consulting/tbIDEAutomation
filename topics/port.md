@@ -58,7 +58,7 @@ saved settings for those.
 On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
 `answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 and 79.0 serve neither `element.*`, `input.*`, `menu.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
-those cases. tblaunch 82.0 serves `element.*` and `input.*`, with neither `menu.*` nor `editor.*`. `click` and `pressKey` run on it in the lane tests that agree (an add-in's toolbar buttons, the error panel's, F5 and F8);
+those cases. tblaunch 83.0 serves `element.*`, `input.*` and `menu.*`, and not `editor.*`. `click` and `pressKey` run on it in the lane tests that agree (an add-in's toolbar buttons, the error panel's, F5 and F8);
 `operate.test.mjs` has not run on it yet.
 The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
@@ -224,7 +224,7 @@ Twenty-five tests, with their edits in `lane/page-edits.mjs`, written and run on
 - the card Import from VBP... shows its name as a text of its own, and a double-click on it opens the picker `openProjectVBP`; `#OKBTN` of New Project Options is its button Continue; and
   `project.get`'s `path` is the file the picker `saveProjectAs` was given, as it was written;
 - Quick Find's boxes are elements of role `textBox` inside the one of role `editor`, named `Find` and `Replace`, and its button's name begins with `Replace All`; `closeFindWidget` closes it.
-  tblaunch's contract 83 adds these; 82.0 gives no element inside the code editor but the caret and the error panel;
+  tblaunch gives these from 83.0 on; 82.0 gives no element inside the code editor but the caret and the error panel;
 - the console's input is the lowest `textBox` in the pane titled `DEBUG CONSOLE`, and a click gives it the focus;
 - `language.pending` counts the requests that the console makes for its list, each made within 50 ms of its key. An IDE that leaves them out would have the test type on before the list has come;
 - `menu.bar` has the IDE's eleven menus first, in the page's order, File to Help, and an add-in's after them, so `ide:language` knows a menu by its place when a pack has changed its caption;
