@@ -22,7 +22,7 @@ or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` f
 `dialog.startPage`'s `section` and `focused` and the state `dropTarget`. Its session was told on 2026-12-31.
 
 **What protocol 1.8 (0.49.0) asks of it**, once it serves `explorer.get`: `linked` and `missing` in each row's `data` (the page's nodes have `isLinked` and
-`isError`), and `Changed "explorer.get"` when either changes. Its session has not been told.
+`isError`), and `Changed "explorer.get"` when either changes. Its session was told on 2026-12-31.
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
