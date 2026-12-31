@@ -56,9 +56,10 @@ saved settings for those.
 ## What the helpers ask of an IDE
 
 On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
-`answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0, and 79.0 after it, serves neither `element.*`, `input.*`, `menu.*` nor
+`answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 and 79.0 serve neither `element.*`, `input.*`, `menu.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
-those cases. The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
+those cases. 80.0 serves `element.*` but click, hover and scrollIntoView, so these still cannot run on it.
+The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
   `command.execute` here (owner, 2026-12-30: a tool issues commands, and a click is for showing that a button works), and one on a menu of

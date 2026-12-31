@@ -31,13 +31,14 @@ landed on. `element.click` with `clickCount` n sends n presses. Its session was 
 
 **What protocol 1.11 (0.52.0) asks of it**, once it serves `editor.get`: `IaEditorState.OtherSelections`, the ranges of the cursors after the main one, Nothing with one cursor. The library makes the
 main one's range itself, so an editor served without it is right for one cursor. `ide:quick-find-keys` also needs Quick Find's boxes and buttons in the element tree, inside the code editor.
+Its session was sent word of both, and that the tag is on `origin`, on 2026-12-31.
 
 **What protocol 1.10 (0.51.0) asks of it**, as it serves each: `IaTextRun.Colour`, `#rrggbb` in lower case; `op.Documentation` beside `op.Strings` in
 `SignatureHelp`; `IaCompletionItem.DeclaredAt` and `Detail` of every item under `lazy` (the page's `textDocument/lazyCompletion`, whose answer has the
 file and the line, so column 1); role `link` for the links of a hover and of an add-in's widget; and `op.NotFound` in `Command` for an id the editor
 does not have. Its session was told on 2026-12-31, and that the tag is on `origin`.
 
-**Its contract 80** serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
+**Its contract 80** (tblaunch 80.0, installed, on the library's 0.50.0) adds to that. It serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
 with the project's settings open, 60 to 500 ms. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
