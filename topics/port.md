@@ -172,7 +172,7 @@ Fifteen tests, with their edits in `lane/page-edits.mjs`, written and run on no 
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
 | `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
-| `ide:quick-find-keys` | `editor.*` with `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
+| `ide:quick-find-keys` | `editor.*` with `selections` (1.11), `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
 | `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
 | `ide:zoom` | `options.get`, `ide.get`'s `zoom`, `capture.text`, `menu.bar`, `element.find` by `command`, `input.key` with the keypad's codes, `registry.changed`, `dialog.*` |
@@ -206,9 +206,6 @@ Fifteen tests, with their edits in `lane/page-edits.mjs`, written and run on no 
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
 
 **`hover.mjs`**, which `integration`, `widgets` and `help` share, is edited whole: a link in a hover, or in an add-in's widget, is an element of role `link` (1.10).
-
-**Three cases of `quick-find-keys` fail by design**, each at its last check, with `not ported to the protocol: ...`: Alt+A and Ctrl+Shift+L in the code, which select every match, and the Alt+A that
-should leave one cursor. `editor.get` gives one selection, and nothing in the protocol gives those of an editor with several cursors (`LEFT` in `edits.mjs`).
 
 **In `zoom` a save counts only when it reaches the registry tree**: one that writes the value already there may raise no event, so "a press at 8px saves nothing" is weaker than over CDP,
 where each call of the page's `saveIDEOptions` counts. The width of the page's scroll bar, which the test reports and does not check, is gone.

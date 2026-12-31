@@ -332,12 +332,6 @@ export const LEFT = {
     // the place that the page keeps for a floating window, in floatingToolWindowsData
     "    await c.evaluate(`(() => {",
   ],
-  "test/ide/quick-find-keys.test.mjs": [
-    // the selections of an editor with several cursors: editor.get gives one
-    `    assert.deepEqual(await c.evaluate("every selection's text"), Array(APPLES).fill("apple"));`,
-    `    assert.equal((await c.evaluate("every selection's text")).length, 1, "Alt+A gave more than one cursor");`,
-    `    assert.deepEqual(await c.evaluate("every selection's text"), Array(APPLES).fill("apple"));`,
-  ],
   "test/ide/breakpoints.test.mjs": [
     // two commands in one task of the page, so that the timer between them cannot fire
     "    await c.evaluate(`(() => {",

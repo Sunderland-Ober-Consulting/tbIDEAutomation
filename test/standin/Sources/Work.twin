@@ -71,6 +71,8 @@ Class StandinWork
     Private mLine As Long
     Private mColumn As Long
     Private mSelection As IaRange
+    ' The other cursors' ranges, after SelectAllMatches; Nothing with one cursor.
+    Private mOthers As Collection
     Private mTabs As New Collection
     Private mNextHandle As Long
     Private mRecent As New Collection
@@ -457,7 +459,7 @@ Class StandinWork
         mTrace = False
         Set mSelected = New Collection
         mActive = ""
-        Set mSelection = Nothing
+        SelectOnly Nothing
         Set mTabs = New Collection
         Set mRecent = New Collection
         Designer.Show Nothing
@@ -615,6 +617,7 @@ Class StandinWork
         s.Line = mLine
         s.Column = mColumn
         Set s.Selection = mSelection
+        Set s.OtherSelections = mOthers
         If Not mSelection Is Nothing Then s.SelectedText = Between(f.Text, mSelection)
         s.LineText = lines(mLine - 1)
         s.LineCount = UBound(lines) + 1
@@ -744,7 +747,7 @@ Class StandinWork
         mActive = file
         mLine = line
         mColumn = column
-        Set mSelection = Nothing
+        SelectOnly Nothing
         ShowDesigner
         Server.Changed "editor.get"
         If f.FileType <> "designer" Then Server.Editors.Revealed file, line
@@ -760,7 +763,7 @@ Class StandinWork
         End If
         mLine = line
         mColumn = column
-        Set mSelection = Nothing
+        SelectOnly Nothing
         Server.Changed "editor.get"
         op.Complete
     End Sub
@@ -779,7 +782,7 @@ Class StandinWork
         End If
         range.StartPlace.File = mActive
         range.EndPlace.File = mActive
-        Set mSelection = range
+        SelectOnly range
         mLine = range.EndPlace.Line
         mColumn = range.EndPlace.Column
         Server.Changed "editor.get"
@@ -857,7 +860,7 @@ Class StandinWork
         Next
         If mRecent.Count = 0 Then mRecent.Add file Else mRecent.Add file, Before:=1
         If StrComp(file, mActive, vbBinaryCompare) = 0 Then
-            Set mSelection = Nothing
+            SelectOnly Nothing
             If mTabs.Count = 0 Then
                 mActive = ""
             Else
@@ -880,7 +883,7 @@ Class StandinWork
                     mActive = t(1)
                     mLine = 1
                     mColumn = 1
-                    Set mSelection = Nothing
+                    SelectOnly Nothing
                     ShowDesigner
                     Server.Editors.TabsChanged
                     Server.Changed "editor.get"
@@ -921,7 +924,38 @@ Class StandinWork
         op.Complete
     End Sub
 
-    ' A key pressed in the code editor: what it types takes the place of the selection.
+    ' The main cursor's selection, Nothing for none, and no other cursor.
+    Private Sub SelectOnly(ByVal range As IaRange)
+        Set mSelection = range
+        Set mOthers = Nothing
+    End Sub
+
+    ' The command tbEditor_SelectAllMatches: a cursor on each place that holds the selected text, the selection's
+    ' own staying the main one. Nothing with nothing selected.
+    Public Sub SelectAllMatches()
+        Dim f As StandinFile = ActiveCode()
+        If f Is Nothing Or mSelection Is Nothing Then Exit Sub
+        Dim wanted As String = Between(f.Text, mSelection)
+        If Len(wanted) = 0 Then Exit Sub
+        Dim own As Long = Offset(f.Text, mSelection.StartPlace.Line, mSelection.StartPlace.Column)
+        Dim last As Long = Offset(f.Text, mSelection.EndPlace.Line, mSelection.EndPlace.Column)
+        If last < own Then own = last
+        Dim found As New Collection
+        Dim n As Long = InStr(1, f.Text, wanted, vbBinaryCompare)
+        Do While n > 0
+            If n - 1 <> own Then
+                Dim m As IaRange = New IaRange
+                Set m.StartPlace = PlaceAt(f.Text, n - 1)
+                Set m.EndPlace = PlaceAt(f.Text, n - 1 + Len(wanted))
+                found.Add m
+            End If
+            n = InStr(n + Len(wanted), f.Text, wanted, vbBinaryCompare)
+        Loop
+        Set mOthers = found
+        Server.Changed "editor.get"
+    End Sub
+
+    ' A key pressed in the code editor: what it types takes the place of the main cursor's selection.
     Public Sub TypeKey(ByVal s As IaInputStep)
         Dim f As StandinFile = ActiveCode()
         If f Is Nothing Then Exit Sub
@@ -943,7 +977,7 @@ Class StandinWork
                 Set all.EndPlace = PlaceAt(f.Text, Len(f.Text))
                 mLine = all.EndPlace.Line
                 mColumn = all.EndPlace.Column
-                Set mSelection = all
+                SelectOnly all
                 Server.Changed "editor.get"
             End If
             Exit Sub
@@ -991,7 +1025,7 @@ Class StandinWork
         Dim p As IaPlace = PlaceAt(f.Text, n)
         mLine = p.Line
         mColumn = p.Column
-        Set mSelection = Nothing
+        SelectOnly Nothing
         Server.Changed "editor.get"
     End Sub
 
@@ -1053,7 +1087,7 @@ Class StandinWork
             Dim lines() As String = TextLines(f.Text)
             If mLine > UBound(lines) + 1 Then mLine = UBound(lines) + 1
             If mColumn > Len(lines(mLine - 1)) + 1 Then mColumn = Len(lines(mLine - 1)) + 1
-            Set mSelection = Nothing
+            SelectOnly Nothing
             Server.Changed "editor.get"
         End If
         Server.Editors.Changed f.IdePath, f.Version

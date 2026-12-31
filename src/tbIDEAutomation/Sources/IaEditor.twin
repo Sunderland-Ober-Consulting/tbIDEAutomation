@@ -95,6 +95,9 @@ Class IaEditorState
     Public Column As Long
     ' Nothing (null) when nothing is selected.
     Public Selection As IaRange
+    ' The ranges of the other cursors, as IaRange, in the editor's order, an empty one for a cursor with nothing
+    ' selected; Nothing when there is one cursor. Line, Column, Selection and SelectedText are the main cursor's.
+    Public OtherSelections As Collection
     Public SelectedText As String
     Public LineText As String
     Public LineCount As Long
@@ -114,6 +117,7 @@ Class IaEditorState
         Else
             v.SetMember "selection", Selection.ToJson()
         End If
+        v.SetMember "selections", SelectionsJson()
         v.SetMember "selectedText", IaJson.NewString(SelectedText)
         v.SetMember "lineText", IaJson.NewString(LineText)
         v.SetMember "lineCount", IaJson.NewInt(LineCount)
@@ -125,6 +129,28 @@ Class IaEditorState
         v.SetMember "visibleRange", vr
         v.SetMember "version", IaJson.NewInt(version)
         Return v
+    End Function
+
+    ' A range for each cursor of a code editor, the main one's first.
+    Private Function SelectionsJson() As IaValue
+        Dim r As IaValue = IaJson.NewArray()
+        If Kind <> "code" Then Return r
+        If Selection Is Nothing Then
+            Dim here As New IaRange
+            Set here.StartPlace = New IaPlace
+            here.StartPlace.SetTo File, Line, Column
+            Set here.EndPlace = here.StartPlace
+            r.AddItem here.ToJson()
+        Else
+            r.AddItem Selection.ToJson()
+        End If
+        If Not OtherSelections Is Nothing Then
+            Dim o As IaRange
+            For Each o In OtherSelections
+                r.AddItem o.ToJson()
+            Next
+        End If
+        Return r
     End Function
 End Class
 

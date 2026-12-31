@@ -269,7 +269,6 @@ async function standIn(c, method, value) {
     ],
   ],
 
-  // editor.get gives one selection, so a check of several is left to the page
   "test/ide/quick-find-keys.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],
@@ -290,11 +289,6 @@ async function standIn(c, method, value) {
     await until((s) => !s.panelShown, "Esc did not close the panel");
 `,
     ],
-    [/JSON\.stringify\(s\.selections\)/g, "JSON.stringify(s.selected)"],
-    [/JSON\.stringify\(first\.selections\)/g, "JSON.stringify(first.selected)"],
-    [/assert\.deepEqual\(first\.selections, \["banana"\]\)/g, 'assert.equal(first.selected, "banana")'],
-    [/assert\.deepEqual\(s\.selections, /g, 'assert.deepEqual(await c.evaluate("every selection\'s text"), '],
-    ["assert.equal(s.selections.length, 1,", 'assert.equal((await c.evaluate("every selection\'s text")).length, 1,'],
     [
       "const height = `${WIDGET}.querySelector(\".replace-part .input\").getBoundingClientRect().height`;",
       "const height = async () => (await port.quickFind(c)).replace.bounds.h;",

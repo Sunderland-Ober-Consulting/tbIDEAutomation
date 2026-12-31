@@ -29,6 +29,9 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
+**What protocol 1.11 (0.52.0) asks of it**, once it serves `editor.get`: `IaEditorState.OtherSelections`, the ranges of the cursors after the main one, Nothing with one cursor. The library makes the
+main one's range itself, so an editor served without it is right for one cursor. `ide:quick-find-keys` also needs Quick Find's boxes and buttons in the element tree, inside the code editor.
+
 **What protocol 1.10 (0.51.0) asks of it**, as it serves each: `IaTextRun.Colour`, `#rrggbb` in lower case; `op.Documentation` beside `op.Strings` in
 `SignatureHelp`; `IaCompletionItem.DeclaredAt` and `Detail` of every item under `lazy` (the page's `textDocument/lazyCompletion`, whose answer has the
 file and the line, so column 1); role `link` for the links of a hover and of an add-in's widget; and `op.NotFound` in `Command` for an id the editor

@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.10; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.11; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -681,7 +681,7 @@ held it is `notReady`.
 
 ```
 EditorState = { file: string | null, kind: "code" | "designer" | "other" | null, line, column,
-                selection: Range | null, selectedText, lineText, lineCount, focused, scrollTop: int,
+                selection: Range | null, selections: Range[], selectedText, lineText, lineCount, focused, scrollTop: int,
                 visibleRange: {firstLine, lastLine}, version }
 Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect | null }
 ```
@@ -720,6 +720,13 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 the editor they act on, the code editor or the designer, before they answer, so that `input.text` and
 `input.key` sent next reach it.
 
+**Several cursors.** `selections` has a range for each cursor of the code editor, the main one's first,
+so its length is the number of cursors. The range of a cursor with nothing selected is empty: its
+`start` and its `end` are the cursor's place. `line`, `column`, `selection`, `selectedText` and
+`lineText` are the main cursor's, and `selection` is `null` when that one selects nothing. `selections`
+is `[]` when no code editor is active. `editor.setCursor` and `editor.setSelection` leave one cursor.
+`selections` is protocol 1.11's: an IDE of 1.10 has no such member.
+
 **An editor command** that the editor does not have is `unknownCommand` with `{id}` (protocol 1.10; an
 IDE of 1.9 answers an error of its own choice).
 
@@ -746,7 +753,7 @@ the Project Explorer does; no other call is needed to open a designer. `line` an
 effect. It answers once `designer.get` gives that file with its controls, and the designer takes
 input: nothing the IDE shows while it loads or synchronises the form covers it. While a designer is
 the active tab, `editor.get` has its `file`, `kind: "designer"`, `line`, `column` and `lineCount`
-0, no selection and empty texts. `editor.setCursor`, `editor.setText`, `editor.undoTo` and
+0, no selection, `selections: []` and empty texts. `editor.setCursor`, `editor.setText`, `editor.undoTo` and
 `editor.revealLine`, which act on the active code editor, are then `refused`.
 
 ### 5.9 `problems`, `compile`, `compiler`

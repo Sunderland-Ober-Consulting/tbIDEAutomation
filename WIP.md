@@ -176,6 +176,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **Four gaps that the lane tests met are closed** (owner, 2026-12-31; `spec/DESIGN.md` decisions 47 to 50): `colour` of `capture.text`'s
   runs, `documentation` of `language.signatureHelp` with `declaredAt` and the meaning of `lazy` in `language.completion`, the role `link`,
   and `unknownCommand` from `editor.command`, in protocol 1.10.
+- **`editor.get` gives the selection of every cursor** (owner, 2026-12-31; `spec/DESIGN.md` decision 52): `selections`, the main cursor's first, in protocol 1.11.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -361,7 +362,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.10, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.11, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.

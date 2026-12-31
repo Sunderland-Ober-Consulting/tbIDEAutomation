@@ -108,6 +108,38 @@ test("editor.setSelection selects the text, and editor.setCursor moves the curso
   assert.equal(r.result.lineText, line(3));
 });
 
+test("editor.get gives a range for each cursor, the main one's first, and an empty one for a cursor that selects nothing", async (t) => {
+  if (skipUnless(t, "editor.get", "editor.setSelection", "editor.setCursor") || skipsBefore(t, run.hello, 11, "selections")) return;
+  const { c } = run;
+  const get = async () => (await c.request("editor.get", {})).result;
+  await c.request("editor.setCursor", { line: 3, column: 9 }, { timeout: 30000 });
+  const at = { file: main, line: 3, column: 9 };
+  assert.deepEqual((await get()).selections, [{ start: at, end: at }]);
+  const column = line(2).indexOf("Sub") + 1;
+  const range = { start: { file: main, line: 2, column }, end: { file: main, line: 2, column: column + 3 } };
+  const s = (await c.request("editor.setSelection", { range }, { timeout: 30000 })).result;
+  assert.deepEqual([s.selection, s.selections], [range, [range]]);
+
+  // the twinBASIC IDE's id; the command answers once it is dispatched
+  const known = run.hello.params.capabilities.includes("command.get") && (await c.request("command.get", { id: "tbEditor_SelectAllMatches" })).result;
+  if (!known) return t.diagnostic("no tbEditor_SelectAllMatches: one cursor alone was checked");
+  const r = await c.request("command.execute", { id: "tbEditor_SelectAllMatches" }, { timeout: 30000 });
+  assert.ok(r.result, JSON.stringify(r));
+  const text = lf((await c.request("editor.text", { file: main })).result.text).split("\n");
+  const count = text.join("\n").split("Sub").length - 1;
+  let many = await get();
+  for (const end = Date.now() + 10000; many.selections.length < count && Date.now() < end; many = await get()) await new Promise((next) => setTimeout(next, 100));
+  assert.equal(many.selections.length, count, JSON.stringify(many));
+  assert.deepEqual(many.selections[0], many.selection);
+  for (const { start, end } of many.selections) {
+    assert.equal(start.line, end.line);
+    assert.equal(text[start.line - 1].slice(start.column - 1, end.column - 1), "Sub");
+  }
+  assert.equal(new Set(many.selections.map((x) => JSON.stringify(x))).size, count);
+  const one = (await c.request("editor.setCursor", { line: 1, column: 1 }, { timeout: 30000 })).result;
+  assert.equal(one.selections.length, 1, JSON.stringify(one));
+});
+
 test("editor.open, setCursor and setSelection give the editor the focus: what is typed next goes in", async (t) => {
   if (skipUnless(t, "editor.setCursor", "editor.setSelection", "editor.text", "editor.undoTo", "input.text")) return;
   if (skipsBefore(t, run.hello, 5, "the focus after them")) return;

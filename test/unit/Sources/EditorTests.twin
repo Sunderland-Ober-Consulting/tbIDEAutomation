@@ -34,7 +34,8 @@ Module EditorTests
         Kit.BeginProject
         Request "editor.get"
         Assert.Strict.AreEqual "{""id"":1,""result"":{""file"":""/Demo/Sources/Main.twin"",""kind"":""code"",""line"":1,""column"":1," & _
-            """selection"":null,""selectedText"":"""",""lineText"":""Module Main"",""lineCount"":3,""focused"":true,""scrollTop"":0," & _
+            """selection"":null,""selections"":[{""start"":{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1}," & _
+            """end"":{""file"":""/Demo/Sources/Main.twin"",""line"":1,""column"":1}}],""selectedText"":"""",""lineText"":""Module Main"",""lineCount"":3,""focused"":true,""scrollTop"":0," & _
             """visibleRange"":{""firstLine"":1,""lastLine"":3},""version"":0}}", Kit.Sink.LastLine
         Kit.ProjectFake.Ed.File = ""
         Kit.ProjectFake.Ed.Kind = ""
@@ -42,7 +43,34 @@ Module EditorTests
         Request "editor.get", "{}", 2
         Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.file")
         Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.kind")
+        Assert.Strict.AreEqual "[]", Kit.Field(Kit.Sink.LastLine, "result.selections")
         Assert.Strict.AreEqual "1", Kit.Field(Kit.Sink.LastLine, "result.version")
+    End Sub
+
+    Private Function Range(ByVal firstLine As Long, ByVal firstColumn As Long, ByVal lastLine As Long, ByVal lastColumn As Long) As IaRange
+        Dim r As New IaRange
+        Set r.StartPlace = New IaPlace
+        r.StartPlace.SetTo "/D", firstLine, firstColumn
+        Set r.EndPlace = New IaPlace
+        r.EndPlace.SetTo "/D", lastLine, lastColumn
+        Return r
+    End Function
+
+    [TestCase]
+    Public Sub Get_AnswersTheSelectionOfEachCursorTheMainOneFirst()
+        Kit.BeginProject
+        Set Kit.ProjectFake.Ed.Selection = Range(2, 1, 2, 4)
+        Dim others As New Collection
+        others.Add Range(1, 1, 1, 4)
+        others.Add Range(3, 5, 3, 5)
+        Set Kit.ProjectFake.Ed.OtherSelections = others
+        Request "editor.get"
+        Assert.Strict.AreEqual "[" & IaJson.Serialize(Range(2, 1, 2, 4).ToJson()) & "," & IaJson.Serialize(Range(1, 1, 1, 4).ToJson()) & "," & _
+            IaJson.Serialize(Range(3, 5, 3, 5).ToJson()) & "]", Kit.Field(Kit.Sink.LastLine, "result.selections")
+        Kit.ProjectFake.Ed.Kind = "designer"
+        Kit.Server.Changed "editor.get"
+        Request "editor.get", "{}", 2
+        Assert.Strict.AreEqual "[]", Kit.Field(Kit.Sink.LastLine, "result.selections")
     End Sub
 
     [TestCase]

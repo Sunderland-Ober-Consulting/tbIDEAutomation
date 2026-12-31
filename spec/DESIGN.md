@@ -1417,6 +1417,12 @@ ones marked **asks the launcher session** need that session's work and so the ow
     nothing that names its add-in, so with several add-ins loaded an IDE over it would have to guess,
     and a client could press the wrong button. An add-in's `root` is `null` for the same reason
     (decision 31). Protocol 1.10.
+52. **`editor.get` gives the selection of every cursor**, `selections` (`SPEC.md` section 5.8). **Taken (owner,
+    2026-12-31).** The documentation's tests check that a command selects every match, and that another
+    leaves one cursor, which one selection cannot show. `selection` stays the main cursor's, since a minor
+    version only adds. A cursor with nothing selected has an empty range and not `null`, so that a client counts the
+    cursors and knows where each is. The library makes the first range itself, and a backend gives the others alone.
+    Protocol 1.11.
 
 ## 14. Open questions, for the lead and for Wayne
 

@@ -737,7 +737,18 @@ async function panelBoxes(c, labels) {
   return { shown, values };
 }
 
-/** The Find / Replace panel, Quick Find and the editor's one selection, as quick-find-keys.test.mjs reads them. */
+// The text each cursor of the code editor selects, the main one's first.
+async function selectedTexts(c) {
+  const { file, selections } = await ask(c, "editor.get");
+  if (!selections) throw new Error("the IDE gives no selections of the editor, which are protocol 1.11's");
+  const lines = (await ask(c, "editor.text", { file })).text.split(/\r?\n/);
+  return selections.map(({ start, end }) => {
+    if (start.line === end.line) return lines[start.line - 1].slice(start.column - 1, end.column - 1);
+    return [lines[start.line - 1].slice(start.column - 1), ...lines.slice(start.line, end.line - 1), lines[end.line - 1].slice(0, end.column - 1)].join("\n");
+  });
+}
+
+/** The Find / Replace panel, Quick Find and the text of each selection of the editor, as quick-find-keys.test.mjs reads them. */
 export async function findState(c) {
   const { shown, values } = await panelBoxes(c, ["Find What:", "Replace With:"]);
   const { find, replace } = await quickFind(c);
@@ -749,7 +760,7 @@ export async function findState(c) {
     quickFocus: find?.focused ? "find" : replace?.focused ? "replace" : "elsewhere",
     search: find?.properties.value ?? null,
     replace: replace?.properties.value ?? null,
-    selected: (await ask(c, "editor.get")).selectedText,
+    selections: await selectedTexts(c),
   };
 }
 
