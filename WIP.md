@@ -179,6 +179,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`editor.get` gives the selection of every cursor** (owner, 2026-12-31; `spec/DESIGN.md` decision 52): `selections`, the main cursor's first, in protocol 1.11.
 - **A dialog's `handle` is its element's** (owner, 2026-12-31): SPEC.md section 5.5 says so, and `modal.test.mjs` checks it, from 0.53.0. The protocol stays at 1.11.
 - **`editor.widgets` says whether signature help is `expanded`** (owner, 2026-12-31; `spec/DESIGN.md` decision 53), in protocol 1.12.
+- **The state `pressed` is a toggle button's that is on** (owner, 2027-01-01; `spec/DESIGN.md` decision 54), not a button held down. The protocol stays at 1.12.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next

@@ -336,7 +336,9 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   finds it by its label and presses it with `element.click`, which scrolls a long hover to it. The role
   is protocol 1.10's: an IDE of 1.9 answers a selector that names it `invalidParams`.
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
-  `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`, `dropTarget`. `dropTarget` is
+  `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`, `dropTarget`. `pressed` is
+  the state of a button that stays on until it is clicked again, or until another of its group is clicked,
+  while it is on. A button that the mouse holds down is not `pressed` for that. `dropTarget` is
   protocol 1.7's: while a drag is under way, the IDE gives it to the element it marks as the one that
   would take the drop, such as a folder's row in the Project Explorer.
 - **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's

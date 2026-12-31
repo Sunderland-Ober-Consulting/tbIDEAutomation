@@ -245,7 +245,7 @@ Twenty-five tests, with their edits in `lane/page-edits.mjs`, written and run on
 - a click on a package's tick changes that row's `checked` alone, and neither the other rows nor their order. The page's working copy of the references, which `packages` compares over CDP after each click, has no
   counterpart, so `toggleReference` compares the rows shown;
 - in the Object Browser, each list is an element of role `list` with the page's name (`Components`, `Members`, `Search results`), which has the focus after a click in it; a row has the state `selected`, and its glyph, its name and the text at
-  its right are elements of its own; Browse, Results and Aa have the state `pressed` while they are on; and the open filter or sort list is the last thing in the window;
+  its right are elements of its own; Browse, Results and Aa have the state `pressed` while they are on (SPEC.md section 4); and the open filter or sort list is the last thing in the window;
 - a code editor that takes no typing has the state `readOnly`, and Monaco's box for Rename Symbol is a `textBox` inside the editor;
 - a press where the status bar is empty takes the focus from everything (`focusNothing`), and Monaco's command palette takes it from the code editor;
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.

@@ -1427,6 +1427,10 @@ ones marked **asks the launcher session** need that session's work and so the ow
     2026-12-31).** F1 expands and folds it, and the documentation's test of an add-in's F1 shortcut checks that it still
     does. The alternative weighed: the texts drawn, which do not change when a signature has no documentation, as in
     that test. Protocol 1.12.
+54. **The state `pressed` is a toggle button's that is on** (`SPEC.md` section 4). **Taken (owner, 2027-01-01).** The
+    specification named the state and did not say what it means. The Object Browser's Browse, Results and Aa are such
+    buttons, and nothing else tells which is on. The other reading, a button held down by the mouse, tells a client only
+    what its own `input.pointer` does. The protocol stays at 1.12, since the wording alone changes.
 
 ## 14. Open questions, for the lead and for Wayne
 
