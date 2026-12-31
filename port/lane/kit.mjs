@@ -269,6 +269,67 @@ export async function tickReference(c, name, { quietMs = 2000, timeout = 30000 }
   await tickRow(c, new RegExp(name));
   await sleep(1000);
 }
+// The rows of the list that the References page shows, each with its texts and its tick box: a `checkBox` that says
+// whether it is `checked`, which tblaunch gives from 82.0 on.
+async function packageRows(c) {
+  const box = (await dialogs(c)).findLast(isSettings);
+  if (!box) throw new Error("Project Settings is not up");
+  // `stale`: the page was drawn again since its dialog was read
+  const nodes = (await unless(["stale"], [], async () => elementsOf(c, await rootOfDialog(c, box)))).filter((n) => n.visible);
+  const rows = new Map();
+  for (const n of nodes) {
+    const text = n.role === "checkBox" ? "" : flat(n.text);
+    const tick = text && tickBox(nodes, n);
+    if (tick?.role !== "checkBox") continue;
+    if (!rows.has(tick.handle)) rows.set(tick.handle, { handle: tick.handle, ticked: !!tick.properties?.checked, texts: [] });
+    rows.get(tick.handle).texts.push(text);
+  }
+  return [...rows.values()];
+}
+/** The rows of the list that the References page shows, those with the text `name` alone when it is given: { ticked, texts }. */
+export const packagesShown = async (c, name) =>
+  (await packageRows(c)).filter((r) => name === undefined || r.texts.includes(name)).map(({ ticked, texts }) => ({ ticked, texts }));
+/**
+ * Clicks the tick box of the package that is `ticked` or not and whose row, in the list that the References page shows,
+ * has a text with `name` in it. Throws unless that row's tick alone has changed.
+ */
+export async function toggleReference(c, name, { ticked, quietMs = 2000, timeout = 30000 }) {
+  await referencesSettled(c, { quietMs, timeout });
+  const before = await packageRows(c);
+  const at = before.findIndex((r) => r.ticked === ticked && r.texts.some((t) => t.includes(name)));
+  const told = (rows) => JSON.stringify(rows.filter((r) => r.ticked || r.texts.some((t) => t.includes(name))).map(({ ticked: on, texts }) => [on, ...texts]));
+  if (at < 0) throw new Error(`the list shown has no ${ticked ? "ticked" : "unticked"} row for ${name}: ${told(before)}`);
+  await ask(c, "element.click", { handle: before[at].handle });
+  await sleep(1500);
+  const after = await packageRows(c);
+  const ticks = (rows) => JSON.stringify(rows.map((r) => [r.ticked, ...r.texts]));
+  if (ticks(after) !== ticks(before.map((r, i) => (i === at ? { ...r, ticked: !ticked } : r)))) {
+    throw new Error(`after the click on ${name} the rows are ${told(after)}, where they were ${told(before)}`);
+  }
+}
+/**
+ * Imports a .twinpack with the button of Available Packages, the list that has to be shown: the compiler's answer to the
+ * import, { success, body }, or null when none has come within `timeout`.
+ */
+export async function importPackage(c, file, { timeout = 10000 } = {}) {
+  const { log } = c.ide.c;
+  await ask(c, "subscribe", { events: ["compiler.request", "compiler.response"] });
+  // the answer's body is wanted for this alone: every file that the compiler reads would be in the events too
+  await ask(c, "compiler.tapDetail", { on: true });
+  try {
+    const from = log.length;
+    await ask(c, "dialog.queueAnswer", { picker: "openPackage", answer: file });
+    await clickInDialog(c, "Import from file...");
+    return await until(() => {
+      const since = log.slice(from);
+      const sent = since.find((m) => m.event === "compiler.request" && m.params.method === "importPackage")?.params;
+      const got = sent && since.find((m) => m.event === "compiler.response" && m.params.channel === sent.channel && m.params.id === sent.id)?.params;
+      return got ? { success: got.ok, body: got.body } : null;
+    }, timeout);
+  } finally {
+    await ask(c, "compiler.tapDetail", { on: false });
+  }
+}
 /** The ids of the references that the project's settings hold, as they were last applied, in order. */
 export const references = async (c) => (await projectSettings(c))["project.references"].map((r) => r.id);
 /** The boxes that ask or tell something: not Project Settings, nor one that shows progress. */

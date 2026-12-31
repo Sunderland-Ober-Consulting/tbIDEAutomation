@@ -665,6 +665,74 @@ test("the References page: opened once its lists have loaded, a package ticked, 
   assert.deepEqual(await kit.questions(fake({ "dialog.list": { dialogs: [box, progress, asked] } })), ["twinBASIC Save?"]);
 });
 
+test("the References page: a package's tick by its state, alone in changing, and an import with the compiler's answer", async () => {
+  // as tblaunch 82.0 gives them: the tick is a check box, and so is the ActiveX controls' further right
+  const node = (handle, role, text, bounds, properties = {}, visible = true) => ({ handle, role, text, bounds, properties, visible });
+  const ticks = { 10: false, 20: true, 30: false, 40: false };
+  const row = (h, y, name, symbol, visible = true) => [
+    node(h, "checkBox", "", R(393, y, 46, 39), { checked: ticks[h] }, visible), node(h + 1, "button", "⠿", R(400, y + 2, 12, 35), {}, visible),
+    node(h + 2, "label", name, R(439, y, 500, 39), {}, visible), node(h + 3, "label", symbol, R(986, y + 10, 35, 17), {}, visible),
+    node(h + 4, "checkBox", "", R(2689, y + 11, 160, 15), { checked: true }, visible),
+  ];
+  const tree = () => {
+    const nodes = [
+      node(1, "dialog", "", R(200, 96, 1201, 837)), node(2, "button", "Available Packages", R(683, 232, 127, 32)),
+      ...row(10, 349, "CustomControls", "CustomControls"), ...row(20, 388, "Probe.twinpack", "Probe"), ...row(30, 427, "Probe.twinpack", "Probe"),
+      ...row(40, 349, "Probe.twinpack", "Probe", false),
+    ];
+    return { nodes, children: { 1: nodes.slice(1).map((n) => n.handle) } };
+  };
+  const box = { handle: 1, kind: "dialog", title: "Project Settings", text: "", buttons: [{ caption: "Apply Changes" }], bounds: R(200, 96, 1201, 837) };
+  let also = null;
+  const answers = {
+    "dialog.list": { dialogs: [box] },
+    "element.find": { nodes: [node(1, "dialog", "", R(200, 96, 1201, 837))] },
+    "element.tree": tree,
+    "element.click": ({ handle }) => {
+      for (const h of [handle, also]) if (h in ticks) ticks[h] = !ticks[h];
+      return {};
+    },
+  };
+  const c = fake(answers);
+  assert.deepEqual(await kit.packagesShown(c, "Probe"), [{ ticked: true, texts: ["⠿", "Probe.twinpack", "Probe"] }, { ticked: false, texts: ["⠿", "Probe.twinpack", "Probe"] }]);
+  assert.equal((await kit.packagesShown(c)).length, 3, "the list that is not shown is left out");
+  const quick = { quietMs: 0, timeout: 1000 };
+  const clicked = () => c.asked.filter(([m]) => m === "element.click").map(([, p]) => p.handle);
+  await Promise.all([
+    (async () => {
+      await kit.toggleReference(c, "Probe.twinpack", { ticked: false, ...quick });
+      await kit.toggleReference(c, "Probe", { ticked: true, ...quick });
+      assert.deepEqual(clicked(), [30, 20], "each by its state");
+      also = 10; // the click ticks another package too
+      await assert.rejects(kit.toggleReference(c, "Probe", { ticked: true, ...quick }), /after the click on Probe the rows are .*CustomControls/);
+      await assert.rejects(kit.toggleReference(c, "Nothing", { ticked: false, ...quick }), /no unticked row for Nothing/);
+    })(),
+    (async () => {
+      const importing = (answered) => {
+        const i = fake({
+          ...answers,
+          "element.click": () => {
+            i.raise("compiler.response", { channel: "debugger", id: 6, ok: false });
+            i.raise("compiler.request", { channel: "debugger", id: 7, method: "importPackage" });
+            i.raise("compiler.response", { channel: "fs", id: 7, ok: false });
+            if (answered) i.raise("compiler.response", { channel: "debugger", id: 7, ok: true, body: { packageSymbol: "Probe" } });
+            return {};
+          },
+        });
+        return i;
+      };
+      const i = importing(true);
+      assert.deepEqual(await kit.importPackage(i, "C:\\p.twinpack"), { success: true, body: { packageSymbol: "Probe" } });
+      const order = i.asked.filter(([m]) => /tapDetail|queueAnswer|click/.test(m));
+      assert.deepEqual(order, [
+        ["compiler.tapDetail", { on: true }], ["dialog.queueAnswer", { picker: "openPackage", answer: "C:\\p.twinpack" }],
+        ["element.click", { selector: { within: 1, text: "Import from file..." } }], ["compiler.tapDetail", { on: false }],
+      ]);
+      assert.equal(await kit.importPackage(importing(false), "C:\\p.twinpack", { timeout: 200 }), null);
+    })(),
+  ]);
+});
+
 test("page: the Find / Replace panel's options by their captions, greyed or not, and a click on each of its parts", async () => {
   const node = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, visible: true, enabled: true, focused: false, properties: {}, bounds, ...more });
   // two options in one row, each box left of its caption; the boxes of the first row have names of their own

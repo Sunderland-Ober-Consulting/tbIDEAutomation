@@ -118,6 +118,70 @@ export const PAGE_EDITS = {
     ["!(await c.evaluate(`!!${CONFIG_JS}`))", "!(await port.settingsOpen(c))"],
   ],
 
+  "test/ide/packages.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    // the page's working copy of the settings, its wait for the lists, and its stand-ins for the picker and the file
+    [{ from: "// The open Settings editor's working copy", until: 'scenario("Import from file... in the Packages dialog"' }, ""],
+    [
+      `    await openReferences(c);
+    await click(c, { css: "div", text: "Available Packages" });
+    await c.evaluate(stubsJs(pack, readFileSync(pack).toString("base64")));
+    await click(c, { css: "div", text: "Import from file..." });
+
+    const answers = await waitFor(c, async () => {
+      const a = await c.evaluate("window.__importAnswers");
+      return a.length ? a : null;
+    });
+    assert.ok(answers, "the compiler never answered the import");
+`,
+      `    await port.openReferences(c);
+    await click(c, { css: "div", text: "Available Packages" });
+    const answer = await port.importPackage(c, pack);
+    assert.ok(answer, "the compiler never answered the import");
+`,
+    ],
+    ["assert.equal(answers[0].success, true);", "assert.equal(answer.success, true);"],
+    ["assert.deepEqual(answers[0].body, {", "assert.deepEqual(answer.body, {"],
+    [
+      { from: "    const listed = await waitFor(c, (c) =>", until: "  });\n\n  // The NOTE on" },
+      `    const listed = await waitFor(c, async () => {
+      const rows = await port.packagesShown(c, "DocProbePkg");
+      return rows.length ? rows : null;
+    });
+    assert.ok(listed, "DocProbePkg is not in the Available Packages list");
+    assert.deepEqual(listed.map((r) => r.ticked), [false], "the imported package is now ticked");
+`,
+    ],
+    [
+      { from: "    // A folder's children are not listed until it is opened", until: "    const copied = await waitFor(" },
+      `    const packages = async () => {
+      const all = await port.projectPaths(c);
+      return ["Packages/DocProbePkg", "Packages/DocProbePkg/Settings", "Packages/DocProbePkg/Sources"].filter((p) => all.includes("/PackagesProbe/" + p));
+    };
+`,
+    ],
+    ['    await click(c, { css: "div", text: "Cancel" });\n', '    await port.answer(c, "Cancel");\n'],
+    [/!\(await c\.evaluate\(`!!\$\{CONFIG_JS\}`\)\)/g, "!(await port.settingsOpen(c))"],
+    ['await c.evaluate(`!!fs.tree.resolvePath("twinbasic:/PackagesProbe/Sources/Startup.twin")`)', 'await port.exists(c, "/PackagesProbe/Sources/Startup.twin")'],
+
+    // the second scenario: the page's rows and lists, a tick, an import, and Apply
+    [{ from: "// The References page's rows, for a failure message", until: 'const DESCRIPTION = "' }, ""],
+    [{ from: "  // Click the tick box of the row in `list`", until: "  // Import a package through Available Packages" }, ""],
+    [
+      { from: "    await c.evaluate(stubsJs(file, ", until: "  }\n\n  // Click Apply" },
+      `    const answer = await port.importPackage(c, file);
+    assert.ok(answer?.success, "the compiler did not accept the import");
+`,
+    ],
+    ['    await click(c, { css: "#SAVEBTN" });\n', '    await port.answer(c, "Apply Changes");\n'],
+    [/await tick\(DESCRIPTION, \{ ticked: false, list: AVAILABLE \}\)/g, "await port.toggleReference(c, DESCRIPTION, { ticked: false })"],
+    ['await tick("DocProbePkg", { ticked: true, list: INSTALLED })', 'await port.toggleReference(c, "DocProbePkg", { ticked: true })'],
+    [/await openReferences\(c\)/g, "await port.openReferences(c)"],
+    ["await c.evaluate(`editor.getModel().setValue(${JSON.stringify(RUN_MAIN)})`)", 'await c.ask("editor.setText", { text: RUN_MAIN })'],
+    // asked once, as in the page: the run has usually ended by then, and Stop is off
+    ['c.evaluate(`executeIdeCommand("tbDebug_Stop")`).catch(', 'c.ask("command.execute", { id: "tbDebug_Stop" }).catch('],
+  ],
+
   "test/addin/reload.test.mjs": [
     after('import { scenario } from "./scenario.mjs";'),
     [{ from: "const IDE_STATE_JS = `", until: "const ideState = " }, ""],
