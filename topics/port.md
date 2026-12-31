@@ -88,11 +88,16 @@ Read from SPEC.md, and seen on no IDE:
 
 - a call stack frame's `text` is the procedure's name alone (`Main`), as the page's frame has it;
 - the line stopped on has the page's class `activeDebugLineClass` in `editor.decorations`' `classes`, whose names SPEC.md leaves to the IDE;
-- `console.execute` answers when what it evaluates ends the program with an access violation (`break-into`);
 - `debugger.memory.show` answers `valid: true`, with the rows as they were, for the names whose value the page cannot turn into an address (`memory`'s
   `d`, `flag` and `udt`: the page throws and marks nothing);
 - `debugger.memory.get`'s `address` is the cell the page gives the focus to;
 - `language.pending` counts an answer that `test.holdResponse` holds.
+
+**An evaluation that ends the program with an access violation** (`? 1` at a stop inside `DoEvents`, as in `break-into`), on tblaunch 79.0, 32-bit, and
+BETA 1067: `console.execute` answers at once, with `paused: false`, `reason: null` and the `runtime error ... NATIVE EXCEPTION: ACCESS_VIOLATION` line in
+`lines`. The exception's own report, the second such line, comes after the answer as `console.line`. `debugger.get` then gives `paused: false`,
+`running: false` and an empty call stack, where the page stays in break mode. So `crashed()` of `break-into`, which asserts `paused` true and the stopped
+line still marked, does not hold over the protocol as it is written, and needs lines in `edits.mjs`. `compiler.restart` puts the IDE right for the next run.
 
 ## What the eight kit tests wait for
 
