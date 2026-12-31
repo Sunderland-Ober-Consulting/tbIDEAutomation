@@ -276,7 +276,8 @@ test("with a native picker pending, the reads answer, a request that needs the U
   assert.equal(listed?.kind, "native", `dialog.list: ${JSON.stringify(list)}`);
   assert.equal(list.dialogs.at(-1).handle, d.handle, "a native call is listed above the IDE's dialogs");
   await notUnlocked(c);
-  const held = await c.request("editor.get", { timeout: 1000 }, { timeout: 10000 });
+  // the menu bar is the UI's, and the case has asked for menu.bar already
+  const held = await c.request("menu.bar", { timeout: 1000 }, { timeout: 10000 });
   assert.equal(held.error?.code, "timeout", `a request that needs the UI while the picker waits: ${JSON.stringify(held)}`);
   const a = await c.request("dialog.answer", { handle: d.handle, path: stage.picked }, { timeout: 30000 });
   assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
