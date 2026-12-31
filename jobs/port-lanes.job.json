@@ -145,6 +145,44 @@
         "--out",
         "out\\port\\lanes-assert.json"
       ]
+    },
+    {
+      "name": "debugger",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:debugger",
+        "--out",
+        "out\\port\\lanes-debugger.json"
+      ]
+    },
+    {
+      "name": "detach",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:detach",
+        "--out",
+        "out\\port\\lanes-detach.json"
+      ]
     }
   ]
 }

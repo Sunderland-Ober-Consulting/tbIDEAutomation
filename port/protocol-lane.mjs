@@ -11,6 +11,7 @@
 //   * The IDE runs the lane's copy of the install (TB_IDE), and loads the add-ins of that copy's
 //     addins folder (--addins). It loads none from APPDATA, so there is none to check.
 //   * Its window is PAGE's size from configure, where a lane sets the page's size over CDP.
+//   * It has a temp folder of its own, by the name that the documentation's launchIde gives it, removed at its end.
 //   * The console is kept from its events, from before the project opens. The page empties its console a
 //     second time as the first project opens, which the CDP tools mend in the page
 //     (console-cleared-at-open); here the lines so erased are kept, and only a clear that a program or
@@ -22,6 +23,8 @@
 // Not ported, and refused: an IDE shown or kept, the user's own settings, and a lane that shares its IDE
 // between projects.
 
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { takeNext } from "./lane/next.mjs";
@@ -45,29 +48,54 @@ const portArgs = () => (process.env.PORT_ARGS ? JSON.parse(process.env.PORT_ARGS
 
 // ------------------------------------------------------------------ starting, reaching and ending
 
+/**
+ * The temp folder of the IDE in `slot`, made empty: the documentation's launchIde gives each IDE one, by this name,
+ * and a test can look in it for what an add-in left there. Null without a slot, whose IDE has this process's.
+ */
+export function makeTemp(slot) {
+  if (!slot) return null;
+  const temp = path.join(process.env.TEMP ?? tmpdir(), `tbbuild-tmp-${slot.slot}`);
+  removeTemp(temp);
+  mkdirSync(temp, { recursive: true });
+  return temp;
+}
+export function removeTemp(temp) {
+  if (!temp) return;
+  try {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  } catch {
+    // a file still held open: left in the temp folder
+  }
+}
+
 export async function launchIde({ exe, project, slot = null, show, keep, userSettings, env = {} }) {
   const { configure = {} } = takeNext();
   const refused = Object.entries({ show, keep, userSettings }).filter(([, v]) => v);
   if (refused.length) throw new Error(`not ported to the protocol: ${refused.map(([k]) => k).join(", ")}`);
   const addins = path.join(path.dirname(path.resolve(exe)), "addins");
+  const temp = makeTemp(slot);
   const ide = await openIde({
     project: project ?? null,
     ide: { exe: process.env.PORT_EXE, args: [...portArgs(), "--addins", addins] },
     slot,
     needs: LANE_NEEDS,
-    env: { ...process.env, NODE_OPTIONS: undefined, TB_IDE: exe, [ADDIN_TEST_ENV]: "1", ...env },
+    env: { ...process.env, NODE_OPTIONS: undefined, TB_IDE: exe, [ADDIN_TEST_ENV]: "1", ...(temp ? { TEMP: temp, TMP: temp } : {}), ...env },
     configure: { window: { clientSize: { w: PAGE.width, h: PAGE.height } }, ...configure },
     events: CONSOLE,
+  }).catch((e) => {
+    removeTemp(temp);
+    throw e;
   });
   if (!project) {
     // with a project on the command line firstCompile waits for `ready`
     await ide.c.event("ready", { timeout: READY_MS }).catch(async (e) => {
       await endIde(ide);
+      removeTemp(temp);
       throw new Error(`the IDE with no project was not ready: ${e.message.split(";")[0]}`);
     });
   }
   // `port` is what the lane hands to attachIde.
-  return Object.assign(ide, { addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });
+  return Object.assign(ide, { temp, addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });
 }
 
 /** The connection of a lane test to the IDE `ide`. */
@@ -95,8 +123,16 @@ export function connection(ide) {
 }
 
 export const attachIde = async (ide) => connection(ide);
-export const shutdownIdeAsync = async (ide) => void (ide && (await endIde(ide)));
-export const shutdownIde = (ide) => ide && endIdeSync(ide);
+export async function shutdownIdeAsync(ide) {
+  if (!ide) return;
+  await endIde(ide);
+  removeTemp(ide.temp);
+}
+export function shutdownIde(ide) {
+  if (!ide) return;
+  endIdeSync(ide);
+  removeTemp(ide.temp);
+}
 
 // ------------------------------------------------------------------ the compiler
 

@@ -42,9 +42,9 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. `--tests` agrees with CDP, in its compile cases and its `[TestCase]` Subs, which need tblaunch 76.0 or later |
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
-| lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
+| lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and nineteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
+| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and nineteen that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -79,7 +79,7 @@ tests that click them need a line each: `samples` and `vb6-import` have theirs, 
 
 ## What the debugger tests wait for
 
-`ide:assert` agrees with CDP on tblaunch 79.0 and BETA 1067 (the unit `assert` of `jobs/port-lanes.job.json`, about 25 s). `ide:debugger`, `ide:break-into`,
+`ide:assert` agrees with CDP on tblaunch 79.0 and BETA 1067 (the unit `assert` of `jobs/port-lanes.job.json`, about 25 s), and `ide:debugger` on 82.0 (the unit `debugger`, about 35 s). `ide:break-into`,
 `ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
 
 | Test | Also needs |

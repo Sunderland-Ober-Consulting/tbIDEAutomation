@@ -4,12 +4,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
 import * as kit from "./lane/kit.mjs";
 import { nextIde, takeNext } from "./lane/next.mjs";
 import { ideArgs } from "./protocol-build.mjs";
-import { readCrash, waitForCompile } from "./protocol-lane.mjs";
+import { makeTemp, readCrash, removeTemp, waitForCompile } from "./protocol-lane.mjs";
 
 // A connection whose answers are `byMethod`'s, a value or a function of the params; one with `code` is an error.
 // `asked` has each request, and `raise` gives the client an event.
@@ -813,4 +815,22 @@ test("page: a place in the code editor is brought into view only when it is out 
   assert.deepEqual(seen.asked, [["editor.positionRect", { line: 9, column: 4 }]]);
   assert.deepEqual(await kit.pointInView(hidden, 9, 4), at);
   assert.deepEqual(hidden.asked[1], ["editor.revealLine", { line: 9, at: "center" }]);
+});
+
+test("a lane's IDE has a temp folder of its slot, empty at each start and gone at the end", (t) => {
+  const was = process.env.TEMP;
+  const own = mkdtempSync(path.join(tmpdir(), "tbia-port-temp-"));
+  t.after(() => {
+    process.env.TEMP = was;
+    rmSync(own, { recursive: true, force: true });
+  });
+  process.env.TEMP = own;
+  const temp = makeTemp({ slot: 7 });
+  assert.equal(temp, path.join(own, "tbbuild-tmp-7"));
+  writeFileSync(path.join(temp, "left"), "x");
+  assert.deepEqual(readdirSync(makeTemp({ slot: 7 })), []);
+  removeTemp(temp);
+  assert.equal(existsSync(temp), false);
+  assert.equal(makeTemp(null), null);
+  removeTemp(null);
 });
