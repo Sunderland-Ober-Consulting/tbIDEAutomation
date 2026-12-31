@@ -118,6 +118,44 @@ export const PAGE_EDITS = {
     ["!(await c.evaluate(`!!${CONFIG_JS}`))", "!(await port.settingsOpen(c))"],
   ],
 
+  "test/addin/keys.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "const blurAll = (c) =>", until: 'scenario("P1 and P2' },
+      `const blurAll = (c) => port.focusNothing(c);
+const menuOpen = (c) => port.menuOpen(c);
+// Monaco binds F1 to its command palette, whose box takes the focus from the code.
+const paletteOpen = async (c) => !(await editorState(c))?.focused;
+
+`,
+    ],
+    // the page's table of the add-ins' shortcuts, and the help add-in's own mark in the page: the keys pressed after say what fires
+    [{ from: '    assert.deepEqual((await c.evaluate("Object.keys(addinKeys)")).sort(), [', until: "    if (withHelp) {\n      assert.ok(" }, ""],
+    ['    assert.equal(await c.evaluate("!!window.tbDocsAddinKeys"), true, "window.tbDocsAddinKeys is not set");\n', ""],
+    [
+      { from: "    await c.evaluate(\n      `window.dispatchEvent(new KeyboardEvent(\"keydown\"", until: "    await sleep(700);" },
+      '    const held = { key: "d", code: "KeyD", modifiers: { ctrl: true } };\n    await c.ask("input.key", { action: "down", ...held });\n',
+    ],
+    [
+      { from: "    await c.evaluate(\n      `window.dispatchEvent(new KeyboardEvent(\"keyup\"", until: '    await pressKey(c, "q");\n    assert.ok(await waitFired(c, mark, "q"));' },
+      '    await c.ask("input.key", { action: "up", ...held });\n',
+    ],
+    ["await c.evaluate(`editor.getModel().setValue(${JSON.stringify(text)})`)", 'await c.ask("editor.setText", { text })'],
+    ['(c) => c.evaluate("context.activeSignatureHelp.value === true")', 'async () => !!(await c.ask("editor.widgets")).signatureHelp'],
+    // whether it is expanded the protocol does not say: asked last, so that the rest of the case is checked
+    ['    const expanded = await c.evaluate("sigHelpIsExpanded");\n', ""],
+    ['    assert.equal(await c.evaluate("sigHelpIsExpanded"), !expanded, "F1 did not toggle signature help");\n', ""],
+    [
+      `    await pressKey(c, "Escape");
+  });
+`,
+      `    await pressKey(c, "Escape");
+    assert.ok(await c.evaluate("whether F1 expanded or folded the signature help"));
+  });
+`,
+    ],
+  ],
+
   "test/ide/packages.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     // the page's working copy of the settings, its wait for the lists, and its stand-ins for the picker and the file

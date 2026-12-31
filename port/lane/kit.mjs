@@ -474,6 +474,29 @@ export async function mouseAway(c) {
   await sleep(200);
 }
 
+/**
+ * Leaves the keyboard focus on nothing, so that a key reaches the IDE alone: when an element has it, by a press where the
+ * status bar is empty, in the widest gap between its fields. Whether nothing has it then.
+ */
+export async function focusNothing(c, { timeout = 3000 } = {}) {
+  const read = async () => (await ask(c, "element.tree")).nodes;
+  const none = (nodes) => !nodes.some((n) => n.focused && n.role !== "window");
+  const nodes = await read();
+  if (none(nodes)) return true;
+  const bar = nodes.find((n) => n.role === "statusBar" && n.visible)?.bounds;
+  if (!bar) throw new Error("the IDE shows no status bar to press");
+  const fields = nodes.filter((n) => n.role === "statusField" && n.visible && n.bounds.w > 0).map((n) => n.bounds).sort((a, b) => a.x - b.x);
+  let from = bar.x;
+  let gap = { x: 0, w: 0 };
+  for (const f of [...fields, { x: bar.x + bar.w, w: 0 }]) {
+    if (f.x - from > gap.w) gap = { x: from, w: f.x - from };
+    from = Math.max(from, f.x + f.w);
+  }
+  if (gap.w < 4) throw new Error("the status bar has no empty place to press");
+  await clickAt(c, gap.x + gap.w / 2, bar.y + bar.h / 2);
+  return until(async () => none(await read()), timeout);
+}
+
 /** Whether the conditions hold now, or do within `timeout`. */
 export const idle = async (c, conditions, { quietMs = 0, timeout = 1000 } = {}) => (await ask(c, "wait.idle", { for: conditions, quietMs }, timeout)).idle;
 

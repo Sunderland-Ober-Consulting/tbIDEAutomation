@@ -733,6 +733,31 @@ test("the References page: a package's tick by its state, alone in changing, and
   ]);
 });
 
+test("the focus on nothing: left alone when nothing has it, else a press in the status bar's widest gap", async () => {
+  const node = (role, bounds, focused = false, visible = true) => ({ role, bounds, focused, visible });
+  let inEditor = false;
+  let stays = false;
+  const bar = [node("statusBar", R(0, 980, 1600, 20)), node("statusField", R(1300, 980, 300, 20)), node("statusField", R(0, 980, 100, 20)), node("statusField", R(500, 980, 0, 20)), node("statusField", R(600, 980, 50, 20), false, false)];
+  const at = (strip) => fake({
+    "element.tree": () => ({ nodes: [node("window", R(0, 0, 1600, 1000), !inEditor), node("editor", R(0, 100, 800, 600), inEditor), ...strip], children: {} }),
+    "input.pointer": () => {
+      inEditor = stays;
+      return {};
+    },
+  });
+  const c = at(bar);
+  assert.equal(await kit.focusNothing(c), true);
+  assert.deepEqual(c.asked, [["element.tree", {}]]);
+  inEditor = true;
+  assert.equal(await kit.focusNothing(c), true);
+  const [, { x, y, action }] = c.asked.find(([m]) => m === "input.pointer");
+  assert.deepEqual({ x, y, action }, { x: 700, y: 990, action: "click" });
+  inEditor = stays = true;
+  assert.equal(await kit.focusNothing(at(bar), { timeout: 150 }), false);
+  await assert.rejects(kit.focusNothing(at([])), /no status bar/);
+  await assert.rejects(kit.focusNothing(at([bar[0], node("statusField", R(0, 980, 1600, 20))])), /no empty place/);
+});
+
 test("page: the Find / Replace panel's options by their captions, greyed or not, and a click on each of its parts", async () => {
   const node = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, visible: true, enabled: true, focused: false, properties: {}, bounds, ...more });
   // two options in one row, each box left of its caption; the boxes of the first row have names of their own
