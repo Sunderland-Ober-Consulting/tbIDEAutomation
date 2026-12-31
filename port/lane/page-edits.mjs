@@ -313,6 +313,50 @@ async function standIn(c, method, value) {
     ],
   ],
 
+  "test/ide/code-find.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "// Blocks every call the flags do not guard", until: 'scenario("the Find / Replace panel"' }, ""],
+    ["c.evaluate(PANEL_JS)", "port.findOptions(c)"],
+    // a part of the panel is named by its caption
+    [
+      { from: "  async function clickElement(expr, what) {", until: "    await sleep(300);" },
+      `  async function clickElement(caption) {
+    await port.clickFindPanel(c, caption);
+`,
+    ],
+    ["clickElement(`${F}.${BOXES[key]}`, `the box ${key}`)", "clickElement(port.FIND_OPTIONS[key])"],
+    ['clickElement(`${F}.findWhatInput`, "Find What")', 'clickElement("Find What")'],
+    ['clickElement(button("Find Next"), "the Find Next button")', 'clickElement("Find Next")'],
+    ['clickElement(`${F}.findScopeProjectButton`, "Current Project")', 'clickElement("Current Project")'],
+    ['clickElement(`${F}.replaceWithInput`, "Replace With")', 'clickElement("Replace With")'],
+    ['clickElement(`${F}.replaceAllButton`, "the Replace All button")', 'clickElement("Replace All")'],
+    // an alert of the page's is a native message box, which the guard records
+    ["const alerts = c.dialogs.splice(0);", "const alerts = await port.pageAlerts(c);"],
+    ["assert.equal(c.dialogs.splice(0).length, 0,", "assert.equal((await port.pageAlerts(c)).length, 0,"],
+    [{ from: "    const at = await c.evaluate(`(() => {\n      editor.revealLineInCenter", until: "    assert.ok(at, `no point on line" }, "    const at = await port.clearPointOnLine(c, line);\n"],
+    ["c.evaluate(QUICK_JS)", "port.quickState(c)"],
+    // element.click waits out the widget's slide, and refuses a part that something covers
+    [
+      { from: "  async function clickWidget(selector, what) {", until: "  // Empties the box of Quick Find" },
+      `  async function clickWidget(name) {
+    await port.clickQuickFind(c, name);
+  }
+
+`,
+    ],
+    ['clickWidget(".codicon-regex", "the Use Regular Expression toggle")', 'clickWidget("Use Regular Expression")'],
+    ['clickWidget(".codicon-find-replace-all", "the Replace All button")', 'clickWidget("Replace All")'],
+    ["await c.evaluate(GUARD_JS);", "await port.guard(c);"],
+    [
+      `      await waitFor(c, () =>
+        c.evaluate(\`typeof findReplacePanel === "object" && !!\${F} && !!(\${centreOf(\`\${F}.findWhatInput\`)})\`),
+      ),
+`,
+      `      await waitFor(c, () => port.findOptions(c)),
+`,
+    ],
+  ],
+
   "test/ide/quick-find-keys.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],

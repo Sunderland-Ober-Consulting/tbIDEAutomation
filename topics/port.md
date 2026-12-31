@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and fifteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and sixteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -180,7 +180,7 @@ What tblaunch 81.0 gives of it, on BETA 1067, and what `openReferences` and `tic
 
 ## What the other tests wait for
 
-Fifteen tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+Sixteen tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -188,6 +188,7 @@ Fifteen tests, with their edits in `lane/page-edits.mjs`, written and run on no 
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
 | `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
+| `ide:code-find` | what `quick-find-keys` needs but `editor.setText` and `editor.command`, and `editor.revealLine`, `editor.positionRect`, `element.hitTest`, `dialog.opened` for the page's alerts, the panel's options with `checked` and `enabled`, and Quick Find's toggles and the count of its matches |
 | `ide:quick-find-keys` | `editor.*` with `selections` (1.11), `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
 | `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
@@ -216,6 +217,10 @@ Fifteen tests, with their edits in `lane/page-edits.mjs`, written and run on no 
   `project.get`'s `path` is the file the picker `saveProjectAs` was given, as it was written;
 - Quick Find's boxes are elements of role `textBox` inside the one of role `editor`, named `Find` and `Replace`, and its button's name begins with `Replace All`; `closeFindWidget` closes it.
   tblaunch 80.0 gives no element inside the code editor but the caret and the error panel, so it has to add these;
+- an option or a scope of the FIND / REPLACE panel is a `checkBox`, a radio button too, with its caption as `name` or as a label level with it, the nearest box to the label being its own; and a greyed one is not `enabled`;
+- Quick Find's toggles are of role `checkBox`, their names beginning `Use Regular Expression` and `Match Case`, and what it says of its matches is one element's text, `? of 3`, `1 of 3` or `No results`;
+- the page's `alert`, which tblaunch accepts at once, comes as `dialog.opened` with a native `messageBox`, so `pageAlerts` reads the event (tblaunch's contract, section 2.8). `alerts` of the kits reads
+  `dialog.list` instead, for a box that stays up, so on tblaunch it would miss these: to settle when a kit test first runs there;
 - a box of the FIND / REPLACE panel comes after its label (`Find What:`, `Replace With:`) in the element tree. It is read while the panel shows, where the page's test reads it once closed;
 - `ide.get`'s `zoom` is the IDE Font Size divided by 13; the menu bar's text is drawn at the IDE Font Size, in pixels at 1x, and its first item is one run of `capture.text`; and the
   options are saved as the value `GENERAL`, one `registry.changed` for each save;

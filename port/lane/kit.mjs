@@ -765,31 +765,123 @@ export async function editorCommand(c, id, ...args) {
 // ------------------------------------------------------------------ finding
 
 const shownBox = (nodes, name) => nodes.find((n) => n.role === "textBox" && n.visible && name.test(n.name)) ?? null;
-/** Quick Find, the widget in the code editor: its two boxes and its Replace All button, each null while it does not show. */
-export async function quickFind(c) {
+// What the shown code editor holds, Quick Find's widget among it.
+async function editorNodes(c) {
   const editors = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "editor" }, all: true })).nodes);
   const editor = editors.find((n) => n.visible);
-  const nodes = editor ? await elementsOf(c, editor.handle) : [];
+  return editor ? elementsOf(c, editor.handle) : [];
+}
+/** Quick Find, the widget in the code editor: its two boxes and its Replace All button, each null while it does not show. */
+export async function quickFind(c) {
+  const nodes = await editorNodes(c);
   const all = nodes.find((n) => n.role === "button" && n.visible && /^Replace All\b/.test(n.name));
   return { find: shownBox(nodes, /^Find\b/), replace: shownBox(nodes, /^Replace\b/), replaceAll: all ? centre(all.bounds) : null };
 }
 
-// What the FIND / REPLACE panel holds in the box after a label; null while it does not show.
-async function panelBoxes(c, labels) {
+const isChecked = (n) => !!n?.properties.checked;
+/** Quick Find's state as code-find.test.mjs reads it. `count` is what the widget says of its matches, null when it says nothing. */
+export async function quickState(c) {
+  const nodes = (await editorNodes(c)).filter((n) => n.visible);
+  const [find, replace] = [shownBox(nodes, /^Find\b/), shownBox(nodes, /^Replace\b/)];
+  const toggle = (name) => isChecked(nodes.find((n) => n.role === "checkBox" && name.test(n.name)));
+  const said = nodes.map((n) => /^(?:(No results)|(?:\?|\d+) of (\d+)\+?)$/.exec(n.text.trim())).find(Boolean);
+  const { start, end } = (await ask(c, "editor.get")).selections[0];
+  return {
+    open: !!find,
+    replaceRow: !!replace,
+    focus: find?.focused ? "find" : replace?.focused ? "replace" : "elsewhere",
+    search: find?.properties.value ?? null,
+    replace: replace?.properties.value ?? null,
+    regex: toggle(/^Use Regular Expression\b/),
+    mcase: toggle(/^Match Case\b/),
+    count: said ? Number(said[2] ?? 0) : null,
+    sel: `${start.line}:${start.column}-${end.line}:${end.column}`,
+    text: (await selectedTexts(c))[0],
+  };
+}
+/** Clicks the toggle or the button of Quick Find whose name begins with `name`. element.click waits until it stands still, and until nothing covers it. */
+export async function clickQuickFind(c, name) {
+  const part = (await editorNodes(c)).find((n) => n.visible && ["checkBox", "button"].includes(n.role) && n.name.startsWith(name));
+  if (!part) throw new Error(`Quick Find shows no ${name}`);
+  await ask(c, "element.click", { handle: part.handle });
+}
+
+// The elements of the window in tree order, without those in the code editor, where Quick Find has names like the
+// panel's; null while the FIND / REPLACE panel does not show.
+async function findPanel(c) {
   const shown = (await ask(c, "layout.get")).panels.some((p) => p.shown && p.title.trim() === "FIND / REPLACE");
-  if (!shown) return { shown, values: labels.map(() => null) };
+  if (!shown) return null;
   const { nodes, children } = await ask(c, "element.tree");
   const inside = new Set(Object.values(children).flat());
   const byHandle = new Map(nodes.map((n) => [n.handle, n]));
-  const walk = (h) => [...(byHandle.has(h) ? [byHandle.get(h)] : []), ...(children[h] ?? []).flatMap(walk)];
-  const inOrder = nodes.filter((n) => !inside.has(n.handle)).flatMap((n) => walk(n.handle));
-  const values = labels.map((label) => {
-    const at = inOrder.findIndex((n) => n.visible && n.text.trim() === label);
-    const box = at < 0 ? null : inOrder.slice(at + 1).find((n) => n.role === "textBox" && n.visible);
-    if (!box) throw new Error(`the FIND / REPLACE panel shows no box after ${JSON.stringify(label)}`);
-    return box.properties.value;
+  const walk = (h) => [...(byHandle.has(h) ? [byHandle.get(h)] : []), ...(byHandle.get(h)?.role === "editor" ? [] : (children[h] ?? []).flatMap(walk))];
+  return nodes.filter((n) => !inside.has(n.handle)).flatMap((n) => walk(n.handle)).filter((n) => n.visible);
+}
+// The panel's text box after a label.
+function boxAfter(nodes, label) {
+  const at = nodes.findIndex((n) => n.text.trim() === label);
+  const box = at < 0 ? null : nodes.slice(at + 1).find((n) => n.role === "textBox");
+  if (!box) throw new Error(`the FIND / REPLACE panel shows no box after ${JSON.stringify(label)}`);
+  return box;
+}
+// The panel's check box or radio button with a caption: by its name, or the nearest one level with the text; null for none.
+function optionOf(nodes, caption) {
+  const all = nodes.filter((n) => n.role === "checkBox");
+  const named = all.find((n) => n.name.trim() === caption);
+  const label = nodes.find((n) => n.role === "label" && n.text.trim() === caption);
+  if (named || !label) return named ?? null;
+  const { x, y } = centre(label.bounds);
+  const away = (n) => Math.abs(centre(n.bounds).x - x);
+  return all.filter((n) => y >= n.bounds.y && y <= n.bounds.y + n.bounds.h).sort((a, b) => away(a) - away(b))[0] ?? null;
+}
+const FIND_BOXES = { "Find What": "Find What:", "Replace With": "Replace With:" };
+/** The panel's options and scopes by code-find.test.mjs's names: the caption of each. */
+export const FIND_OPTIONS = {
+  whole: "Whole Word Only",
+  mcase: "Match Case",
+  pattern: "Pattern Matching",
+  regex: "Match Regular Expressions",
+  file: "Current File",
+  selected: "Selected Text",
+};
+/** Find What, and each option and scope as "x" (ticked) or "-", with "(off)" when it is greyed; null while the panel does not show. */
+export async function findOptions(c) {
+  const nodes = await findPanel(c);
+  if (!nodes) return null;
+  const options = Object.entries(FIND_OPTIONS).map(([key, caption]) => {
+    const n = optionOf(nodes, caption);
+    if (!n) throw new Error(`the FIND / REPLACE panel shows no box for ${caption}`);
+    return [key, `${isChecked(n) ? "x" : "-"}${n.enabled ? "" : "(off)"}`];
   });
-  return { shown, values };
+  return { find: boxAfter(nodes, FIND_BOXES["Find What"]).properties.value, ...Object.fromEntries(options) };
+}
+/** Clicks a part of the panel by its caption: Find What, Replace With, an option, a scope or a button. */
+export async function clickFindPanel(c, caption) {
+  const nodes = (await findPanel(c)) ?? [];
+  const part = FIND_BOXES[caption]
+    ? boxAfter(nodes, FIND_BOXES[caption])
+    : (optionOf(nodes, caption) ?? nodes.find((n) => n.role === "button" && [n.text.trim(), n.name.trim(), n.properties.value].includes(caption)));
+  if (!part) throw new Error(`the FIND / REPLACE panel shows no ${caption}`);
+  await ask(c, "element.click", { handle: part.handle });
+}
+/** The page's own alerts since this was last read, each { message }: native message boxes, which guard() records. One still up is answered. */
+export async function pageAlerts(c) {
+  for (const b of await nativeBoxes(c)) await unless(["stale"], null, () => ask(c, "dialog.answer", { handle: b.handle, button: b.buttons[0].text }));
+  return recorded(c, "alerts", (event, p) =>
+    event === "dialog.opened" && p.dialog.kind === "native" && p.dialog.picker === "messageBox" ? [{ message: p.dialog.text.trim() }] : [],
+  );
+}
+/** A point in the code editor on `line`, which it brings to the middle, right of its text, that no floating panel covers; null when there is none. */
+export async function clearPointOnLine(c, line) {
+  await ask(c, "editor.revealLine", { line, at: "center" });
+  const { rect, visible } = await ask(c, "editor.positionRect", { line, column: 1 });
+  const editor = (await ask(c, "element.find", { selector: { role: "editor" } })).nodes[0];
+  if (!visible || !editor?.visible) return null;
+  const { y } = centre(rect);
+  for (let x = editor.bounds.x + editor.bounds.w - 40; x > editor.bounds.x + 200; x -= 20) {
+    if ((await ask(c, "element.hitTest", { x, y })).node.handle === editor.handle) return { x, y };
+  }
+  return null;
 }
 
 // The text each cursor of the code editor selects, the main one's first.
@@ -805,12 +897,13 @@ async function selectedTexts(c) {
 
 /** The Find / Replace panel, Quick Find and the text of each selection of the editor, as quick-find-keys.test.mjs reads them. */
 export async function findState(c) {
-  const { shown, values } = await panelBoxes(c, ["Find What:", "Replace With:"]);
+  const panel = await findPanel(c);
+  const holds = (label) => (panel ? boxAfter(panel, label).properties.value : null);
   const { find, replace } = await quickFind(c);
   return {
-    panelShown: shown,
-    panelFind: values[0],
-    panelReplace: values[1],
+    panelShown: !!panel,
+    panelFind: holds("Find What:"),
+    panelReplace: holds("Replace With:"),
     quickOpen: !!find,
     quickFocus: find?.focused ? "find" : replace?.focused ? "replace" : "elsewhere",
     search: find?.properties.value ?? null,

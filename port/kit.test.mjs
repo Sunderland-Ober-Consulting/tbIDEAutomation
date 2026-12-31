@@ -662,3 +662,77 @@ test("the References page: opened once its lists have loaded, a package ticked, 
   const progress = { handle: 7, kind: "progress", title: "Please wait...", text: "", buttons: [] };
   assert.deepEqual(await kit.questions(fake({ "dialog.list": { dialogs: [box, progress, asked] } })), ["twinBASIC Save?"]);
 });
+
+test("page: the Find / Replace panel's options by their captions, greyed or not, and a click on each of its parts", async () => {
+  const node = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, visible: true, enabled: true, focused: false, properties: {}, bounds, ...more });
+  // two options in one row, each box left of its caption; the boxes of the first row have names of their own
+  const option = (handle, x, y, caption, checked, enabled = true) => [node(handle, "checkBox", "", R(x, y, 13, 13), { properties: { checked }, enabled }), node(handle + 1, "label", caption, R(x + 18, y, 60, 13))];
+  const panel = [
+    node(2, "label", "Find What:", R(0, 0, 50, 13)), node(3, "textBox", "", R(60, 0, 100, 13), { properties: { value: "total" } }),
+    node(4, "label", "Replace With:", R(0, 20, 50, 13)), node(5, "textBox", "", R(60, 20, 100, 13), { properties: { value: "" } }),
+    ...option(10, 0, 40, "Current File", false), ...option(12, 100, 40, "Selected Text", true, false), ...option(14, 200, 40, "Current Project", false),
+    ...option(16, 0, 60, "Whole Word Only", true), ...option(18, 100, 60, "Match Case", false), ...option(20, 0, 80, "Pattern Matching", false),
+    node(22, "checkBox", "", R(100, 80, 13, 13), { name: "Match Regular Expressions", properties: { checked: true } }),
+    node(30, "button", "", R(300, 0, 60, 20), { properties: { value: "Find Next" } }), node(31, "button", "Replace All", R(300, 20, 60, 20)),
+  ];
+  const editor = [node(40, "editor", "", R(0, 200, 500, 300)), node(41, "button", "", R(0, 200, 9, 9), { name: "Replace All (Ctrl+Alt+Enter)" }), node(42, "label", "Match Case", R(0, 200, 9, 9))];
+  const answers = (shown) => ({
+    "layout.get": { panels: [{ title: "FIND / REPLACE", shown }] },
+    "element.tree": { nodes: [node(1, "window", "", R(0, 0, 500, 500)), ...editor, ...panel], children: { 1: [40, ...panel.map((n) => n.handle)], 40: [41, 42] } },
+  });
+  const c = fake(answers(true));
+  assert.deepEqual(await kit.findOptions(c), { find: "total", whole: "x", mcase: "-", pattern: "-", regex: "x", file: "-", selected: "x(off)" });
+  for (const [caption, handle] of [["Find What", 3], ["Replace With", 5], ["Current Project", 14], ["Match Case", 18], ["Match Regular Expressions", 22], ["Find Next", 30], ["Replace All", 31]]) {
+    await kit.clickFindPanel(c, caption);
+    assert.deepEqual(c.asked.at(-1), ["element.click", { handle }], caption);
+  }
+  await assert.rejects(kit.clickFindPanel(c, "Find Never"), /shows no Find Never/);
+  assert.equal(await kit.findOptions(fake(answers(false))), null);
+});
+
+test("page: Quick Find's state, its count as the widget says it, and a click on its toggle", async () => {
+  const node = (handle, role, more = {}) => ({ handle, role, name: "", text: "", visible: true, focused: false, properties: {}, ...more });
+  const at = (count, visible = true) => {
+    const nodes = [
+      node(5, "editor"), node(6, "textBox", { name: "Editor content", properties: { value: "" } }),
+      node(7, "textBox", { name: "Find", properties: { value: "a.c" }, focused: true, visible }), node(8, "textBox", { name: "Replace", properties: { value: "" }, visible }),
+      node(9, "checkBox", { name: "Match Case (Alt+C)", properties: { checked: false }, visible }), node(10, "checkBox", { name: "Use Regular Expression (Alt+R)", properties: { checked: true }, visible }),
+      node(11, "label", { text: count, visible }),
+    ];
+    return fake({
+      "element.find": { nodes: [node(5, "editor")] },
+      "element.tree": { nodes, children: { 5: [6, 7, 8, 9, 10, 11] } },
+      "editor.get": { file: "/F", selections: [{ start: { line: 1, column: 5 }, end: { line: 2, column: 3 } }] },
+      "editor.text": { text: "Dim abc\r\nEnd" },
+    });
+  };
+  const state = { open: true, replaceRow: true, focus: "find", search: "a.c", replace: "", regex: true, mcase: false, sel: "1:5-2:3", text: "abc\nEn" };
+  for (const [said, count] of [["? of 1", 1], ["2 of 10", 10], ["No results", 0], ["", null]]) assert.deepEqual(await kit.quickState(at(said)), { ...state, count }, said);
+  const closed = await kit.quickState(at("1 of 1", false));
+  assert.deepEqual([closed.open, closed.replaceRow, closed.search, closed.count], [false, false, null, null]);
+  const c = at("? of 1");
+  await kit.clickQuickFind(c, "Use Regular Expression");
+  assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 10 }]);
+});
+
+test("page: an alert is told once, answered when it is still up, and a clear point of a line is one that is the editor's", async () => {
+  const alert = { ...native(3, "messageBox").dialog, text: "Invalid RegExp:", buttons: [{ caption: "OK" }] };
+  const c = fake({ "dialog.list": { dialogs: [alert] } });
+  await kit.guard(c);
+  c.raise("dialog.opened", { dialog: alert });
+  assert.deepEqual(await kit.pageAlerts(c), [{ message: "Invalid RegExp:" }]);
+  assert.deepEqual(c.asked.at(-1), ["dialog.answer", { handle: 3, button: "OK" }]);
+  assert.deepEqual(await kit.pageAlerts(c), []);
+
+  const point = (free) =>
+    kit.clearPointOnLine(
+      fake({
+        "editor.positionRect": { rect: R(100, 300, 8, 20), visible: true },
+        "element.find": { nodes: [{ handle: 5, visible: true, bounds: R(50, 100, 800, 600) }] },
+        "element.hitTest": ({ x }) => ({ node: { handle: x <= free ? 5 : 9 }, path: [] }),
+      }),
+      12,
+    );
+  assert.deepEqual(await point(700), { x: 690, y: 310 });
+  assert.equal(await point(0), null);
+});
