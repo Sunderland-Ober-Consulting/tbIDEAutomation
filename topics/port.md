@@ -33,9 +33,9 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `tbrun` | all but `--keep`, `--show` and `--port`, each refused with a message. `--tests` agrees with CDP, in its compile cases and its `[TestCase]` Subs, which need tblaunch 76.0 or later |
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
-| lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
+| lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | six of the debugger's: "What the six debugger tests wait for"; and eight over the shared kits: "What the eight kit tests wait for" |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and eight over the shared kits: "What the eight kit tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -67,14 +67,13 @@ four tests that click them (`packages`, `samples`, `vb6-import`, `references`) n
 
 **A test's own `Input.dispatchMouseEvent`** goes to `input.pointer`, one event for one. A key event a test sends itself is refused.
 
-## What the six debugger tests wait for
+## What the debugger tests wait for
 
-`ide:assert`, `ide:debugger`, `ide:break-into`, `ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. **`ide:assert` can run
-now**: tblaunch 79.0 serves all it needs. Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
+`ide:assert` agrees with CDP on tblaunch 79.0 and BETA 1067 (the unit `assert` of `jobs/port-lanes.job.json`, about 25 s). `ide:debugger`, `ide:break-into`,
+`ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
 
 | Test | Also needs |
 |---|---|
-| `assert` | `debugger.errorPanel.press`, `wait.idle` for `editor`. The first to try |
 | `debugger` | `debugger.errorPanel.press`, `input.key` |
 | `break-into` | `debugger.addWatch`, `editor.get`, `editor.decorations` |
 | `watches` | `debugger.addWatch`, `debugger.watches`, `editor.open`, `editor.setCursor`, `input.key` |
