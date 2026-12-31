@@ -179,22 +179,42 @@ const topDialog = async (c) => {
   return d;
 };
 
+// The handle of a dialog's element, for what is asked of its elements. SPEC.md types the dialog's own handle as
+// an element's, but tblaunch 81.0 numbers its dialogs apart, so the element is the one of role `dialog` that is
+// where the dialog is; the dialog's own handle when there is none.
+async function rootOfDialog(c, d) {
+  if (!d.bounds) return d.handle;
+  const found = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "dialog" }, all: true })).nodes);
+  const near = (n) => ["x", "y", "w", "h"].every((k) => Math.abs(n.bounds[k] - d.bounds[k]) <= 1);
+  return found.findLast((n) => n.visible && near(n))?.handle ?? d.handle;
+}
+const topRoot = async (c) => rootOfDialog(c, await topDialog(c));
+
 /** Click the element of the dialog on top that shows `text`. */
 export async function clickInDialog(c, text) {
-  await ask(c, "element.click", { selector: { within: (await topDialog(c)).handle, text } });
+  await ask(c, "element.click", { selector: { within: await topRoot(c), text } });
   await sleep(250);
 }
 
-/** Click the check box in the row of the dialog on top that shows `text`, or a text that a RegExp matches. */
+// The tick box of the row that `label` is in: the row is the elements beside it, in tree order, that are level
+// with it. A row can have check boxes of its own further right, as a reference has for ActiveX controls, so the
+// box is one to the left of the label. tblaunch 81.0 gives the box of a reference as a panel with no state: the
+// row's first element, when no check box is there.
+function tickBox(nodes, label) {
+  const { y } = centre(label.bounds);
+  const level = ({ bounds: b }) => y >= b.y && y <= b.y + b.h && b.h < 3 * label.bounds.h;
+  const before = [];
+  for (let i = nodes.indexOf(label) - 1; i >= 0 && level(nodes[i]); i--) before.push(nodes[i]);
+  const left = before.filter((n) => n.bounds.x < label.bounds.x);
+  return left.find((n) => n.role === "checkBox") ?? left.at(-1) ?? null;
+}
+
+/** Click the tick box in the row of the dialog on top that shows `text`, or a text that a RegExp matches. */
 export async function tickRow(c, text) {
-  const within = (await topDialog(c)).handle;
-  const find = async (selector, all) =>
-    unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { within, ...selector }, all })).nodes);
-  const [label] = text instanceof RegExp ? (await elementsOf(c, within)).filter((n) => text.test(n.text)) : await find({ text }, false);
+  const nodes = (await elementsOf(c, await topRoot(c))).filter((n) => n.visible);
+  const label = nodes.find((n) => (text instanceof RegExp ? text.test(n.text) : n.text.trim() === text));
   if (!label) throw new Error(`the dialog on top has no row ${text}`);
-  const { bounds } = await ask(c, "element.scrollIntoView", { handle: label.handle });
-  const { y } = centre(bounds);
-  const box = (await find({ role: "checkBox" }, true)).find((n) => n.visible && y >= n.bounds.y && y <= n.bounds.y + n.bounds.h);
+  const box = tickBox(nodes, label);
   if (!box) throw new Error(`the row ${text} has no check box`);
   await ask(c, "element.click", { handle: box.handle });
   await sleep(500);
@@ -202,7 +222,7 @@ export async function tickRow(c, text) {
 
 /** The rows of the dialog on top with a text that `re` matches: all that each shows, from left to right. */
 export async function rowTexts(c, re) {
-  const shown = (await elementsOf(c, (await topDialog(c)).handle)).filter((n) => n.visible && n.text.trim());
+  const shown = (await elementsOf(c, await topRoot(c))).filter((n) => n.visible && n.text.trim());
   const level = ({ y, h }, n) => centre(n.bounds).y >= y && centre(n.bounds).y <= y + h;
   return shown
     .filter((n) => re.test(n.text))
@@ -210,13 +230,48 @@ export async function rowTexts(c, re) {
 }
 
 /** Whether Project Settings is up: the box with an Apply Changes button. */
-export const settingsOpen = async (c) => (await dialogs(c)).some((d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes"));
+const isSettings = (d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes");
+export const settingsOpen = async (c) => (await dialogs(c)).some(isSettings);
 // The row of Project Settings with this label; null when the box is not up, or has no such row.
 async function settingRow(c, label) {
-  const box = (await dialogs(c)).findLast((d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes"));
+  const box = (await dialogs(c)).findLast(isSettings);
   const field = box?.fields.find((f) => f.label.split("\n")[0].trim().toLowerCase() === label.toLowerCase());
   return field ? { handle: box.handle, field } : null;
 }
+// Whether the References page of Project Settings is drawn, and all it holds, its hidden lists too.
+async function referencesPage(c) {
+  const box = (await dialogs(c)).findLast(isSettings);
+  const nodes = box ? await unless(["stale"], [], async () => elementsOf(c, await rootOfDialog(c, box))) : [];
+  return { drawn: nodes.some((n) => n.visible && n.text.trim() === "Available Packages"), all: JSON.stringify(nodes.map((n) => [n.text, n.visible])) };
+}
+// Waits until the page is drawn and has not changed for `quietMs`: its lists arrive one after another, and the
+// box is up, with nothing drawn, for some seconds before the first.
+async function referencesSettled(c, { quietMs, timeout }) {
+  let was = null;
+  let since = 0;
+  const settled = await until(async () => {
+    const { drawn, all } = await referencesPage(c);
+    if (!drawn || all !== was) [was, since] = [drawn ? all : null, Date.now()];
+    return was !== null && Date.now() - since >= quietMs;
+  }, timeout);
+  if (!settled) throw new Error("the References page never finished loading");
+}
+/** Opens Project Settings on the References page, and waits until its lists have loaded. */
+export async function openReferences(c, { quietMs = 2000, timeout = 60000 } = {}) {
+  await command(c, "tbProject_ShowReferences");
+  await referencesSettled(c, { quietMs, timeout });
+}
+/** Clicks the tick box of the package whose row, in the list that the References page shows, has a text with `name` in it. */
+export async function tickReference(c, name, { quietMs = 2000, timeout = 30000 } = {}) {
+  await referencesSettled(c, { quietMs, timeout });
+  await tickRow(c, new RegExp(name));
+  await sleep(1000);
+}
+/** The ids of the references that the project's settings hold, as they were last applied, in order. */
+export const references = async (c) => (await projectSettings(c))["project.references"].map((r) => r.id);
+/** The boxes that ask or tell something: not Project Settings, nor one that shows progress. */
+export const questions = async (c) => (await dialogs(c)).filter((d) => d.kind === "messageBox" || d.kind === "native").map((d) => flat(`${d.title} ${d.text}`));
+
 /** What a row of Project Settings shows as its value; null when the box is not up, or has no such row. */
 export const settingShown = async (c, label) => (await settingRow(c, label))?.field.value ?? null;
 /** Chooses a value in a row of Project Settings, as a person does in its list. */
@@ -238,7 +293,7 @@ export async function closeBox(c) {
 }
 /** Click near the right end of the text box, in the dialog on top, whose text begins with `start`. */
 export async function clickBoxHolding(c, start) {
-  const within = (await topDialog(c)).handle;
+  const within = await topRoot(c);
   const { nodes } = await ask(c, "element.find", { selector: { within, role: "textBox" }, all: true });
   const box = nodes.find((n) => String(n.properties?.value ?? "").startsWith(start));
   if (!box) throw new Error(`no text box holds ${start}`);
@@ -266,7 +321,7 @@ const LINK_TITLES = ["Store as Linked File", "Change Link"];
 export async function linkDialog(c) {
   const d = (await dialogs(c)).findLast((x) => x.kind !== "native");
   if (!d) return null;
-  const nodes = (await elementsOf(c, d.handle)).filter((n) => n.visible);
+  const nodes = (await elementsOf(c, await rootOfDialog(c, d))).filter((n) => n.visible);
   const texts = nodes.map((n) => flat(n.text)).filter(Boolean);
   const labels = texts.filter((t) => /^(?:New linked file|File|Resolved file) location$/.test(t));
   if (labels.length !== 2) return null;
@@ -564,7 +619,7 @@ async function startPage(c) {
   const box = (await dialogs(c)).find((d) => d.kind === "startPage");
   if (!box) return null;
   const page = await ask(c, "dialog.startPage");
-  const nodes = (await elementsOf(c, box.handle)).filter((n) => n.visible);
+  const nodes = (await elementsOf(c, await rootOfDialog(c, box))).filter((n) => n.visible);
   const items = page.sections
     .flatMap((s) => s.items)
     .filter((i) => i.bounds)
@@ -608,7 +663,7 @@ export async function clickCard(c, name) {
 /** Click the search box. */
 export async function clickSearch(c) {
   const { box } = await shownPage(c);
-  const [n] = (await ask(c, "element.find", { selector: { within: box.handle, role: "textBox" } })).nodes;
+  const [n] = (await ask(c, "element.find", { selector: { within: await rootOfDialog(c, box), role: "textBox" } })).nodes;
   await clickAt(c, n.bounds.x + Math.min(50, n.bounds.w / 2), centre(n.bounds).y);
 }
 

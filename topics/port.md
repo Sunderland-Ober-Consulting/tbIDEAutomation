@@ -43,7 +43,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `bug_repro` | its `compile`, `build`, `run` and `test` reproducers; the lane, probe and cli ones do not go through `tbbuild` or `tbrun` |
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
-| `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
+| `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
 | lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and fifteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
@@ -58,7 +58,7 @@ saved settings for those.
 On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
 `answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 and 79.0 serve neither `element.*`, `input.*`, `menu.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
-those cases. 80.0 serves `element.*` but click, hover and scrollIntoView, so these still cannot run on it.
+those cases. tblaunch 81.0 serves `element.*` and `input.*`, with neither `menu.*` nor `editor.*`; the helpers have not run on it yet.
 The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
@@ -162,6 +162,21 @@ Project Settings before they are saved, whose row is still checked; and the clic
 taken for a box with one button (`alerts`), its text without the word `alert`. All of this has been seen on no IDE.
 
 **The damaged project of `projects-loss` never finishes loading**, so its IDE starts with no project and opens it with `project.open`.
+
+## The References page
+
+What tblaunch 81.0 gives of it, on BETA 1067, and what `openReferences` and `tickReference` of `lane/kit.mjs` rely on:
+
+- **A dialog's `handle` in `dialog.list` is no element's**: tblaunch numbers its dialogs apart, so the handle can name another element, such as a hidden menu. SPEC.md section 5.5 types it as an
+  element's `Handle`. `rootOfDialog` of `lane/kit.mjs` finds the element by its role `dialog` and its bounds, and every helper that looks inside a dialog goes through it.
+- **The tick box is a `panel` with no text and no state**, the first element of its row, 46 pixels wide. SPEC.md section 4 makes it a `checkBox` with `checked`, so
+  this is for tblaunch to add. A press on it ticks the package. The one `checkBox` of a row is another column's (ActiveX controls), far to the right, so `tickRow`
+  takes a check box to the left of the row's label alone, and the row's first element when there is none.
+- **The lists arrive one after another**, over 2 to 5 s: the box is up with nothing drawn, then come the project's own references, then the 4,000 elements of the COM
+  references, hidden. The page counts as loaded once it is drawn and has not changed for 2 s.
+- The list that is not chosen is in the tree, not `visible`.
+- **The references ticked and not applied yet have no counterpart.** `project.settings` gives them once applied, so the tests compare them there, by `id`: the first Apply
+  writes other names for the references that were there.
 
 ## What the other tests wait for
 

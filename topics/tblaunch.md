@@ -41,6 +41,10 @@ does not have. Its session was told on 2026-12-31, and that the tag is on `origi
 **Its contract 80** (tblaunch 80.0, installed, on the library's 0.50.0) adds to that. It serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
 with the project's settings open, 60 to 500 ms. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 
+**Its contract 81** (tblaunch 81.0, installed, on the library's 0.51.0) serves the rest of `element.*`, and `input.*`. It gives the tick box of a reference in Project Settings as a `panel` with no
+`checked`, where SPEC.md section 4 asks for a `checkBox`; and a dialog's `handle` names no element, or another one, where SPEC.md section 5.5 types it as an element's. The conformance suite checks
+neither ([port.md](port.md), "The References page"). Its session has not been told.
+
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
 documentation that are still to be ported need the user interface. What is known of it for the backend:

@@ -50,6 +50,50 @@ export const PAGE_EDITS = {
     ],
   ],
 
+  "test/addin/references.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    // the References page: what its rows and lists are read by, opening it, and a tick in it
+    [{ from: "// ---------------------------------------------------------------- the References page", until: 'scenario("P20: ' }, ""],
+    [
+      `    await openReferences(c);
+    await click(c, { css: "div", text: "Available Packages" });
+    const r = await tick(c, "WebView2 Package", { ticked: false, list: AVAILABLE });
+    assert.deepEqual(sorted(r.after), sorted([...r.before, "WebView2Package"]));
+    const applied = await apply();
+`,
+      `    const before = await port.references(c);
+    assert.ok(!before.includes(WEBVIEW2), "control: the package is referenced already");
+    await port.openReferences(c);
+    await click(c, { css: "div", text: "Available Packages" });
+    await port.tickReference(c, "WebView2 Package");
+    const applied = await apply();
+    // the page's unsaved copy has no counterpart: these are the references once applied
+    assert.deepEqual(sorted(await port.references(c)), sorted([...before, WEBVIEW2]));
+`,
+    ],
+    [
+      `    await openReferences(c);
+    const r = await tick(c, "WebView2Package", { ticked: true, list: INSTALLED });
+    assert.deepEqual(sorted(r.after), sorted(r.before.filter((s) => s !== "WebView2Package")));
+    const applied = await apply();
+`,
+      `    const before = await port.references(c);
+    assert.ok(before.includes(WEBVIEW2), "control: the package is not referenced");
+    await port.openReferences(c);
+    await port.tickReference(c, "WebView2Package");
+    const applied = await apply();
+    assert.deepEqual(sorted(await port.references(c)), sorted(before.filter((id) => id !== WEBVIEW2)));
+`,
+    ],
+    ["  // -------------------------------------------------------------- adding and removing a reference\n", `  // -------------------------------------------------------------- adding and removing a reference
+  // the id of WebView2 Package, which a project's settings name it by
+  const WEBVIEW2 = "{5D19653F-F49E-41F2-ABF8-16E473A89A7C}";
+`],
+    ['    await click(c, { css: "#SAVEBTN" });\n', '    await port.answer(c, "Apply Changes");\n'],
+    ["boxes.push(...(await messageBoxes(c)));", "boxes.push(...(await port.questions(c)));"],
+    ["!(await c.evaluate(`!!${CONFIG_JS}`))", "!(await port.settingsOpen(c))"],
+  ],
+
   "test/addin/reload.test.mjs": [
     after('import { scenario } from "./scenario.mjs";'),
     [{ from: "const IDE_STATE_JS = `", until: "const ideState = " }, ""],

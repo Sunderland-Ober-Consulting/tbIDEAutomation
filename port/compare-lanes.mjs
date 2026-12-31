@@ -77,8 +77,8 @@ function run({ name, file }, protocol) {
 const report = { cdpIde: IDE, protocolIde: values.exe, lanes: [] };
 let differ = 0;
 for (const l of lanes) {
-  const cdp = await run(l, false);
-  const pro = await run(l, true);
+  // each side has a work folder and a slot of its own, so the two run at once
+  const [cdp, pro] = await Promise.all([run(l, false), run(l, true)]);
   console.error(`${l.lane}: CDP ${cdp.code} in ${(cdp.ms / 1000).toFixed(0)} s, protocol ${pro.code} in ${(pro.ms / 1000).toFixed(0)} s`);
   const names = [...new Set([...cdp.cases.keys(), ...pro.cases.keys()])];
   if (!names.length) differ++;

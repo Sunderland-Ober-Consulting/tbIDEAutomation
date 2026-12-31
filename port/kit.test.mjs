@@ -177,8 +177,12 @@ test("a menu's item by the start of its text, and the check box of a row", async
   const c = fake({
     "menu.open": { items: [{ text: "", separator: true }, { text: "&Close Project" }] },
     "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "Import", text: "", buttons: [] }] },
-    "element.find": ({ selector }) => ({ nodes: selector.text ? [{ handle: 2 }] : [{ handle: 3, visible: true, bounds: R(0, 0, 16, 16) }, { handle: 4, visible: true, bounds: R(0, 20, 16, 16) }] }),
-    "element.scrollIntoView": { bounds: R(30, 20, 80, 16) },
+    "element.tree": {
+      nodes: [[3, "checkBox", "", R(0, 0, 16, 16)], [5, "label", "Other.twin", R(30, 0, 80, 16)], [4, "checkBox", "", R(0, 20, 16, 16)], [2, "label", "Startup.twin", R(30, 20, 80, 16)]].map(
+        ([handle, role, text, bounds]) => ({ handle, role, text, bounds, visible: true }),
+      ),
+      children: { 1: [3, 5, 4, 2] },
+    },
   });
   await kit.menu(c, "File", "Close Project");
   assert.deepEqual(c.asked.at(-1), ["menu.invoke", { path: ["File", "&Close Project"] }]);
@@ -238,12 +242,10 @@ test("alerts are answered one after the other, and a question is left", async ()
 
 test("Project Settings: the texts of a row, its tick box by a pattern, and whether Apply Changes can be pressed", async () => {
   const node = (handle, text, bounds) => ({ handle, role: "label", text, bounds, visible: true });
-  const nodes = [node(2, "[LINKED-PACKAGE] Data Source", R(40, 20, 200, 16)), node(3, "Other", R(40, 40, 200, 16)), node(4, "x", R(0, 20, 10, 16))];
+  const nodes = [node(3, "Other", R(40, 0, 200, 16)), node(4, "x", R(0, 20, 10, 16)), { ...node(5, "", R(20, 20, 16, 16)), role: "checkBox" }, node(2, "[LINKED-PACKAGE] Data Source", R(40, 20, 200, 16))];
   const c = fake({
     "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "P", text: "", buttons: [{ caption: "Apply Changes", enabled: false }] }] },
-    "element.tree": { nodes, children: { 1: [2, 3, 4] } },
-    "element.find": { nodes: [{ handle: 5, visible: true, bounds: R(20, 20, 16, 16) }] },
-    "element.scrollIntoView": { bounds: R(40, 20, 200, 16) },
+    "element.tree": { nodes, children: { 1: [3, 4, 5, 2] } },
   });
   assert.deepEqual(await kit.rowTexts(c, /Data Source/), ["x [LINKED-PACKAGE] Data Source"]);
   assert.equal(await kit.settingsOpen(c), true);
@@ -620,4 +622,43 @@ test("page: the Find / Replace panel's boxes by their labels, and Quick Find's b
   const none = { quickOpen: false, quickFocus: "elsewhere", search: null, replace: null };
   assert.deepEqual(await kit.findState(fake(answers(false, false))), { panelShown: false, panelFind: null, panelReplace: null, ...none, selections });
   assert.deepEqual((await kit.quickFind(fake(answers(true, true)))).replaceAll, { x: 25, y: 5 });
+});
+
+test("the References page: opened once its lists have loaded, a package ticked, and the references the settings hold", async () => {
+  // as tblaunch 81.0 gives them: the dialog's handle is another element's, the tick a panel with no state, and the
+  // check box that of the ActiveX controls
+  const node = (handle, role, text, bounds, visible = true) => ({ handle, role, text, bounds, visible });
+  const row = (h, y, name, symbol) => [
+    node(h, "panel", "", R(393, y, 46, 39)), node(h + 1, "button", "⠿", R(400, y + 2, 12, 35)), node(h + 2, "label", name, R(439, y, 500, 39)),
+    node(h + 3, "label", symbol, R(986, y + 10, 35, 17)), node(h + 4, "checkBox", "", R(2689, y + 11, 160, 15)),
+  ];
+  const tab = node(2, "button", "Available Packages", R(683, 232, 127, 32));
+  const loaded = [node(1, "dialog", "", R(200, 96, 1201, 837)), tab, ...row(10, 349, "OLE Automation", "stdole"), ...row(20, 388, "twinBASIC - WebView2 Package", "WebView2Package")];
+  let reads = 0;
+  const pages = [[{ ...tab, visible: false }], loaded.slice(0, 2), loaded];
+  const box = { handle: 8, kind: "dialog", title: "Project Settings", text: "", buttons: [{ caption: "Apply Changes" }], bounds: R(200.5, 96.5, 1201, 837) };
+  const dialog = (handle, bounds, visible = true) => node(handle, "dialog", "", bounds, visible);
+  const treeOf = (nodes) => ({ nodes, children: { 1: nodes.map((n) => n.handle).filter((h) => h !== 1) } });
+  const answers = {
+    "dialog.list": { dialogs: [box] },
+    "element.find": { nodes: [dialog(30, R(200, 96, 1201, 837), false), dialog(1, R(200, 96, 1201, 837)), dialog(31, R(650, 472, 301, 85))] },
+    "element.tree": ({ root }) => (root === 1 ? treeOf(pages[Math.min(reads++, 2)]) : { nodes: [node(8, "menu", "", R(0, 0, 1, 7), false)], children: {} }),
+    "project.settings": { settings: { "project.references": [{ id: "{A}", name: "OLE Automation" }, { id: "{B}", symbolId: "B" }] } },
+  };
+  const c = fake(answers);
+  await kit.openReferences(c, { quietMs: 150, timeout: 5000 });
+  assert.deepEqual(c.asked[0], ["command.execute", { id: "tbProject_ShowReferences" }]);
+  assert.ok(reads > 3, "it waited for the lists");
+  // by its symbol, which stands further right, and by its name
+  for (const name of ["WebView2Package", "WebView2 Package"]) {
+    await kit.tickReference(c, name, { quietMs: 0, timeout: 5000 });
+    assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 20 }]);
+  }
+  assert.deepEqual(await kit.references(c), ["{A}", "{B}"]);
+  const never = fake({ ...answers, "element.tree": treeOf(pages[0]) });
+  await assert.rejects(kit.openReferences(never, { quietMs: 0, timeout: 200 }), /never finished loading/);
+
+  const asked = { handle: 8, kind: "messageBox", title: "twinBASIC", text: "Save?", buttons: [{ caption: "OK" }] };
+  const progress = { handle: 7, kind: "progress", title: "Please wait...", text: "", buttons: [] };
+  assert.deepEqual(await kit.questions(fake({ "dialog.list": { dialogs: [box, progress, asked] } })), ["twinBASIC Save?"]);
 });
