@@ -269,6 +269,62 @@ test("the object view's rows, a tab's text and its bar, the submenu's ticks and 
   assert.deepEqual(await kit.focusedBox(c), { value: ">u", focused: true });
 });
 
+test("the compiler's badge and its tooltip, an item of a bar's menu, and the boxes with one button, left up", async () => {
+  const c = fake({
+    "compiler.get": { services: { text: "x", state: "unavailable", tooltip: "COMPILER: Disconnected\n  FS: Disconnected\n" } },
+    "menu.open": { items: [{ text: "", separator: true }, { text: "Compiler services &TRACE mode: Disabled" }] },
+    "dialog.list": { dialogs: [{ handle: 1, kind: "messageBox", text: "save  failed", buttons: [{ caption: "OK" }] }, native(2, "openProject").dialog] },
+  });
+  assert.deepEqual(await kit.services(c), { badge: "tB Services: UNAVAILABLE", tip: ["COMPILER: Disconnected", "FS: Disconnected"] });
+  assert.equal(await kit.menuText(c, "Help", /TRACE/), "Compiler services TRACE mode: Disabled");
+  assert.deepEqual(c.asked.at(-1), ["menu.close", {}]);
+  assert.equal(await kit.menuText(c, "Help", /None/), null);
+  assert.deepEqual(await kit.alertsShown(c), ["save failed"]);
+  assert.ok(!c.asked.some(([m]) => m === "dialog.answer"));
+});
+
+test("while a native box waits, the compiler's badge is the last event's", async () => {
+  const c = fake({ "dialog.list": { dialogs: [{ ...native(3, "messageBox").dialog, title: "shutdown", buttons: [{ caption: "OK" }] }] } });
+  await kit.guard(c);
+  c.raise("compiler.services", { state: "operational", text: "" });
+  c.raise("compiler.services", { state: "limited", text: "" });
+  assert.deepEqual(await kit.services(c), { badge: "tB Services: LIMITED", tip: [] });
+  assert.ok(!c.asked.some(([m]) => m === "compiler.get"));
+});
+
+test("whether a file open in a tab holds a text; a tab with no file is passed over", async () => {
+  const c = fake({ "editor.tabs": { tabs: [{ file: null }, { file: "/P/A.twin" }] }, "editor.text": { text: "' MARK" } });
+  assert.equal(await kit.editorHas(c, "MARK"), true);
+  assert.equal(await kit.editorHas(c, "OTHER"), false);
+});
+
+test("an add-in's designer: its tab, its file, what it draws, and the TOOLBOX's items", async () => {
+  const node = (handle, text, bounds, states = []) => ({ handle, text, bounds, states, visible: true });
+  const byHandle = { 1: node(1, "", R(0, 0, 800, 600), ["selected"]), 2: node(2, "", R(0, 0, 100, 20), ["selected"]), 3: node(3, "Change", R(10, 2, 50, 16)), 4: node(4, "", R(0, 20, 100, 20)) };
+  const tab = { name: "Sample.prb", file: "/P/Sample.prb", selected: true, bounds: R(0, 0, 100, 20), closeBounds: R(80, 5, 10, 10) };
+  const answers = {
+    "editor.tabs": { tabs: [tab] },
+    "editor.get": { kind: "designer" },
+    "designer.get": { kind: "custom", file: "/P/Sample.prb" },
+    "element.find": { nodes: [node(7, "", R(0, 0, 9, 9))] },
+    "element.tree": { nodes: [node(7, ""), node(8, "Designers probe: "), node(9, "Probe Default#1")], children: { 7: [8, 9] } },
+    "designer.toolbox": { tiles: [{ name: "Change", bounds: R(0, 0, 100, 20) }, { name: "Restore", bounds: R(0, 20, 100, 20) }] },
+    "element.hitTest": ({ y }) => ({ path: y < 20 ? [3, 2, 1] : [4, 1] }),
+    "element.describe": ({ handle }) => ({ node: byHandle[handle] }),
+  };
+  const c = fake(answers);
+  assert.deepEqual(await kit.tabNamed(c, "Sample.prb"), { x: 50, y: 10, close: { x: 85, y: 10 } });
+  assert.equal(await kit.tabNamed(c, "None"), null);
+  assert.deepEqual(await kit.selectedTab(c), { name: "/P/Sample.prb", type: "UIDesigner", uri: "/P/Sample.prb", body: "Designers probe: Probe Default#1" });
+  assert.deepEqual(await kit.toolbox(c), [{ caption: "Change", selected: true }, { caption: "Restore", selected: false }]);
+  assert.deepEqual(await kit.toolAt(c, "Restore"), { x: 50, y: 30 });
+  assert.equal(await kit.toolAt(c, "None"), null);
+  const unnamed = fake({ ...answers, "editor.tabs": { tabs: [{ ...tab, name: "(unnamed)", file: null }] }, "designer.get": { kind: "custom", file: null } });
+  assert.deepEqual(await kit.selectedTab(unnamed), { name: "(unnamed)", type: "UIDesigner", uri: "", body: "Designers probe: Probe Default#1" });
+  const code = await kit.selectedTab(fake({ ...answers, "editor.get": { kind: "code" } }));
+  assert.deepEqual([code.type, code.uri, code.body], ["TextEditor", null, null]);
+});
+
 test("what a test asks of the next IDE is taken once", () => {
   nextIde({ configure: { firstRun: true } });
   assert.deepEqual(takeNext(), { configure: { firstRun: true } });

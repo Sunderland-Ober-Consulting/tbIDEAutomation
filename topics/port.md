@@ -12,7 +12,7 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
 | `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each: `RULES` for every test, `EDITS` for one |
-| `lane/kit-edits.mjs`, `lane/kit.mjs`, `lane/next.mjs` | the edits of the three kits that lane tests share (`building-kit`, `projects-kit`, `starting-kit`) and of the tests over them; what stands for the kits' page code, imported as `port:kit.mjs`; and what a test asks of the next IDE its lane starts |
+| `lane/kit-edits.mjs`, `lane/kit.mjs`, `lane/next.mjs` | the edits of the four kits that lane tests share (`building-kit`, `projects-kit`, `starting-kit`, `troubleshooting-kit`) and of the tests over them; what stands for the kits' page code, imported as `port:kit.mjs`; and what a test asks of the next IDE its lane starts |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
@@ -35,7 +35,7 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and eleven over the shared kits: "What the kit tests wait for" |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and thirteen over the shared kits: "What the kit tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -103,8 +103,8 @@ no IDE over the protocol. `compiler.restart` puts the IDE right for the next run
 ## What the kit tests wait for
 
 `ide:starting`, `ide:building`, `ide:building-hklm`, `ide:building-llvm-box`, `ide:build-path-appdata`, `ide:projects-loss`,
-`ide:projects-import-crash`, `ide:projects-import-lf`, `ide:projects`, `ide:projects-linked` and `ide:linked-watch` (eleven lanes, `linked-watch-import` and so on) are written and
-have run on no IDE. The kits' edits also serve `troubleshooting` and `addin:designers`, whose own lines are not ported. `troubleshooting-missing` is about the files
+`ide:projects-import-crash`, `ide:projects-import-lf`, `ide:projects`, `ide:projects-linked`, `ide:linked-watch`, `ide:troubleshooting` and `addin:designers` (thirteen tests, `linked-watch-import` and so on) are written and
+have run on no IDE. `troubleshooting-missing` is about the files
 that twinBASIC.exe's own host misses, which another IDE's host does not have.
 
 | Test | Needs of an IDE |
@@ -117,6 +117,18 @@ that twinBASIC.exe's own host misses, which another IDE's host does not have.
 | `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `element.*` with the state `dropTarget` (1.7), `project.open` |
 | `starting` | `dialog.startPage` with `section` and `focused` (1.7), `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
 | `projects`, `projects-linked`, `linked-watch` | what `projects-loss` needs but `dropTarget`, which `projects` alone needs of them, and `editor.text`. `projects`: `explorer.setMode` and the object view's rows, `dialog.close`, `ide.internalError`. The other two: a row's `linked` and `missing` (1.8), an element of role `tooltip`, a submenu's `checked`, and the Hex Editor add-in loaded |
+| `troubleshooting` | `editor.*`, `input.*`, `menu.*`, `project.get` with `traceMode`, `compiler.setTarget` to `nocompile`, `debugger.get`, `element.*`; and a linked package read from the APPDATA of its environment |
+| `designers` | `explorer.*`, `menu.items`, `input.*`, `editor.*` with a tab's `closeBounds`, `element.*`, `designer.get` with kind `custom`, `designer.toolbox` with an add-in's items as its tiles |
+
+**What the edits of `troubleshooting` and `designers` take for granted**, read from SPEC.md and seen on no IDE:
+
+- an alert of the page's is a box with one button in `dialog.list`, up until it is answered;
+- the box titled `shutdown` that a missing linked package gives is a native `messageBox`. `compiler.get` waits while it is up, so the badge is then
+  that of the last `compiler.services`;
+- no error report is sent, and one that the IDE would send comes as `network.requested`;
+- an add-in's designer is an element of role `designer` whose descendants show its texts, `designer.get`'s `file` is `null` for one that
+  `Editors.Open` was given, and a tab's `dirty` is the mark it shows;
+- the selected item of the TOOLBOX has the state `selected`, on the element at the middle of its tile or on one that holds it and is no larger.
 
 **Whether a file is linked, and whether it is missing on disk**, is `linked` and `missing` of its row in `explorer.get` (`linkState` of `lane/kit.mjs`). The two icons
 of the row are not checked.
@@ -124,11 +136,16 @@ of the row are not checked.
 **The guard** that each kit puts in the page is `guard()` of `lane/kit.mjs`: the IDE's events, and an answer to each picker as it opens. A
 fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of them.
 
-**16 cases fail by design**, with `not ported to the protocol: ...`, and `KIT_LEFT` in `kit-edits.mjs` names their lines: the six of `building` on Package Publishing,
+**20 cases fail by design**, with `not ported to the protocol: ...`, and `KIT_LEFT` in `kit-edits.mjs` names their lines: the six of `building` on Package Publishing,
 which set the page's variables; the one of `building-llvm-box` that opens a second box from the page; and nine of `starting`: four on the marks in a search row, one that
-clicks the dialog's description line, and four on `--no-save-ide-settings`. The control beside those four, on the build target, means nothing in a run without that flag.
+clicks the dialog's description line, and four on `--no-save-ide-settings`. Two more are of `troubleshooting`: the restart with the
+page's DevTools open, and the IDE started with `--debug`. Two are of `designers`: what the page keeps of each registration, and the icons of the Project
+Explorer's rows. The control beside the four on `--no-save-ide-settings`, on the build target, means nothing in a run without that flag.
 
 **Two checks went with the page's own state**, the variables `g_UseLastMassagedSettings` and `g_IsLoadingVBP` of `starting`, whose effects its tests check beside them.
+
+**With `troubleshooting` and `designers`** went the title bar's tooltip, a tab's icon, and whether the page holds a file changed apart from its tab's mark. That last
+one is still seen, since closing the tab asks about the changes or does not.
 
 **Three more went with `projects`**: the HTML that Copy of a file puts on the clipboard, since the private clipboard holds text alone; the name that an imported type library has in
 Project Settings before they are saved, whose row is still checked; and the click on Toggle file view, for which `explorer.setMode` stands. An alert of the page's is

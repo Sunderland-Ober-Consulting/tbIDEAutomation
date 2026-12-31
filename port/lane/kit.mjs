@@ -44,7 +44,7 @@ async function until(work, ms) {
 
 const EVENTS = [
   "dialog.opened", "network.requested", "shell.requested", "ide.internalError", "ide.exitRequested", "notification.shown",
-  "registry.changed", "project.opening", "project.closed",
+  "registry.changed", "project.opening", "project.closed", "compiler.services",
 ];
 
 /** The page's name of a picker, as hostAppObject has it: OpenProject for openProject. */
@@ -235,6 +235,9 @@ export async function alerts(c) {
   return said;
 }
 
+/** The texts of the boxes with one button that are up now, which are left up. */
+export const alertsShown = async (c) => (await dialogs(c)).filter((d) => !isPicker(d) && d.buttons.length === 1).map((d) => flat(d.text));
+
 const LINK_TITLES = ["Store as Linked File", "Change Link"];
 /** The dialog that links a file, as projects-linked.test.mjs reads it; null when it is not up. */
 export async function linkDialog(c) {
@@ -279,6 +282,13 @@ export async function menu(c, root, item) {
 }
 // A menu item's text without its mnemonic marker (SPEC.md section 5.4).
 const plain = (text) => flat(text.replace(/&(&?)/g, "$1"));
+
+/** The text of the item of a bar's menu that `re` matches; null when none does. The menu is left closed. */
+export async function menuText(c, root, re) {
+  const { items } = await ask(c, "menu.open", { path: [root] });
+  await ask(c, "menu.close");
+  return items.map((i) => plain(i.text)).find((t) => re.test(t)) ?? null;
+}
 
 export async function clickText(c, text, { startsWith = false } = {}) {
   await ask(c, "element.click", { selector: startsWith ? { textStartsWith: text } : { text } });
@@ -411,6 +421,13 @@ export async function tabText(c, p) {
   const bars = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { textStartsWith: "File unavailable" }, all: true })).nodes);
   return { text: open ? (await ask(c, "editor.text", { file: p })).text : null, bar: bars.some((n) => n.visible) ? "flex" : "none" };
 }
+/** Whether the text of a file open in a tab holds `mark`. */
+export async function editorHas(c, mark) {
+  for (const { file } of (await ask(c, "editor.tabs")).tabs) {
+    if (file && (await ask(c, "editor.text", { file })).text.includes(mark)) return true;
+  }
+  return false;
+}
 export async function clip(c) {
   const { text } = await ask(c, "clipboard.get");
   return text === null ? [] : [`text/plain: ${text}`];
@@ -442,6 +459,71 @@ export async function drag(c, from, to) {
   } finally {
     await at("up", to, button);
   }
+}
+
+// ------------------------------------------------------------------ the compiler's status
+
+/**
+ * The status bar's compiler badge, and the lines of its tooltip. While a native box waits the IDE answers no
+ * compiler.get (SPEC.md section 5.5), so the badge is then the last event's, with no tooltip.
+ */
+export async function services(c) {
+  if ((await nativeBoxes(c)).length) {
+    const last = c.guard?.log.findLast((m) => m.event === "compiler.services");
+    return { badge: `tB Services: ${last?.params.state.toUpperCase() ?? "not told"}`, tip: [] };
+  }
+  const { state, tooltip: tip } = (await ask(c, "compiler.get")).services;
+  return { badge: `tB Services: ${state.toUpperCase()}`, tip: tip.split("\n").map((l) => l.trim()).filter(Boolean) };
+}
+
+// ------------------------------------------------------------------ an add-in's designers
+
+/** A tab by its name: where its middle and its close box are; null when there is none. */
+export async function tabNamed(c, name) {
+  const t = (await ask(c, "editor.tabs")).tabs.find((x) => x.name === name);
+  return t ? { ...centre(t.bounds), close: t.closeBounds && centre(t.closeBounds) } : null;
+}
+
+const EDITORS = { designer: "UIDesigner", code: "TextEditor" };
+/** The selected tab: its editor's type as the page names it, and a designer's file and what it draws. */
+export async function selectedTab(c) {
+  const t = (await ask(c, "editor.tabs")).tabs.find((x) => x.selected);
+  if (!t) return null;
+  const { kind } = await ask(c, "editor.get");
+  const designer = kind === "designer";
+  return {
+    name: t.file ?? t.name,
+    type: EDITORS[kind] ?? kind,
+    uri: designer ? ((await ask(c, "designer.get")).file ?? "") : null,
+    body: designer ? await designerText(c) : null,
+  };
+}
+async function designerText(c) {
+  const nodes = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "designer" }, all: true })).nodes);
+  const shown = nodes.find((n) => n.visible);
+  return shown ? flat((await elementsOf(c, shown.handle)).map((n) => n.text).join(" ")) : null;
+}
+
+/** The TOOLBOX's items, each with whether it is the selected one. */
+export async function toolbox(c) {
+  const out = [];
+  for (const { name, bounds } of (await ask(c, "designer.toolbox")).tiles) out.push({ caption: name, selected: !!bounds && (await selectedAt(c, bounds)) });
+  return out;
+}
+// Whether the element at the middle of `area`, or one that holds it and is no larger than `area`, is selected.
+async function selectedAt(c, area) {
+  const { path } = await ask(c, "element.hitTest", centre(area));
+  for (const handle of path) {
+    const { node } = await ask(c, "element.describe", { handle });
+    if (node.bounds.w > area.w + 1 || node.bounds.h > area.h + 1) return false;
+    if (node.states.includes("selected")) return true;
+  }
+  return false;
+}
+/** Where to press an item of the TOOLBOX; null when it shows none of that name. */
+export async function toolAt(c, name) {
+  const t = (await ask(c, "designer.toolbox")).tiles.find((x) => x.name === name);
+  return t?.bounds ? centre(t.bounds) : null;
 }
 
 // ------------------------------------------------------------------ the New / Open Project dialog

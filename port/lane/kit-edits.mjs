@@ -1,5 +1,5 @@
 // The edits (port/lane/edits.mjs says what one is) of the kits that lane tests share, building-kit.mjs,
-// projects-kit.mjs and starting-kit.mjs of test/ide, and of the tests over them. A kit's functions keep their
+// projects-kit.mjs, starting-kit.mjs and troubleshooting-kit.mjs of test/ide, and of the tests over them. A kit's functions keep their
 // names and answers; what they read and do is port/lane/kit.mjs.
 //
 // A fresh page of starting-kit.mjs is a new IDE here.
@@ -213,6 +213,61 @@ export const menu = (c, root, item) => port.menu(c, root, item);
 `,
     ],
     ["(await ev(READY_JS))", "(await port.openReady(c))"],
+  ],
+
+  "test/ide/troubleshooting-kit.mjs": [
+    after('import { diskText, J, startingKit } from "./starting-kit.mjs";'),
+    [{ from: "const SERVICES_JS = `", until: "/** The helpers of starting-kit.mjs and these" }, ""],
+    [{ from: "  const ev = (js, o) => k.c.evaluate(js, o);", until: "  // A WebView2 window whose title" }, ""],
+    ["ev(`monaco.editor.getModels().some((m) => m.getValue().includes(${J(mark)}))`)", "port.editorHas(k.c, mark)"],
+    [
+      { from: "    /** The next alert the page opens.", until: "    /** Run `fn` with the read-only flag" },
+      `    /** The next box with one button, which an alert is here: its text, once its button is pressed. */
+    async alert(timeout = 10 * 1000) {
+      const shown = await waitFor(k.c, async (c) => (await port.alertsShown(c)).length > 0, { timeout, interval: 100 });
+      assert.ok(shown, \`no alert: \${J(await k.box())}\`);
+      return port.alerts(k.c);
+    },
+`,
+    ],
+    ["services: () => ev(SERVICES_JS),", "services: () => port.services(k.c),"],
+    ['pid: () => ev("g_CurrentCompilerProcessId"),', 'pid: async () => (await k.c.ask("compiler.get")).pid,'],
+    ['running: () => ev("!!context.codeExecuting.value"),', 'running: async () => (await k.c.ask("debugger.get")).running,'],
+    // the answer can come after the box that says so, which is answered while the request runs
+    [
+      '      await ev(`buildConfigSelector.value = "nocompile"; buildConfigSelector.onchange(); 0`);\n',
+      `      const set = k.c.ask("compiler.setTarget", { target: "nocompile" });
+      set.catch(() => {});
+`,
+    ],
+    [
+      '      assert.equal(await ev("buildConfigSelector.value"), "nocompile");\n',
+      `      await set;
+      assert.equal((await k.c.ask("project.get")).target, "nocompile");
+`,
+    ],
+    [
+      '      await ev(`debugSocket.request("evaluate", { expression: ${J(name)}, context: "repl" }, () => {}); 0`);\n',
+      `      await k.c.ask("console.execute", { text: name });
+`,
+    ],
+    [
+      { from: "      await ev(\n        `(() => { customKeyboardShortcutGroups", until: "      await press();" },
+      `      await k.c.evaluate("DevTools opened, by a key bound in the page alone");
+`,
+    ],
+    [
+      "nativeBoxes: async () => boxesOn((await lane.leased()).desktop),",
+      'nativeBoxes: async () => (await port.nativeBoxes(k.c)).map((b) => ({ ...b, text: b.texts.join("\\n") })),',
+    ],
+    ["await postWindowMessage((await lane.leased()).desktop, box.buttons[0].hwnd, BM_CLICK, 0, 0);", 'await k.c.ask("dialog.answer", { handle: box.handle, button: box.buttons[0].text });'],
+    [
+      { from: "    startWith: (flags) => async () => {", until: "  });\n}" },
+      `    startWith: (flags) => async () => {
+      throw new Error(\`not ported to the protocol: an IDE started with \${flags.at(-1)}\`);
+    },
+`,
+    ],
   ],
 
   // ---------------------------------------------------------------- the building tests
@@ -448,6 +503,58 @@ export const menu = (c, root, item) => port.menu(c, root, item);
     ],
   ],
 
+  // ---------------------------------------------------------------- the troubleshooting test
+
+  "test/ide/troubleshooting.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    // an alert is a box here, which stays up until it is answered
+    [/k\.c\.dialogs\.splice\(0\)/g, "await port.alertsShown(k.c)"],
+    // the title bar's tooltip is the page's; the path is the project's, checked beside it
+    [/^ *assert\.equal\(s\.tip, .*\n/gm, ""],
+    [
+      { from: "    const readRows = () =>\n", until: "    const rows = await waitFor(" },
+      `    const readRows = async () => ((await port.settingsOpen(k.c)) ? [...new Set(await port.rowTexts(k.c, /DocProbe/))] : []);
+`,
+    ],
+    // an IDE of a tool's sends no error report, and records each request that it would make
+    [
+      { from: "  const out = { hosts: [], stopped: 0, on: false };", until: "  /** Run Sub Crash" },
+      `  let watched = 0;
+  const watchReports = async () => void (watched = k.c.ide.c.log.length);
+  const local = /^(https?|wss?):\\/\\/(localhost|127\\.0\\.0\\.1)[:/]|^(data|blob|devtools|file):/;
+  const traceItem = () => port.menuText(k.c, "Help", /TRACE/);
+`,
+    ],
+    [/k\.c\.evaluate\("g_TraceMode"\)/g, 'k.c.ask("project.get").then((p) => p.traceMode)'],
+    [
+      { from: '    const reports = await k.c.evaluate("window.__tbDefaults.reports");', until: "    // The crashes are asserted:" },
+      `    assert.ok(k.c.caps.has("network.requested"), "the IDE does not tell its requests");
+    const sent = k.c.ide.c.log.slice(watched).filter((m) => m.event === "network.requested" && !local.test(m.params.url));
+    t.diagnostic(\`requests since the first crash: \${sent.length}\`);
+    assert.deepEqual(sent.map((m) => new URL(m.params.url).host), []);
+`,
+    ],
+  ],
+
+  // ---------------------------------------------------------------- an add-in's designers
+
+  "test/addin/designers.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [{ from: "// The designers the page holds, in registration order.", until: 'scenario("The custom-designer API' }, ""],
+    ["c.evaluate(TAB_JS(name))", "port.tabNamed(c, name)"],
+    ["c.evaluate(SELECTED_JS)", "port.selectedTab(c)"],
+    ["c.evaluate(TOOLBOX_JS)", "port.toolbox(c)"],
+    ["c.evaluate(TOOL_AT_JS(caption))", "port.toolAt(c, caption)"],
+    ["c.evaluate(REGISTERED_JS)", 'c.evaluate("the designers registered, with their icons")'],
+    ["c.evaluate(TREE_ICON_JS(SRC(f)), { awaitPromise: true })", 'c.evaluate("the icon of a row")'],
+    // a tab's icon is the page's drawing
+    [/^ *assert\.equal\(\(await tab\("[^"]+"\)\)\.icon, .*\n/gm, ""],
+    // whether the page holds a file changed, beside the tab's mark: closing the tab asks about it, or does not
+    [/^ *isDirty: false,\n/gm, ""],
+    [/^ *assert\.equal\(\(await selected\(\)\)\.isDirty, (?:true|false)\);\n/gm, ""],
+    ["assert.equal(s.isDirty, true);", 'assert.equal(await dirtyDot("Sample.prb"), true);'],
+  ],
+
   // ---------------------------------------------------------------- the starting test
 
   "test/ide/starting.test.mjs": [
@@ -499,6 +606,22 @@ export const menu = (c, root, item) => port.menu(c, root, item);
 };
 
 export const KIT_LEFT = {
+  // the DevTools of the page, which only a page in a browser has
+  "test/ide/troubleshooting-kit.mjs": ['      await k.c.evaluate("DevTools opened, by a key bound in the page alone");'],
+  // the page's variable at the statement DevTools stops at; and an IDE started with --debug, whose compiler
+  // cannot be reached, with the page's function that starts one counted
+  "test/ide/troubleshooting.test.mjs": [
+    '      assert.equal(await k.c.evaluate("isRestarting"), false, "it has gone past the statement");',
+    "    await k.c.evaluate(",
+    '    const created = await k.c.evaluate("window.__created");',
+    '    assert.equal(await k.c.evaluate("autoRestartHistory.length"), 0);',
+    '    assert.notEqual(await k.c.evaluate("buildConfigSelector.value"), "nocompile");',
+  ],
+  // what the page keeps of each registration, and the icon it draws in a row
+  "test/addin/designers.test.mjs": [
+    '    assert.deepEqual(await c.evaluate("the designers registered, with their icons"), [',
+    '      icons[f] = await c.evaluate("the icon of a row");',
+  ],
   // each mark in a row's text is the page's drawing
   "test/ide/starting-kit.mjs": ['    searchRows: () => c.evaluate("the search\'s rows, with the marked words"),'],
   // Package Publishing: the publisher's name and password, set in the page's variables and read back from them,
