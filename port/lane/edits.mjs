@@ -8,12 +8,14 @@
 //
 // An edit is [what is there, what replaces it]. What is there is a text, or { from, until }: from the one text
 // up to the next of the other, which stays; or a RegExp, for every place it fits, at least one.
-// port/lane/kit-edits.mjs has those of the shared kits and of the tests that use them.
+// port/lane/kit-edits.mjs has those of the shared kits and of the tests that use them, and port/lane/page-edits.mjs
+// those of the tests that read a few things from the page by themselves.
 //
 // In a test, `c.ask(method, params)` is a request's result, or a throw that names the error, and
 // `c.command(id)` runs an IDE command once it is enabled (port/protocol-lane.mjs).
 
 import { KIT_EDITS, KIT_LEFT } from "./kit-edits.mjs";
+import { PAGE_EDITS, PAGE_LEFT } from "./page-edits.mjs";
 
 /** [what it is, pattern, replacement] */
 export const RULES = [
@@ -32,6 +34,7 @@ const ENTER = [
 
 export const EDITS = {
   ...KIT_EDITS,
+  ...PAGE_EDITS,
 
   "test/ide/restart-file-order.test.mjs": [
     [`await c.evaluate("buildConfigSelector.value")`, `(await c.request("project.get", {})).result.target`],
@@ -325,6 +328,7 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
+  ...PAGE_LEFT,
   "test/ide/breakpoints.test.mjs": [
     // two commands in one task of the page, so that the timer between them cannot fire
     "    await c.evaluate(`(() => {",

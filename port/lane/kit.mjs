@@ -12,7 +12,7 @@
 // 1.7's. Read from SPEC.md, and seen on no IDE: the window's title begins with the project's file name, as
 // the title drawn in the page does.
 
-import { answerMessageBox, ask, clickAt, notifications, pressKey } from "../protocol-operate.mjs";
+import { answerMessageBox, ask, clickAt, listViewItems, notifications, pressKey } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
 export { nextIde };
@@ -633,6 +633,130 @@ export async function switchProject(c, path) {
 export async function openWithin(c, path, ms) {
   const r = await c.request("project.open", { path, timeout: ms }, { timeout: ms + 5000 });
   return r.result ? "reported open" : `${r.error?.code}: ${r.error?.message}`;
+}
+
+// ------------------------------------------------------------------ the code editor's hover and lists
+
+/** The text of the hover the code editor shows, or null when it shows none. */
+export const hoverText = async (c) => (await ask(c, "editor.widgets")).hover?.text ?? null;
+
+/** Where a position in the code editor is drawn, as hover.mjs's pointOf gives it; null when it is not in view. */
+export async function pointOf(c, line, column) {
+  const { rect: r, visible } = await ask(c, "editor.positionRect", { line, column });
+  return visible ? { x: r.x + 2, y: r.y + r.h / 2, top: r.y, height: r.h } : null;
+}
+
+/** The rows of the completion list that is open, each with its kind and its type; [] when none is. */
+export const completionRows = async (c) =>
+  ((await ask(c, "editor.widgets")).completion?.rows ?? []).map(({ label, kind, detail }) => ({ name: label, kind, type: detail }));
+
+/** Runs an editor command by its own id: "ran", or "not found" when the editor has none of that id. */
+export async function editorCommand(c, id, ...args) {
+  try {
+    await ask(c, "editor.command", { id, args });
+    return "ran";
+  } catch (e) {
+    // SPEC.md section 5.8 names no error for it; these say something else than that
+    if (["unsupported", "timeout", "invalidParams", "busy", "dialogOpen"].includes(e.code) || e.code === undefined) throw e;
+    return "not found";
+  }
+}
+
+// ------------------------------------------------------------------ the compiler's language service
+
+// The tests give a place as LSP counts it, { line, character } from 0, and a file as a URI.
+const placeOf = (uri, { line, character }) => ({ file: uri.replace(/^twinbasic:/, ""), line: line + 1, column: character + 1 });
+
+/** What the compiler says of the name at a place, or null. */
+export const languageHover = async (c, uri, position) => (await ask(c, "language.hover", placeOf(uri, position))).markdown;
+
+/** The first place where the name at a place is declared, as LSP gives one; null when there is none. */
+export async function languageDefinition(c, uri, position) {
+  const [p] = (await ask(c, "language.definition", placeOf(uri, position))).places;
+  return p ? { uri: `twinbasic:${p.file}`, range: { start: { line: p.line - 1, character: p.column - 1 } } } : null;
+}
+
+/** The signatures of the call at a place: the label of each, which is all the protocol gives. */
+export const languageSignatures = async (c, uri, position) =>
+  (await ask(c, "language.signatureHelp", placeOf(uri, position))).signatures.map((label) => ({ label }));
+
+/** The address of the compiler's language connection, for a client of the test's own. */
+export async function languageUrl(c) {
+  const channel = (await ask(c, "test.compilerEndpoints")).channels.find((x) => x.name === "language");
+  if (channel?.key !== undefined) throw new Error("the language channel asks for a key, which the test's own client does not send");
+  return channel?.url;
+}
+
+// ------------------------------------------------------------------ export
+
+/**
+ * File > Export Project into `dir`, with the project's Export Verbose setting as given. An export that fails
+ * is `refused`, which the test reads from the console, as it reads the rest.
+ */
+export async function exportProject(c, dir, verbose) {
+  const { settings } = await ask(c, "project.settings");
+  if (!!settings["project.exportVerbose"] !== verbose) {
+    await ask(c, "project.setSettings", { settings: { ...settings, "project.exportVerbose": verbose } }, 60000);
+    if (!(await idle(c, ["io", "compiler"], { timeout: 60000 }))) throw new Error("the IDE was not at rest after Export Verbose was set");
+  }
+  await unless(["refused"], null, () => ask(c, "project.export", { dir }, 60000));
+}
+
+/** The texts drawn in the IDE's window that hold `part`. */
+export const drawnTexts = async (c, part) => (await ask(c, "element.tree")).nodes.filter((n) => n.visible && n.text.includes(part)).map((n) => n.text);
+
+// ------------------------------------------------------------------ what an add-in has put in the IDE
+
+const UNAVAILABLE = "(currently unavailable)";
+
+/**
+ * The add-ins' toolbar buttons and tool windows, as reload.test.mjs reads them from the page. A window's `body`
+ * and `empty` say whether the add-in's own elements show, and whether the IDE's text in their place does, by
+ * the page's CSS display.
+ */
+export async function addinState(c) {
+  const found = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "button" }, all: true })).nodes);
+  const buttons = found.flatMap((n) => {
+    const id = /^addin\/[^/]*\/(.+)$/.exec(n.id)?.[1];
+    return id ? [{ id: `addinButton-${id}`, title: n.name || n.text }] : [];
+  });
+  const windows = [];
+  for (const { id, title, root } of (await ask(c, "toolWindow.list")).windows) {
+    const said = (await elementsOf(c, root)).filter((n) => n.handle !== root && n.text.trim() && n.text.trim() !== title);
+    const empty = said.find((n) => n.text.trim() === UNAVAILABLE);
+    const own = said.filter((n) => n !== empty);
+    windows.push({
+      id,
+      title,
+      body: own.some((n) => n.visible) ? "block" : "none",
+      text: own.map((n) => n.text.trim()).join(""),
+      empty: empty?.visible ? "flex" : "none",
+      emptyText: empty?.text.trim() ?? "",
+    });
+  }
+  return { buttons, windows: windows.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0)) };
+}
+
+/** The check boxes of a tool window by the add-in's own ids, each checked or not. */
+export async function checkBoxes(c, toolWindow) {
+  const w = (await ask(c, "toolWindow.list")).windows.find((x) => x.id === toolWindow);
+  if (!w) throw new Error(`there is no tool window ${toolWindow}`);
+  const { nodes } = await ask(c, "element.find", { selector: { within: w.root, role: "checkBox" }, all: true });
+  return Object.fromEntries(nodes.map((n) => [n.id.slice(toolWindow.length + 1), !!n.properties.checked]));
+}
+
+/**
+ * Sample 15's results, one entry for each file, sorted by path; null when its list is not there. An item's text
+ * is the file's path, its count of matches, and each match's line with its [line,column] label.
+ */
+export async function searchResults(c, toolWindow) {
+  const items = await listViewItems(c, { toolWindow, css: "#resultsList" });
+  return items && items.map(({ text }) => searchResult(text)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+function searchResult(text) {
+  const m = /^\s*(.*?\.twin)\s*(\d+\+? match(?:es)?)(.*)$/s.exec(text);
+  if (!m) throw new Error(`not a file's results: ${JSON.stringify(text)}`);
+  return { path: m[1], count: m[2], matches: [...m[3].matchAll(/\s*(.*?)\s*(\[\d+,\d+\])/gs)].map(([, line, label]) => [line, label]) };
 }
 
 export { notifications, until };

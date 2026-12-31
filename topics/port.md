@@ -13,6 +13,7 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
 | `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each: `RULES` for every test, `EDITS` for one |
 | `lane/kit-edits.mjs`, `lane/kit.mjs`, `lane/next.mjs` | the edits of the four kits that lane tests share (`building-kit`, `projects-kit`, `starting-kit`, `troubleshooting-kit`) and of the tests over them; what stands for the kits' page code, imported as `port:kit.mjs`; and what a test asks of the next IDE its lane starts |
+| `lane/page-edits.mjs` | the edits of the tests that read a few things from the page by themselves, and of `test/addin/hover.mjs`, which four tests share. What stands for them is in `lane/kit.mjs` too |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
@@ -35,7 +36,7 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and thirteen over the shared kits: "What the kit tests wait for" |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and eight that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -153,8 +154,43 @@ taken for a box with one button (`alerts`), its text without the word `alert`. A
 
 **The damaged project of `projects-loss` never finishes loading**, so its IDE starts with no project and opens it with `project.open`.
 
+## What the other tests wait for
+
+Eight tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+
+| Test | Needs of an IDE |
+|---|---|
+| `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
+| `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
+| `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
+| `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
+| `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp`, `project.files` with the packages' sources |
+| `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
+| `addin:integration-toggle` | `editor.open`, `editor.command`, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
+| `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
+
+**What these edits take for granted**, read from SPEC.md and seen on no IDE:
+
+- a completion row's `kind` is `variable` and its `detail` the type, `""` where the list shows none;
+- `language.completion` with `lazy: true` gives each item the `detail` that the list asks for row by row;
+- `editor.command` of an id the editor does not have is an error, whose code SPEC.md does not name;
+- an export that fails is `refused`, and `project.setSettings` takes the settings whole;
+- an add-in's toolbar button has its caption as `name`;
+- a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
+
+**Two cases of `symbols` fail by design**, and `PAGE_LEFT` names their lines: `language.signatureHelp` gives a signature's label without its
+documentation, and `language.completion` does not say where an item is declared. `hover.mjs` keeps two lines for the page as well, for where a link is in
+a hover and in an add-in's widget: `widgets`, `integration` and `help` need them.
+
+**Checks that went with the page's own state**: the add-ins' shortcuts by name in `reload`, where the key is pressed beside each; the ids of the commands that
+the page keeps, in `integration-toggle`; and in `completion-row-zero` a row's lazy index and whether it was asked for, so the row is known as the one with no type.
+
+**Not ported, for want of something in the protocol**: `addin:console-colour`, which is about the colour a console line is drawn in (a `ConsoleLine` has a `kind`
+and no colour); and `addin:toolwindow-layouts`, which makes panel layouts in the page's variables (`layout.set` takes a saved one, and no request saves one).
+
 ## Differences that stay
 
+- **`ide:build-and-exit-silent`** has nothing to port. It runs twinBASIC.exe's own `--buildAndExit32`, with no IDE to operate.
 - **`ide:typing-after-open`** has nothing to port. It types within 700 ms of an open, while the page still puts the cursor back, and
   `editor.open` answers only once that has ended.
 - **The error panel's label `DESCRIPTION:`** is the page's drawing. `debugger.get` gives the header and the text, so `ide:debugger` checks those.

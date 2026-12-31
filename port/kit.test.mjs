@@ -346,3 +346,97 @@ test("a crash counts until a command clears the console, not when a program or t
   assert.equal(await read(crash, clear("command")), null);
   assert.deepEqual(await read(crash, clear("command"), crash), { n: 1, files: ["A.twin"] });
 });
+
+// ------------------------------------------------------------------ the tests that read a few things by themselves
+
+test("page: the hover, a place in the editor and the completion list's rows", async () => {
+  const rows = [{ label: "Alpha", kind: "variable", detail: "Long" }, { label: "Bravo", kind: "variable", detail: "" }];
+  const c = fake({
+    "editor.widgets": { hover: { text: "a constant", links: [], bounds: R(0, 0, 9, 9) }, completion: { rows, selected: 0, bounds: null }, addin: [] },
+    "editor.positionRect": ({ line }) => ({ rect: R(100, 40, 1, 18), visible: line === 4 }),
+  });
+  assert.equal(await kit.hoverText(c), "a constant");
+  assert.deepEqual(await kit.completionRows(c), [{ name: "Alpha", kind: "variable", type: "Long" }, { name: "Bravo", kind: "variable", type: "" }]);
+  assert.deepEqual(await kit.pointOf(c, 4, 18), { x: 102, y: 49, top: 40, height: 18 });
+  assert.equal(await kit.pointOf(c, 90, 1), null);
+  const none = fake({ "editor.widgets": { addin: [] } });
+  assert.equal(await kit.hoverText(none), null);
+  assert.deepEqual(await kit.completionRows(none), []);
+});
+
+test("page: an editor command that is gone is told apart from an IDE that runs none", async () => {
+  assert.equal(await kit.editorCommand(fake(), "a.b", "again"), "ran");
+  assert.equal(await kit.editorCommand(fake({ "editor.command": { code: "refused", message: "no such command" } }), "a.b"), "not found");
+  await assert.rejects(kit.editorCommand(fake({ "editor.command": { code: "unsupported", message: "x" } }), "a.b"), /unsupported/);
+});
+
+test("page: the language service is asked at a place counted from 1, and answers one counted from 0", async () => {
+  const c = fake({
+    "language.hover": { markdown: null },
+    "language.definition": { places: [{ file: "/P/Sources/A.twin", line: 8, column: 5 }] },
+    "language.signatureHelp": { signatures: ["Sub Add(x)"], active: 0, parameter: 0 },
+  });
+  const [uri, at] = ["twinbasic:/P/Sources/A.twin", { line: 0, character: 4 }];
+  assert.equal(await kit.languageHover(c, uri, at), null);
+  assert.deepEqual(c.asked.at(-1), ["language.hover", { file: "/P/Sources/A.twin", line: 1, column: 5 }]);
+  assert.deepEqual(await kit.languageDefinition(c, uri, at), { uri, range: { start: { line: 7, character: 4 } } });
+  assert.deepEqual(await kit.languageSignatures(c, uri, at), [{ label: "Sub Add(x)" }]);
+  assert.equal(await kit.languageDefinition(fake({ "language.definition": { places: [] } }), uri, at), null);
+});
+
+test("page: the language connection's address, and none to use when it asks for a key", async () => {
+  const of = (channel) => fake({ "test.compilerEndpoints": { channels: [{ name: "root", url: "ws://localhost:1/" }, channel] } });
+  assert.equal(await kit.languageUrl(of({ name: "language", url: "ws://localhost:2/x" })), "ws://localhost:2/x");
+  await assert.rejects(kit.languageUrl(of({ name: "language", url: "ws://localhost:2/x", key: "k" })), /asks for a key/);
+});
+
+test("page: an export sets Export Verbose only when it differs, and leaves one that fails to the console", async () => {
+  const answers = { "project.settings": { settings: { "project.name": "P" } }, "wait.idle": { idle: true } };
+  const c = fake(answers);
+  await kit.exportProject(c, "C:\\out", false);
+  assert.deepEqual(c.asked.map(([m]) => m), ["project.settings", "project.export"]);
+  await kit.exportProject(c, "C:\\out", true);
+  assert.deepEqual(c.asked.find(([m]) => m === "project.setSettings")[1], { settings: { "project.name": "P", "project.exportVerbose": true } });
+  await kit.exportProject(fake({ ...answers, "project.export": { code: "refused", message: "failed" } }), "C:\\out", false);
+  await assert.rejects(kit.exportProject(fake({ ...answers, "project.export": { code: "unsupported", message: "x" } }), "C:\\out", false), /unsupported/);
+});
+
+test("page: an add-in's buttons and windows, loaded and gone", async () => {
+  const node = (handle, text, visible) => ({ handle, text, visible, bounds: R(0, 0, 9, 9) });
+  const state = (loaded) =>
+    kit.addinState(
+      fake({
+        "element.find": loaded ? { nodes: [{ id: "toolbar.build", name: "Build" }, { id: "addin/ReloadProbe AddIn/ReloadProbe", name: "Reload probe A", text: "" }] } : { code: "noSuchElement", message: "none" },
+        "toolWindow.list": { windows: [{ id: "", title: "B", root: 1 }, { id: "W", title: "A", root: 1 }] },
+        "element.tree": { nodes: [node(1, "", true), node(2, "build A", loaded), node(3, "(currently unavailable)", !loaded)], children: { 1: [2, 3] } },
+      }),
+    );
+  const w = (id, title, body, empty) => ({ id, title, body, text: "build A", empty, emptyText: "(currently unavailable)" });
+  assert.deepEqual(await state(true), {
+    buttons: [{ id: "addinButton-ReloadProbe", title: "Reload probe A" }],
+    windows: [w("W", "A", "block", "none"), w("", "B", "block", "none")],
+  });
+  assert.deepEqual(await state(false), { buttons: [], windows: [w("W", "A", "none", "flex"), w("", "B", "none", "flex")] });
+});
+
+test("page: sample 15's options and results, whatever stands between the parts of an item's text", async () => {
+  const answers = (sep) => ({
+    "toolWindow.list": { windows: [{ id: "G", title: "GLOBAL SEARCH", root: 1 }] },
+    "element.find": ({ selector }) =>
+      selector.role === "checkBox" ? { nodes: [{ id: "G/matchCase", properties: { checked: true } }, { id: "G/words", properties: { checked: false } }] } : { nodes: [{ handle: 7 }] },
+    "element.items": {
+      items: [
+        { text: ["twinbasic:/P/Sources/B.twin", "1 match", "Debug.Print x(1, 2)", "[5,21]"].join(sep) },
+        { text: ["twinbasic:/P/Sources/A.twin", "2 matches", "' A needle.", "[2,25]", "needle = 1", "[4,9]"].join(sep) },
+      ],
+    },
+  });
+  for (const sep of ["", "\n", " "]) {
+    const c = fake(answers(sep));
+    assert.deepEqual(await kit.searchResults(c, "G"), [
+      { path: "twinbasic:/P/Sources/A.twin", count: "2 matches", matches: [["' A needle.", "[2,25]"], ["needle = 1", "[4,9]"]] },
+      { path: "twinbasic:/P/Sources/B.twin", count: "1 match", matches: [["Debug.Print x(1, 2)", "[5,21]"]] },
+    ]);
+    assert.deepEqual(await kit.checkBoxes(c, "G"), { matchCase: true, words: false });
+  }
+});

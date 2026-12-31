@@ -1,0 +1,177 @@
+// The edits (port/lane/edits.mjs says what one is) of lane tests that read a few things from the page by
+// themselves: the hover, the completion list, the language service, an export, and what an add-in has put in
+// the IDE. What stands for the page's code is in port/lane/kit.mjs.
+
+const KIT = 'import * as port from "port:kit.mjs";';
+const after = (line) => [line, `${line}\n${KIT}`];
+
+export const PAGE_EDITS = {
+  // hover.mjs is shared by integration-toggle, integration, widgets and help
+  "test/addin/hover.mjs": [
+    after('import { waitFor } from "../../scripts/lib/tb-operate.mjs";'),
+    [
+      { from: "export const pointOf = (c, line, column) =>", until: "/** The text of the hover Monaco shows" },
+      `export const pointOf = (c, line, column) => port.pointOf(c, Number(line), Number(column));
+
+`,
+    ],
+    [
+      { from: "export const hoverText = (c) =>", until: "/**\n * The centre of the link in the shown hover" },
+      `export const hoverText = (c) => port.hoverText(c);
+
+`,
+    ],
+  ],
+
+  "test/addin/integration-toggle.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "            const ran = await c.evaluate(", until: "            const id = (await lines(mark))" },
+      `            const ran = await port.editorCommand(c, commandId, "again");
+`,
+    ],
+    // the ids the page keeps have no counterpart: that the command is gone is what running it says
+    ["`${ran} [${ids}] ${id}`", "`${ran}: ${id}`"],
+    [
+      `"Error: command 'tbaddin.probeCmd.1' not found [tbaddin.probeCmd.1] one cmd True tbaddin.probeCmd.1 True"`,
+      `"not found: one cmd True tbaddin.probeCmd.1 True"`,
+    ],
+  ],
+
+  "test/addin/reload.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [{ from: "const IDE_STATE_JS = `", until: "const ideState = " }, ""],
+    ["c.evaluate(IDE_STATE_JS)", "port.addinState(c)"],
+    // the page's table of the add-ins' shortcuts: the key pressed beside each of these says the same
+    [/^ *assert\.deepEqual\(state\.shortcuts, .*\n/gm, ""],
+  ],
+
+  "test/addin/sample15.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "const results = (c) =>", until: "const matchCount = " },
+      `const results = (c) => port.searchResults(c, W);
+
+`,
+    ],
+    [
+      { from: "const options = (c) =>", until: 'scenario("Sample 15' },
+      `const options = (c) => port.checkBoxes(c, W);
+
+`,
+    ],
+  ],
+
+  "test/addin/symbols.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [{ from: "// One request over the compiler's language socket", until: "const doc = {" }, ""],
+    [
+      { from: "const hover = async (c, text, word) =>", until: "// P15: the names of Described.twin" },
+      `const hover = (c, text, word) => port.languageHover(c, doc.uri, at(text, word));
+const definition = (c, text, word) => port.languageDefinition(c, doc.uri, at(text, word));
+
+`,
+    ],
+    [
+      { from: "const hoverDescribed = async (c, text, word) =>", until: "// The heading a procedure's documentation" },
+      `const hoverDescribed = (c, text, word) =>
+  port.languageHover(c, "twinbasic:/SymbolsProbe/Sources/Described.twin", atDescribed(text, word));
+
+`,
+    ],
+    [
+      { from: "  const r = await c.evaluate(\n    `new Promise((resolve) => {\n    const node", until: "}\n\n// A package's own source" },
+      `  return port.languageSignatures(c, doc.uri, { line, character });
+`,
+    ],
+    ["await c.evaluate(`!!fs.tree.resolvePath(${JSON.stringify(d.uri)})`)", 'await port.exists(c, d.uri.replace("twinbasic:", ""))'],
+    // the protocol gives a signature's label, and neither its documentation nor a completion's declaration
+    ["assert.equal(declaredIn(s.doc), where,", 'assert.equal(declaredIn(await c.evaluate("a signature\'s documentation")), where,'],
+    [
+      { from: "    const r = await c.evaluate(\n      `new Promise((resolve) => {", until: '    assert.ok(r, "no Add among' },
+      `    const r = await c.evaluate("the file and line of the declaration of " + SOURCE[line].slice(0, character) + "Add");
+`,
+    ],
+  ],
+
+  "test/ide/export.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],
+    [
+      { from: "    const drawn = await c.evaluate(", until: '    assert.ok(drawn.length > 0, "the pane' },
+      `    const drawn = await port.drawnTexts(c, "DONE: ");
+`,
+    ],
+  ],
+
+  "test/ide/hover-description.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [
+      { from: "const POPUP_JS = `", until: 'scenario("the hover of a member' },
+      `const popupText = async (c) => (await port.hoverText(c))?.replace(/\\s+/g, " ").trim() ?? null;
+
+`,
+    ],
+    [
+      { from: "    const reply = await c.evaluate(", until: "  }\n\n  // Rests the pointer" },
+      `    return port.languageHover(c, URI, { line: line - 1, character: column - 1 });
+`,
+    ],
+    [
+      { from: "    const p = await c.evaluate(`(() => {", until: "    assert.ok(p, `line" },
+      `    await c.ask("editor.revealLine", { line, at: "center" });
+    const p = await port.pointOf(c, line, column);
+`,
+    ],
+    ["c.evaluate(POPUP_JS)", "popupText(c)"],
+  ],
+
+  // The lazy index of a row, and whether it was asked for and answered, are the page's own. The row that was
+  // never asked for is the one that shows no type.
+  "test/ide/completion-row-zero.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    ['const LIST = "debugConsoleEntryIntellisenseList";\n', ""],
+    [{ from: "// Each row: its name, its lazy index", until: 'scenario("the completion list' }, ""],
+    ["const zero = () => rows.find((r) => r.i === 0);", "const untyped = () => rows.filter((r) => NAMES.includes(r.name) && !r.type);"],
+    [/c\.evaluate\(ROWS_JS\)/g, "port.completionRows(c)"],
+    [
+      { from: "        const others = rows.filter(", until: "      },\n      { timeout: 30" },
+      `        return rows.filter((r) => NAMES.includes(r.name) && r.type).length >= NAMES.length - 1;
+`,
+    ],
+    ["rows.filter((x) => NAMES.includes(x.name) && x.i !== 0)", "rows.filter((x) => NAMES.includes(x.name) && x !== untyped()[0])"],
+    ["      assert.match(await c.evaluate(drawn(r.name)), /variable ?Long$/);\n", '      assert.equal(r.kind, "variable", r.name);\n'],
+    [
+      { from: "    assert.ok(zero(), `no row has index 0", until: "  });\n\n  test(\"control: asked for that row" },
+      `    assert.equal(untyped().length, 1, \`not one row without a type: \${JSON.stringify(rows)}\`);
+    assert.equal(untyped()[0].kind, "variable");
+`,
+    ],
+    [
+      { from: "    const x = rows.indexOf(zero());", until: "  });\n});" },
+      `    const { name } = untyped()[0];
+    const { items } = await c.ask("language.completion", { file: FILE, line: LINE, column: "        Things.".length + 1, lazy: true });
+    const own = items.filter((i) => i.label === name);
+    assert.equal(own.length, 1);
+    assert.equal(own[0].detail, "Long");
+`,
+    ],
+  ],
+
+  "test/ide/completion-before-edit.test.mjs": [
+    after('import { connect, frame } from "./compiler-client.mjs";'),
+    ['c.evaluate("lspSocket.webSocket?.url")', "port.languageUrl(c)"],
+    ['await c.evaluate("editor.getModel().getValue()")', '(await c.ask("editor.text", { file: FILE })).text'],
+  ],
+};
+
+/** The lines for the page that stay, as LEFT of edits.mjs has them. */
+export const PAGE_LEFT = {
+  // an add-in's widgets with where a link in one is, and where a link in the hover is: the protocol gives a
+  // hover's links as texts, and has no role for a link
+  "test/addin/hover.mjs": ["  c.evaluate(`(() => {", "  c.evaluate(`(() => {"],
+  "test/addin/symbols.test.mjs": [
+    '      assert.equal(declaredIn(await c.evaluate("a signature\'s documentation")), where, `after ${JSON.stringify(after)}: ${JSON.stringify(s.doc)}`);',
+    '    const r = await c.evaluate("the file and line of the declaration of " + SOURCE[line].slice(0, character) + "Add");',
+  ],
+};
