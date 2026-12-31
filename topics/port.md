@@ -58,7 +58,7 @@ saved settings for those.
 On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
 `answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 and 79.0 serve neither `element.*`, `input.*`, `menu.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
-those cases. tblaunch 81.0 serves `element.*` and `input.*`, with neither `menu.*` nor `editor.*`; the helpers have not run on it yet.
+those cases. tblaunch 82.0 serves `element.*` and `input.*`, with neither `menu.*` nor `editor.*`; the helpers have not run on it yet.
 The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
@@ -165,12 +165,10 @@ taken for a box with one button (`alerts`), its text without the word `alert`. A
 
 ## The References page
 
-What tblaunch 81.0 gives of it, on BETA 1067, and what `openReferences` and `tickReference` of `lane/kit.mjs` rely on:
+What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tickReference` of `lane/kit.mjs` rely on:
 
-- **A dialog's `handle` in `dialog.list` is no element's**: tblaunch numbers its dialogs apart, so the handle can name another element, such as a hidden menu. SPEC.md section 5.5 types it as an
-  element's `Handle`. `rootOfDialog` of `lane/kit.mjs` finds the element by its role `dialog` and its bounds, and every helper that looks inside a dialog goes through it.
-- **The tick box is a `panel` with no text and no state**, the first element of its row, 46 pixels wide. SPEC.md section 4 makes it a `checkBox` with `checked`, so
-  this is for tblaunch to add. A press on it ticks the package. The one `checkBox` of a row is another column's (ActiveX controls), far to the right, so `tickRow`
+- **A dialog's `handle` in `dialog.list` was no element's**, and could name another one, such as a hidden menu. From 82.0 it is its element's, as SPEC.md section 5.5 says. `rootOfDialog` of `lane/kit.mjs` finds the element by its role `dialog` and its bounds, and every helper that looks inside a dialog goes through it.
+- **The tick box was a `panel` with no text and no state**, the first element of its row, 46 pixels wide. From 82.0 it is a `checkBox` with `checked`, as SPEC.md section 4 says. A press on it ticks the package. The one `checkBox` of a row is another column's (ActiveX controls), far to the right, so `tickRow`
   takes a check box to the left of the row's label alone, and the row's first element when there is none.
 - **The lists arrive one after another**, over 2 to 5 s: the box is up with nothing drawn, then come the project's own references, then the 4,000 elements of the COM
   references, hidden. The page counts as loaded once it is drawn and has not changed for 2 s.

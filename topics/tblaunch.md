@@ -41,9 +41,9 @@ does not have. Its session was told on 2026-12-31, and that the tag is on `origi
 **Its contract 80** (tblaunch 80.0, installed, on the library's 0.50.0) adds to that. It serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
 with the project's settings open, 60 to 500 ms. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 
-**Its contract 81** (tblaunch 81.0, installed, on the library's 0.51.0) serves the rest of `element.*`, and `input.*`. It gives the tick box of a reference in Project Settings as a `panel` with no
-`checked`, where SPEC.md section 4 asks for a `checkBox`; and a dialog's `handle` names no element, or another one, where SPEC.md section 5.5 types it as an element's. The conformance suite checks
-the handle from 0.53.0 on (`modal.test.mjs`), not the tick ([port.md](port.md), "The References page"). Its session was sent word of both on 2026-12-31.
+**Its contract 81** (tblaunch 81.0, on the library's 0.51.0) serves the rest of `element.*`, and `input.*`. **Its contract 82** (tblaunch 82.0, installed,
+on 0.52.0) mends two faults of 81.0 that `addin:references` met: a dialog's `handle` is its element's, and the tick box of a reference is a `checkBox` with `checked`.
+The suite of 0.53.0 passes on it: 157 cases, 83 pass, 74 are skipped, none fails (tbLauncher-10's run, 2026-12-31).
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
