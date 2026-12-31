@@ -47,7 +47,7 @@ saved settings for those.
 ## What the helpers ask of an IDE
 
 On tblaunch 78.0 these run (`operate-*` of `jobs/port-tblaunch.job.json`): `click` on the toolbar's Build, Clean and Restart buttons, `messageBoxes`,
-`answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0 serves neither `element.*`, `input.*`, `menu.*` nor
+`answerMessageBox` and `notifications`. The rest run against the stand-in alone: 78.0, and 79.0 after it, serves neither `element.*`, `input.*`, `menu.*` nor
 `editor.*`, and a helper then throws the IDE's `unsupported`. The stand-in has no Clean, Restart or About command and loads no add-in, so it skips
 those cases. The notification comes from `port/addin/NotifyAddin`, which the job builds. Before a test runs over the helpers on a real IDE, that IDE has to give:
 
@@ -69,8 +69,8 @@ four tests that click them (`packages`, `samples`, `vb6-import`, `references`) n
 
 ## What the six debugger tests wait for
 
-`ide:assert`, `ide:debugger`, `ide:break-into`, `ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. Beyond what
-tblaunch 77.0 serves, each needs `command.*` and `debugger.get`, and:
+`ide:assert`, `ide:debugger`, `ide:break-into`, `ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. **`ide:assert` can run
+now**: tblaunch 79.0 serves all it needs. Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
 
 | Test | Also needs |
 |---|---|
