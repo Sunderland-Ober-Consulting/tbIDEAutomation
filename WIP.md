@@ -353,6 +353,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   own `tools/repack.py`, so a tag whose commit has none (every tag up to `0.33.0`) is not
   released by its push. A tag whose push started no run is released by hand:
   `gh workflow run release -f tag=<tag>`, or Actions > release > Run workflow.
+- **A tag's message is Markdown on the release's page**: put a name such as `addin//<id>` in backticks, or the page can hide `<id>`.
+- **After the push, look at the run** (`gh run list --workflow release`), before another session is told of the tag. One that failed on
+  GitHub's side, such as an HTTP 500, is run again by the owner: `gh run rerun <run>`.
 
 ## Stages
 
