@@ -736,3 +736,38 @@ test("page: an alert is told once, answered when it is still up, and a clear poi
   assert.deepEqual(await point(700), { x: 690, y: 310 });
   assert.equal(await point(0), null);
 });
+
+test("page: the console's input: the focus, the list, a key waited for until the compiler has answered it, and emptying it", async () => {
+  // the box of the console is the lowest in its pane; `late` is a request that no answer ever comes for
+  const it = { text: "", focused: false, pending: 1, asked: 0 };
+  const box = (handle, y, more = {}) => ({ handle, visible: true, bounds: R(10, y, 200, 16), focused: false, ...more });
+  const c = fake({
+    "layout.get": { panels: [{ title: "PROBLEMS", bounds: R(0, 0, 400, 100) }, { title: "DEBUG CONSOLE", bounds: R(0, 100, 400, 200) }] },
+    "element.find": () => ({ nodes: [box(2, 20), box(3, 110), box(4, 280, { focused: it.focused })] }),
+    "element.click": ({ handle }) => void (it.focused = handle === 4),
+    "editor.get": () => ({ focused: !it.focused }),
+    "console.input": () => ({ text: it.text, completion: it.text ? { rows: ["total"], selected: 0 } : null }),
+    "input.text": ({ text }) => {
+      it.text += text;
+      it.pending = 2;
+    },
+    "input.key": ({ key }) => {
+      if (key === "Delete") it.text = "";
+    },
+    // answered at the third look
+    "language.pending": () => {
+      if (it.pending > 1 && ++it.asked === 3) it.pending = 1;
+      return { count: it.pending };
+    },
+  });
+  assert.equal((await kit.consoleInput(c)).focused, false);
+  assert.equal(await kit.focusConsole(c, { timeout: 500 }), true);
+  assert.deepEqual(await kit.consoleInput(c), { text: "", names: null, focused: true });
+  assert.equal(await kit.typeInConsole(c, "t", { timeout: 1000 }), true);
+  assert.equal(it.asked, 3, "it did not wait for the answer");
+  assert.deepEqual(await kit.consoleInput(c), { text: "t", names: ["total"], focused: true });
+  await kit.emptyConsole(c, { timeout: 500 });
+  assert.equal(it.text, "");
+  it.asked = 10; // no answer comes from here on
+  assert.equal(await kit.typeInConsole(c, "t", { timeout: 200 }), false);
+});

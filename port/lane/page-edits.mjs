@@ -357,6 +357,41 @@ async function standIn(c, method, value) {
     ],
   ],
 
+  "test/ide/console-space.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "const STATE_JS = ", until: "const sleep = " }, ""],
+    [
+      `    await c.evaluate("debugConsoleEntry.focus()");
+    assert.ok(
+      await waitFor(c, () => c.evaluate("!context.focusedTextEditorInput.value")),
+      "the code editor kept the focus",
+    );
+`,
+      `    assert.ok(await port.focusConsole(c), "the code editor kept the focus");
+`,
+    ],
+    // the requests that wait for an answer are counted, where the page numbers the console's own
+    [
+      `await c.evaluate(FOCUSED_JS), "the console's input does not have the focus");
+    await pressKey(c, "Escape");
+    await c.evaluate(\`debugConsoleEntry.value = ""\`);
+`,
+      `(await port.consoleInput(c)).focused, "the console's input does not have the focus");
+    await port.emptyConsole(c);
+`,
+    ],
+    [
+      { from: '        const asked = await c.evaluate("debugConsoleIntellisenseRequestId");', until: "      }\n    }\n    const { focused, value }" },
+      `        assert.ok(await port.typeInConsole(c, ch), \`the console had no answer for \${JSON.stringify(ch)} in \${JSON.stringify(keys.join(""))}\`);
+`,
+    ],
+    ["const { focused, value } = await c.evaluate(`({ focused: ${FOCUSED_JS}, value: debugConsoleEntry.value })`);", "const { focused, text: value } = await port.consoleInput(c);"],
+    ['await c.evaluate(`liveIDEOptions.intellisenseMode = "MODERN"; changedIdeOptions();`);', 'await c.ask("options.set", { values: { intellisenseMode: "MODERN" } });'],
+    ['await c.evaluate(`liveIDEOptions["intellisenseMode"]`)', '(await c.ask("options.get")).options.find((o) => o.name === "intellisenseMode").value'],
+    ["await c.evaluate(STATE_JS);\n        return s.paused && s.line === BREAK;", 'await c.ask("debugger.get");\n        return s.paused && s.place?.line === BREAK;'],
+    ['!(await c.evaluate("context.codeExecuting.value"))', '!(await c.ask("debugger.get")).running'],
+  ],
+
   "test/ide/quick-find-keys.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],

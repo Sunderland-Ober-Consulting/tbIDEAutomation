@@ -12,7 +12,7 @@
 // 1.7's. Read from SPEC.md, and seen on no IDE: the window's title begins with the project's file name, as
 // the title drawn in the page does.
 
-import { answerMessageBox, ask, clickAt, command, listViewItems, notifications, pressKey } from "../protocol-operate.mjs";
+import { answerMessageBox, ask, clickAt, command, listViewItems, notifications, pressKey, typeText } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
 export { nextIde };
@@ -963,6 +963,62 @@ export async function exportProject(c, dir, verbose) {
 /** The texts drawn in the IDE's window that hold `part`. */
 export const drawnTexts = async (c, part) => (await ask(c, "element.tree")).nodes.filter((n) => n.visible && n.text.includes(part)).map((n) => n.text);
 
+// ------------------------------------------------------------------ the console's input
+
+const consolePane = async (c) => {
+  const pane = (await ask(c, "layout.get")).panels.find((p) => /^debug console/i.test(p.title.trim()));
+  if (!pane) throw new Error("the IDE has no DEBUG CONSOLE pane");
+  return pane;
+};
+// The element of the console's input: the lowest text box in its pane.
+async function consoleBox(c) {
+  const { bounds } = await consolePane(c);
+  const all = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "textBox" }, all: true })).nodes);
+  const [box] = all.filter((n) => n.visible && holds(bounds, centre(n.bounds))).sort((a, b) => b.bounds.y - a.bounds.y);
+  if (!box) throw new Error("the DEBUG CONSOLE shows no input");
+  return box;
+}
+/** The console's input: what it holds, the names its list offers, null when no list is open, and whether it has the focus. */
+export async function consoleInput(c) {
+  const { text, completion } = await ask(c, "console.input");
+  return { text, names: completion?.rows ?? null, focused: (await consoleBox(c)).focused };
+}
+/** Moves the focus to the console's input; false when it has not taken it, or the code editor has kept it. */
+export async function focusConsole(c, { timeout = 5000 } = {}) {
+  await ask(c, "element.click", { handle: (await consoleBox(c)).handle });
+  return until(async () => (await consoleBox(c)).focused && !(await ask(c, "editor.get")).focused, timeout);
+}
+/**
+ * Waits until every request to the compiler made since `count` were waiting has its answer; false when one has none.
+ * A key's request can come just after the key, hence the pause; one from before may never be answered.
+ */
+async function languageAnswered(c, count, timeout) {
+  await sleep(50);
+  const answered = await until(async () => (await ask(c, "language.pending")).count <= count, timeout);
+  await sleep(50);
+  return answered;
+}
+const languageCount = async (c) => (await ask(c, "language.pending")).count;
+/** Empties the console's input by its keys, and closes the list. */
+export async function emptyConsole(c, { timeout = 5000 } = {}) {
+  await pressKey(c, "Escape");
+  if ((await ask(c, "console.input")).text === "") return;
+  const count = await languageCount(c);
+  await pressKey(c, "End");
+  await pressKey(c, "Home", { shift: true });
+  await pressKey(c, "Delete");
+  await languageAnswered(c, count, timeout);
+  await pressKey(c, "Escape");
+  const { text } = await ask(c, "console.input");
+  if (text !== "") throw new Error(`the console's input was not emptied: ${JSON.stringify(text)}`);
+}
+/** Types one character into the console, and waits for the compiler's answer when the key asked for the list; false when none came. */
+export async function typeInConsole(c, ch, { timeout = 5000 } = {}) {
+  const count = await languageCount(c);
+  await typeText(c, ch);
+  return languageAnswered(c, count, timeout);
+}
+
 // ------------------------------------------------------------------ the console's colours
 
 /**
@@ -970,8 +1026,7 @@ export const drawnTexts = async (c, part) => (await ask(c, "element.tree")).node
  * and whether its text was read as HTML. The pane draws the lines in view alone, so it is floated, large, first.
  */
 export async function consoleColours(c, prefix) {
-  const pane = (await ask(c, "layout.get")).panels.find((p) => /^debug console/i.test(p.title.trim()));
-  if (!pane) throw new Error("the IDE has no DEBUG CONSOLE pane");
+  const pane = await consolePane(c);
   if (pane.docked || !pane.shown) await ask(c, "layout.float", { panel: pane.id, rect: { x: 100, y: 100, w: 1000, h: 700 } });
   const { runs } = await ask(c, "capture.text", { target: { window: true } });
   const rows = {};
