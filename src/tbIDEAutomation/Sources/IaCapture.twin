@@ -19,7 +19,7 @@
 ' A backend that implements IaCaptureModel has the server serve capture.raster and
 ' capture.text. It lists capture.vector and capture.window in Capabilities for those two, which
 ' are both methods and feature tokens, and capture.alpha when it draws on a transparent
-' background. A handle in a target, keep or exclude needs the element tree (IaElementTree);
+' background. A handle in a target, keep or exclude needs the element tree (IaElement.twin);
 ' without it, such a request is refused unsupported.
 '
 ' Substitutions and forbidden. The backend gives each text run it draws for a capture through
@@ -298,6 +298,8 @@ End Class
 ' The capture requests.
 [COMCreatable(False)]
 Class IaCaptures
+    Implements IaReadingOwner
+
     ' The most pixels a side of a picture may have.
     Private Const MAX_SIDE As Long = 16384
     ' What two numbers may differ by and count equal: a snap's rounding, an SVG's size.
@@ -305,19 +307,22 @@ Class IaCaptures
 
     Private mModel As IaCaptureModel
     Private mBackend As IaIdeBackend
+    Private mTrees As IaTrees
+    ' The tree that answers at once; for one that is read, the reading of the request being begun.
     Private mTree As IaElementTree
     Private mServer As IaServer
     Private mVector As Boolean
     Private mWindow As Boolean
     Private mAlpha As Boolean
 
-    ' tree is Nothing when the backend has none. vector, window and alpha say whether the backend
+    ' trees is Nothing when the backend has none. vector, window and alpha say whether the backend
     ' lists capture.vector, capture.window and capture.alpha.
-    Friend Sub Init(ByVal model As IaCaptureModel, ByVal backend As IaIdeBackend, ByVal tree As IaElementTree, _
+    Friend Sub Init(ByVal model As IaCaptureModel, ByVal backend As IaIdeBackend, ByVal trees As IaTrees, _
             ByVal server As IaServer, ByVal vector As Boolean, ByVal window As Boolean, ByVal alpha As Boolean)
         Set mModel = model
         Set mBackend = backend
-        Set mTree = tree
+        Set mTrees = trees
+        If Not trees Is Nothing Then Set mTree = trees.Tree
         Set mServer = server
         mVector = vector
         mWindow = window
@@ -340,6 +345,47 @@ Class IaCaptures
     End Function
 
     Friend Sub Begin(ByVal c As IaCall)
+        If Not mTrees Is Nothing Then
+            If Not mTrees.Live And NamesElements(c) Then
+                Dim r As New IaTreeReading
+                Set r.ForCall = c
+                mTrees.Read r, Me
+                Exit Sub
+            End If
+        End If
+        Start c
+    End Sub
+
+    ' Whether the request names an element, so that the tree must be read first.
+    Private Function NamesElements(ByVal c As IaCall) As Boolean
+        If c.Method = "capture.window" Then Return False
+        If c.Params.Has("keep") Or c.Params.Has("exclude") Then Return True
+        Dim t As IaValue = c.Params.Member("target")
+        If t Is Nothing Then Return False
+        If t.Kind <> iaObject Then Return False
+        Return t.Has("handle")
+    End Function
+
+    Private Sub IaReadingOwner_ReadingEnded(ByVal r As IaTreeReading)
+        Dim c As IaCall = r.ForCall
+        If c.Finished Then Exit Sub
+        If r.Failed Then
+            c.Fail IaWire.ErrRefused, "the IDE failed: " & r.Message
+            Exit Sub
+        End If
+        On Error GoTo Failed
+        Set mTree = r.Tree
+        Start c
+        Set mTree = Nothing
+        Exit Sub
+    Failed:
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        Set mTree = Nothing
+        If Not c.Finished Then c.Fail IaWire.ErrRefused, "the IDE failed: " & message
+    End Sub
+
+    Private Sub Start(ByVal c As IaCall)
         Dim job As New IaCaptureJob
         Dim p As IaValue = c.Params
         If c.Method = "capture.window" Then

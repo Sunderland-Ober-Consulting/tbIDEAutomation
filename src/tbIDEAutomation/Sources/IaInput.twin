@@ -14,6 +14,10 @@
 ' thread. A down step's Done names the element the framework's hit test gave the press, when the
 ' backend knows it; otherwise the library hit-tests the point itself before the press.
 '
+' Over a tree that is read when asked (IaElementSource), an aim is two readings: the first finds
+' the target, and the second has the hit test at the target's centre, and shows whether the target
+' is still there. A press with no aim is read for once before it, for what is under it.
+'
 ' Modifiers (SPEC.md section 5.3): every pointer and key step carries the modifier bits held. A
 ' request of one event (input.pointer move, down, up and wheel) sends only that event, with the
 ' bits. A request of several (input.pointer click and doubleClick, input.drag, input.key,
@@ -35,7 +39,8 @@ Class IaInputStep
     Public Button As String
     ' pointer down and up: 1 for a single press, 2 for the second of a double click.
     Public ClickCount As Long
-    ' pointer wheel: the scroll, in pixels.
+    ' pointer wheel: the event's own values, as the request gave them (positive: right and down).
+    ' How far a control scrolls for them is the control's own matter.
     Public DeltaX As Double
     Public DeltaY As Double
     ' key: as a US keyboard names it ("a" and "KeyA", "Enter" and "Enter"), and the virtual key.
@@ -233,10 +238,31 @@ End Module
 ' The input requests, one at a time (they are actions, which the server runs one at a time).
 [COMCreatable(False)]
 Class IaInput
+    Implements IaReadingOwner
+
+    ' How long the aim waits between two tries: over a tree that answers at once; and over one that
+    ' is read, at least, or twice the last reading's time.
+    Private Const TRY_MS As Double = 20
+    Private Const READ_TRY_MS As Double = 50
+
     Private mSink As IaInputSink
+    Private mTrees As IaTrees
+    ' The tree that answers at once; for one that is read, the running request's last reading.
     Private mTree As IaElementTree
+    ' The searches over mTree, and those over whatever tree a reading gives.
     Private mElements As IaElements
+    Private mDomain As IaElements
     Private mClock As IaClock
+
+    ' The reading under way, what it is for, when it began, and how long the next try waits.
+    Private mReading As IaTreeReading
+    Private mReadFor As String
+    Private mReadMs As Double
+    Private mPauseMs As Double
+    ' The point the last reading has the hit test of, whether the reading failed or not.
+    Private mHasPoint As Boolean
+    Private mReadX As Double
+    Private mReadY As Double
 
     ' The request running, and what it is.
     Private mCall As IaCall
@@ -249,9 +275,23 @@ Class IaInput
     Private mHeld As IaInputStep
     Private mIssuing As Boolean
     Private mWaitEnd As Double
-    ' The first press of the request: where the press landed, as a node taken then.
+    ' What was under the pointer before the press: the element, and the handles from it out to
+    ' the window. A press can end its element.
+    Private mUnderHandle As Long
+    Private mUnderNode As IaNode
+    Private mUnderPath As Collection
+    ' The first press of the request: the handle it landed on, and the element and the handles from
+    ' it out as they were then; the element is Nothing when it was gone before it could be read.
     Private mPressDone As Boolean
+    Private mPressHandle As Long
     Private mPressLanded As IaNode
+    Private mPressLandedJson As IaValue
+    Private mPressPath As Collection
+    ' The handle a press landed on that the reading before it does not hold.
+    Private mUnknownHandle As Long
+    ' element.click's answer: the target as JSON, and whether the target was looked for again.
+    Private mTargetJson As IaValue
+    Private mAgain As Boolean
     ' A failed scroll step, for element.scrollIntoView.
     Private mScrollFailed As Boolean
 
@@ -262,6 +302,8 @@ Class IaInput
     Private mTarget As IaNode
     Private mWaitUntil As Double
     Private mNextTry As Double
+    ' Whether this try has read the tree for the target's centre.
+    Private mPointAsked As Boolean
     Private mScrolled As Boolean
     Private mAimX As Double
     Private mAimY As Double
@@ -277,21 +319,33 @@ Class IaInput
     Private mPressed As Boolean
     Private mPressX As Double
     Private mPressY As Double
-    Private mPressNode As IaNode
+    Private mPressJson As IaValue
     Private mPressWhen As Double
 
-    ' tree and elements are Nothing when the backend has no element tree; then the element
-    ' actions are not served, and a press has no landedOn unless the backend names it.
-    Friend Sub Init(ByVal inputSink As IaInputSink, ByVal tree As IaElementTree, ByVal elements As IaElements, ByVal clock As IaClock)
+    ' trees and elements are Nothing when the backend has no element tree; then the element
+    ' actions are not served, and a press has no landedOn.
+    Friend Sub Init(ByVal inputSink As IaInputSink, ByVal trees As IaTrees, ByVal elements As IaElements, ByVal clock As IaClock)
         Set mSink = inputSink
-        Set mTree = tree
-        Set mElements = elements
+        Set mTrees = trees
+        Set mDomain = elements
         Set mClock = clock
+        If Not trees Is Nothing Then
+            If trees.Live Then
+                Set mTree = trees.Tree
+                Set mElements = elements
+            End If
+        End If
     End Sub
+
+    ' Whether the backend's tree is one that is read when asked.
+    Private Function IsRead() As Boolean
+        If mTrees Is Nothing Then Return False
+        Return Not mTrees.Live
+    End Function
 
     ' The requests this serves.
     Friend Function Methods() As Variant
-        If mTree Is Nothing Then
+        If mTrees Is Nothing Then
             Return Array("input.pointer", "input.drag", "input.key", "input.text", "input.lastPress")
         End If
         Return Array("input.pointer", "input.drag", "input.key", "input.text", "input.lastPress", _
@@ -367,11 +421,20 @@ Class IaInput
             Case "input.text"
                 If Not ReadText(c, steps) Then Exit Sub
             Case "element.scrollIntoView"
-                Dim n As IaNode
-                If Not ReadNode(c, n) Then Exit Sub
+                If Not ReadHandle(c, mTargetHandle) Then Exit Sub
                 Dim s As IaInputStep = NewStep("scroll", "")
-                s.Handle = n.Handle
+                s.Handle = mTargetHandle
                 steps.Add s
+                Set mCall = c
+                mWhat = c.Method
+                Set mSteps = steps
+                mNext = 1
+                If IsRead() Then
+                    Ask "scroll", False, 0, 0
+                Else
+                    StartScroll
+                End If
+                Exit Sub
             Case "element.click", "element.hover"
                 If Not ReadAim(c) Then Exit Sub
                 Set mCall = c
@@ -388,6 +451,7 @@ Class IaInput
     ' The host's tick: ends a wait step, and tries the aim again.
     Friend Sub Tick()
         If Not Running Then Exit Sub
+        If Not mReading Is Nothing Then Exit Sub
         If mAiming Then
             If mClock.NowMs() >= mNextTry Then Aim
         ElseIf mHeld Is Nothing And mWaitEnd > 0 Then
@@ -401,6 +465,7 @@ Class IaInput
     ' The connection ended: nothing more is sent, and a step's Done goes nowhere.
     Friend Sub Abandon()
         If Not mHeld Is Nothing Then mHeld.Detach
+        If Not mReading Is Nothing Then mReading.Detach
         Reset
     End Sub
 
@@ -414,12 +479,91 @@ Class IaInput
         mAiming = False
         mScrolled = False
         mPressDone = False
+        mPressHandle = 0
         Set mPressLanded = Nothing
+        Set mPressLandedJson = Nothing
+        Set mPressPath = Nothing
+        mUnderHandle = 0
+        Set mUnderNode = Nothing
+        Set mUnderPath = Nothing
+        mUnknownHandle = 0
+        Set mTargetJson = Nothing
+        mAgain = False
         mScrollFailed = False
         Set mSelector = Nothing
         Set mTarget = Nothing
         mTargetHandle = 0
+        Set mReading = Nothing
+        mReadFor = ""
+        mHasPoint = False
+        mPointAsked = False
+        If IsRead() Then
+            Set mTree = Nothing
+            Set mElements = Nothing
+        End If
     End Sub
+
+    ' ---- readings of the tree, for a backend that gives them ----------------------------------
+
+    ' Has the tree read for the running request, with the hit test at a point when hasPoint.
+    Private Sub Ask(ByVal what As String, ByVal hasPoint As Boolean, ByVal px As Double, ByVal py As Double)
+        Dim r As New IaTreeReading
+        r.HasPoint = hasPoint
+        r.X = px
+        r.Y = py
+        mReadFor = what
+        mReadMs = mClock.NowMs()
+        Set mReading = r
+        mTrees.Read r, Me
+    End Sub
+
+    Private Sub IaReadingOwner_ReadingEnded(ByVal r As IaTreeReading)
+        If Not r Is mReading Then Exit Sub
+        Set mReading = Nothing
+        mPauseMs = 2 * (mClock.NowMs() - mReadMs)
+        If mPauseMs < READ_TRY_MS Then mPauseMs = READ_TRY_MS
+        mHasPoint = r.HasPoint
+        mReadX = r.X
+        mReadY = r.Y
+        If Not r.Failed Then
+            Set mTree = r.Tree
+            Set mElements = mDomain.Over(mTree)
+        End If
+        Select Case mReadFor
+            Case "aim"
+                If r.Failed Then ReadFailed r.Message Else Judge
+            Case "scroll"
+                If r.Failed Then ReadFailed r.Message Else StartScroll
+            Case "bounds"
+                If r.Failed Then ReadFailed r.Message Else ScrollEnded
+            Case "press"
+                ' a press goes out whether or not the tree could be read before it
+                If r.Failed Then
+                    Set mTree = Nothing
+                    Set mElements = Nothing
+                End If
+                Advance
+            Case "landed"
+                KeepPress mUnknownHandle
+                Advance
+            Case "again"
+                ClickEnded
+        End Select
+    End Sub
+
+    Private Sub ReadFailed(ByVal message As String)
+        Dim c As IaCall = mCall
+        Reset
+        c.Fail IaWire.ErrRefused, "the IDE failed: " & message
+    End Sub
+
+    ' Whether the tree must be read before the step: a press at a point the last reading does not
+    ' have the hit test of. The second press of a double click goes out without another reading.
+    Private Function NeedsReading(ByVal s As IaInputStep) As Boolean
+        If s.Device <> "pointer" Or s.Kind <> "down" Then Return False
+        If Not IsRead() Then Return False
+        Return Not (mHasPoint And mReadX = s.X And mReadY = s.Y)
+    End Function
 
     ' ---- running the steps ------------------------------------------------------------------
 
@@ -442,6 +586,14 @@ Class IaInput
                 Exit Sub
             End If
             Set s = mSteps(mNext)
+            If NeedsReading(s) Then
+                Ask "press", True, s.X, s.Y
+                If Not mReading Is Nothing Then
+                    ' the backend has yet to read the tree: ReadingEnded goes on
+                    mIssuing = False
+                    Exit Sub
+                End If
+            End If
             mNext = mNext + 1
             If s.Device = "wait" Then
                 If s.Ms > 0 Then
@@ -456,6 +608,11 @@ Class IaInput
                     mIssuing = False
                     Exit Sub
                 End If
+                If Not mReading Is Nothing Then
+                    ' what the press landed on is being read
+                    mIssuing = False
+                    Exit Sub
+                End If
             End If
         Loop
         mIssuing = False
@@ -467,6 +624,10 @@ Class IaInput
         ' where a press will land, should the backend not say: hit-tested before the press
         If s.Device = "pointer" And s.Kind = "down" And Not mTree Is Nothing Then
             s.Handle = mTree.HitTest(s.X, s.Y)
+            mUnderHandle = s.Handle
+            Set mUnderNode = Nothing
+            If s.Handle <> 0 Then Set mUnderNode = mTree.Node(s.Handle)
+            Set mUnderPath = PathOf(s.Handle)
         End If
         Select Case s.Device
             Case "pointer"
@@ -487,22 +648,73 @@ Class IaInput
         Advance
     End Sub
 
-    ' A press: kept for input.lastPress, and for the request's own check.
+    ' A press: kept for input.lastPress, and for the request's own check. When it landed on an
+    ' element that the reading before it does not hold, the tree is read again first.
     Private Sub Pressed(ByVal s As IaInputStep)
         Dim h As Long = s.Landed
         If h = 0 Then h = s.Handle
-        Dim n As IaNode
-        If h <> 0 And Not mTree Is Nothing Then Set n = mTree.Node(h)
         mPressed = True
         mPressX = s.X
         mPressY = s.Y
-        Set mPressNode = n
         mPressWhen = mClock.NowMs()
+        If h <> 0 And IsRead() Then
+            Dim known As Boolean
+            If Not mTree Is Nothing Then known = Not mTree.Node(h) Is Nothing
+            If Not known Then
+                mUnknownHandle = h
+                Set mPressJson = Nothing
+                Ask "landed", True, s.X, s.Y
+                Exit Sub
+            End If
+        End If
+        KeepPress h
+    End Sub
+
+    Private Sub KeepPress(ByVal h As Long)
+        Dim n As IaNode
+        Dim path As Collection
+        If h <> 0 And Not mTree Is Nothing Then Set n = mTree.Node(h)
+        If n Is Nothing And h <> 0 And h = mUnderHandle Then
+            ' the press ended its element: as it was before the press
+            Set n = mUnderNode
+            Set path = mUnderPath
+        Else
+            Set path = PathOf(h)
+        End If
+        Set mPressJson = Nothing
+        If Not n Is Nothing And Not mElements Is Nothing Then Set mPressJson = mElements.NodeJson(n)
         If Not mPressDone Then
             mPressDone = True
+            mPressHandle = h
             Set mPressLanded = n
+            Set mPressLandedJson = mPressJson
+            Set mPressPath = path
         End If
     End Sub
+
+    ' The handles from an element out to the window; empty for one the tree does not hold.
+    Private Function PathOf(ByVal h As Long) As Collection
+        Dim r As New Collection
+        If mTree Is Nothing Or h = 0 Then Return r
+        If mTree.Node(h) Is Nothing Then Return r
+        Dim p As Long = h
+        Do While p <> 0
+            r.Add p
+            p = mTree.Parent(p)
+        Loop
+        Return r
+    End Function
+
+    ' Whether the first press landed in the element.
+    Private Function PressIn(ByVal target As Long) As Boolean
+        If mPressHandle = target Then Return True
+        If mPressPath Is Nothing Then Return False
+        Dim h As Variant
+        For Each h In mPressPath
+            If h = target Then Return True
+        Next
+        Return False
+    End Function
 
     ' Every step has been taken: the answer.
     Private Sub StepsEnded()
@@ -523,28 +735,25 @@ Class IaInput
                 mAiming = True
                 Aim
             Case "element.scrollIntoView"
-                Dim failed As Boolean = mScrollFailed
-                Dim h As Long = mSteps(1).Handle
-                Reset
-                If failed Then
+                If mScrollFailed Then
+                    Dim h As Long = mTargetHandle
+                    Reset
                     Dim d As IaValue = IaJson.NewObject()
                     d.SetMember "handle", IaJson.NewInt(h)
                     c.Fail IaWire.ErrNotVisible, "the element " & h & " cannot be scrolled into view", d
                     Exit Sub
                 End If
-                Dim n As IaNode = mTree.Node(h)
-                If n Is Nothing Then
-                    Stale c, h
-                    Exit Sub
+                If IsRead() Then
+                    Ask "bounds", False, 0, 0
+                Else
+                    ScrollEnded
                 End If
-                r.SetMember "bounds", n.Bounds.ToJson()
-                c.Respond r
             Case "element.hover"
                 r.SetMember "at", PointJson(mAimX, mAimY)
                 Reset
                 c.Respond r
             Case "element.click"
-                ClickEnded c
+                ClickEnded
             Case Else
                 Reset
                 c.Respond r
@@ -553,56 +762,114 @@ Class IaInput
 
     ' element.click's answer: the press must have landed in the target, or in what the selector
     ' picks by now, in case the IDE drew the target again.
-    Private Sub ClickEnded(ByVal c As IaCall)
-        Dim target As IaNode = mTarget
-        Dim landed As IaNode = mPressLanded
+    Private Sub ClickEnded()
+        Dim c As IaCall = mCall
+        If mTargetJson Is Nothing Then Set mTargetJson = mElements.NodeJson(mTarget)
         Dim ok As Boolean = True
-        If Not landed Is Nothing Then
-            ok = Inside(landed.Handle, target.Handle)
-            If Not ok And Not mSelector Is Nothing Then
+        If mPressHandle <> 0 Then
+            ok = PressIn(mTarget.Handle)
+            If Not ok And Not mPressLanded Is Nothing And Not mSelector Is Nothing Then
+                If IsRead() And Not mAgain Then
+                    ' ReadingEnded comes back here
+                    mAgain = True
+                    Ask "again", False, 0, 0
+                    Exit Sub
+                End If
                 Dim gone As Boolean
                 Dim again As IaNode = mSelector.Pick(mSelector.Order(mElements.Search(mSelector, gone)))
-                If Not again Is Nothing Then ok = Inside(landed.Handle, again.Handle)
+                If Not again Is Nothing Then ok = PressIn(again.Handle)
             End If
         End If
+        Dim target As IaValue = mTargetJson
+        Dim landed As IaValue = mPressLandedJson
+        Dim landedText As String = Describe(mPressLanded)
+        If mPressLanded Is Nothing Then landedText = "an element that has gone"
         Dim ax As Double = mAimX
         Dim ay As Double = mAimY
         Reset
         If Not ok Then
             Dim d As IaValue = IaJson.NewObject()
-            d.SetMember "on", mElements.NodeJson(landed)
-            c.Fail IaWire.ErrLandedElsewhere, "the press landed on " & Describe(landed) & _
+            If landed Is Nothing Then
+                d.SetMember "on", IaJson.NewNull()
+            Else
+                d.SetMember "on", landed
+            End If
+            c.Fail IaWire.ErrLandedElsewhere, "the press landed on " & landedText & _
                 ", outside the target: it moved, or something covered it, between the aim and the press", d
             Exit Sub
         End If
         Dim r As IaValue = IaJson.NewObject()
-        r.SetMember "node", mElements.NodeJson(target)
+        r.SetMember "node", target
         r.SetMember "at", PointJson(ax, ay)
         If landed Is Nothing Then
             r.SetMember "landedOn", IaJson.NewNull()
         Else
-            r.SetMember "landedOn", mElements.NodeJson(landed)
+            r.SetMember "landedOn", landed
         End If
+        c.Respond r
+    End Sub
+
+    ' element.scrollIntoView's one step, once the element is known to be there.
+    Private Sub StartScroll()
+        If mTree.Node(mTargetHandle) Is Nothing Then
+            Dim c As IaCall = mCall
+            Dim h As Long = mTargetHandle
+            Reset
+            Stale c, h
+            Exit Sub
+        End If
+        Advance
+    End Sub
+
+    ' element.scrollIntoView's answer: where the element is after the scroll.
+    Private Sub ScrollEnded()
+        Dim c As IaCall = mCall
+        Dim h As Long = mTargetHandle
+        Dim n As IaNode = mTree.Node(h)
+        Reset
+        If n Is Nothing Then
+            Stale c, h
+            Exit Sub
+        End If
+        Dim r As IaValue = IaJson.NewObject()
+        r.SetMember "bounds", n.Bounds.ToJson()
         c.Respond r
     End Sub
 
     ' ---- element.click and element.hover: the aim (SPEC.md section 5.2) ---------------------
 
     ' Tries to aim at the target. When it can, the steps start; when it cannot yet, it tries
-    ' again from Tick until the wait ends, and then fails with the last reason.
+    ' again from Tick until the wait ends, and then fails with the last reason. A tree that is read
+    ' is read first, with the hit test where the last try aimed.
     Private Sub Aim()
+        mPointAsked = False
+        If IsRead() Then
+            Ask "aim", Not mTarget Is Nothing, mAimX, mAimY
+        Else
+            Judge
+        End If
+    End Sub
+
+    ' What the tree says of the target, and what follows.
+    Private Sub Judge()
         Dim t As Double = mClock.NowMs()
         Dim verdict As String = TryAim()
         Select Case verdict
+            Case "point"
+                mPointAsked = True
+                Ask "aim", True, mAimX, mAimY
             Case "ok"
                 mAiming = False
                 Dim steps As New Collection
                 steps.Add PointerStep("move", mAimX, mAimY, "", 0, mMods)
                 If mWhat = "element.click" Then
-                    ' one press and release carrying the click count (owner, 2026-12-26)
+                    ' as a person clicks: clickCount presses, counted from 1 (owner, 2026-12-31)
+                    Dim press As Long
                     AddModifiers steps, mMods, "down"
-                    steps.Add PointerStep("down", mAimX, mAimY, mButton, mClickCount, mMods)
-                    steps.Add PointerStep("up", mAimX, mAimY, mButton, mClickCount, mMods)
+                    For press = 1 To mClickCount
+                        steps.Add PointerStep("down", mAimX, mAimY, mButton, press, mMods)
+                        steps.Add PointerStep("up", mAimX, mAimY, mButton, press, mMods)
+                    Next
                     AddModifiers steps, mMods, "up"
                 End If
                 Run steps
@@ -632,12 +899,13 @@ Class IaInput
                     Reset
                     fc.Fail fcode, fmessage, fdata
                 Else
-                    mNextTry = t + 20
+                    If IsRead() Then mNextTry = t + mPauseMs Else mNextTry = t + TRY_MS
                 End If
         End Select
     End Sub
 
-    ' "ok" with mTarget and the point set; "scroll" when the target must be scrolled first;
+    ' "ok" with mTarget and the point set; "point" when the tree must be read again for the hit
+    ' test at the point; "scroll" when the target must be scrolled first;
     ' "wait" with the problem set; "fatal" with the problem set, for a handle that is gone.
     Private Function TryAim() As String
         Dim n As IaNode
@@ -670,6 +938,11 @@ Class IaInput
         End If
         mAimX = n.Bounds.X + n.Bounds.W / 2
         mAimY = n.Bounds.Y + n.Bounds.H / 2
+        If IsRead() And Not (mHasPoint And mReadX = mAimX And mReadY = mAimY) Then
+            If Not mPointAsked Then Return "point"
+            SetProblem IaWire.ErrNotVisible, "the element " & n.Handle & " does not stay in one place", "handle", IaJson.NewInt(n.Handle)
+            Return "wait"
+        End If
         Dim hit As Long = mTree.HitTest(mAimX, mAimY)
         Dim onTarget As Boolean = hit <> 0 And Inside(hit, n.Handle)
         If onTarget And Not Clipped(n) Then Return "ok"
@@ -916,7 +1189,7 @@ Class IaInput
         Return True
     End Function
 
-    Private Function ReadNode(ByVal c As IaCall, ByRef n As IaNode) As Boolean
+    Private Function ReadHandle(ByVal c As IaCall, ByRef h As Long) As Boolean
         Dim v As IaValue = c.Params.Member("handle")
         If v Is Nothing Then
             Invalid c, "handle", "handle is required"
@@ -926,11 +1199,7 @@ Class IaInput
             Invalid c, "handle", "handle must be a handle"
             Return False
         End If
-        Set n = mTree.Node(CLng(v.IntValue))
-        If n Is Nothing Then
-            Stale c, CLng(v.IntValue)
-            Return False
-        End If
+        h = CLng(v.IntValue)
         Return True
     End Function
 
@@ -1139,10 +1408,10 @@ Class IaInput
             r.SetMember "when", IaJson.NewNull()
         Else
             r.SetMember "at", PointJson(mPressX, mPressY)
-            If mPressNode Is Nothing Or mElements Is Nothing Then
+            If mPressJson Is Nothing Then
                 r.SetMember "landedOn", IaJson.NewNull()
             Else
-                r.SetMember "landedOn", mElements.NodeJson(mPressNode)
+                r.SetMember "landedOn", mPressJson
             End If
             r.SetMember "when", IaJson.NewDouble(Int(mPressWhen))
         End If

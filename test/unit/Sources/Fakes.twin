@@ -191,6 +191,40 @@ Class FakeTree
     ' What IaIdleExcept.UiIdleSince answers, and the areas it was last given.
     Public ExceptUiSince As Double
     Public LastAreas As Collection
+    ' A copy of the tree as it stands, which later changes to this one do not reach.
+    Public Function Copy() As FakeTree
+        Dim t As New FakeTree
+        t.CopyFrom mRoot, mLast, mNodes, mParents, mKids, mItems
+        Return t
+    End Function
+
+    Friend Sub CopyFrom(ByVal root As Long, ByVal last As Long, ByVal nodes As Collection, ByVal parents As Collection, _
+            ByVal kids As Collection, ByVal lists As Collection)
+        mRoot = root
+        mLast = last
+        Dim n As IaNode
+        Dim m As IaNode
+        Dim k As Variant
+        Dim own As Collection
+        For Each n In nodes
+            Set m = New IaNode
+            m.Handle = n.Handle
+            m.Id = n.Id
+            m.Role = n.Role
+            m.Text = n.Text
+            m.Visible = n.Visible
+            m.Bounds.SetTo n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H
+            mNodes.Add m, "h" & m.Handle
+            mParents.Add parents("h" & m.Handle), "h" & m.Handle
+            Set own = New Collection
+            For Each k In kids("h" & m.Handle)
+                own.Add k
+            Next
+            mKids.Add own, "h" & m.Handle
+            If Has(lists, "h" & m.Handle) Then mItems.Add lists("h" & m.Handle), "h" & m.Handle
+        Next
+    End Sub
+
     ' Raise an error from Children, as a backend that fails while the library searches.
     Public FailChildren As Boolean
     Private mRoot As Long
@@ -2029,6 +2063,158 @@ Class FakeCompiler
 
     Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
         Dim b As IaIdeBackend = Inner
+        b.Ended code, exitIde
+    End Sub
+End Class
+
+' A tree as a FakeSource read it: a copy, which refuses a hit test at a point and items that its
+' reading did not ask for.
+Class FakeSnapshot
+    Implements IaElementTree
+
+    Public Tree As FakeTree
+    Public Reading As IaTreeReading
+
+    Private Function IaElementTree_Root() As Long
+        Dim t As IaElementTree = Tree
+        Return t.Root()
+    End Function
+
+    Private Function IaElementTree_Node(ByVal h As Long) As IaNode
+        Dim t As IaElementTree = Tree
+        Return t.Node(h)
+    End Function
+
+    Private Function IaElementTree_Children(ByVal h As Long) As Collection
+        Dim t As IaElementTree = Tree
+        Return t.Children(h)
+    End Function
+
+    Private Function IaElementTree_Parent(ByVal h As Long) As Long
+        Dim t As IaElementTree = Tree
+        Return t.Parent(h)
+    End Function
+
+    Private Function IaElementTree_HitTest(ByVal atX As Double, ByVal atY As Double) As Long
+        If Not Reading.HasPoint Or Reading.X <> atX Or Reading.Y <> atY Then _
+            Err.Raise 5, "FakeSnapshot", "the reading has no hit test at " & atX & "," & atY
+        Dim t As IaElementTree = Tree
+        Return t.HitTest(atX, atY)
+    End Function
+
+    Private Function IaElementTree_Items(ByVal h As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
+        If Reading.ItemsOf <> h Or Reading.ItemsFirst <> first Or Reading.ItemsLimit <> limit Then _
+            Err.Raise 5, "FakeSnapshot", "the reading has no such items of " & h
+        Dim t As IaElementTree = Tree
+        Return t.Items(h, first, limit, total)
+    End Function
+End Class
+
+' A backend whose element tree is read when asked: FakeInput's answers, with its tree behind an
+' IaElementSource. Each reading is kept in Readings, and completed at once unless Hold is set.
+Class FakeSource
+    Implements IaIdeBackend
+    Implements IaElementSource
+    Implements IaInputSink
+    Implements IaIdleExcept
+    Implements IaCaptureModel
+
+    Public Input As New FakeInput
+    Public Hold As Boolean
+    Public Readings As New Collection
+    Public ClientRect As New IaRect
+    Public Jobs As New Collection
+
+    Private Sub Class_Initialize()
+        ClientRect.SetTo 0, 0, 800, 600
+    End Sub
+
+    ' Completes reading n with the tree as it is now.
+    Public Sub Complete(ByVal n As Long)
+        Dim r As IaTreeReading = Readings(n)
+        Dim s As New FakeSnapshot
+        Set s.Tree = Input.Tree.Copy()
+        Set s.Reading = r
+        r.Done s
+    End Sub
+
+    Private Sub IaElementSource_Read(ByVal r As IaTreeReading)
+        Readings.Add r
+        If Not Hold Then Complete Readings.Count
+    End Sub
+
+    Private Function IaIdleExcept_UiIdleSince(ByVal areas As Collection) As Double
+        Dim e As IaIdleExcept = Input.Tree
+        Return e.UiIdleSince(areas)
+    End Function
+
+    Private Function IaCaptureModel_ClientBounds() As IaRect
+        Return ClientRect
+    End Function
+
+    Private Sub IaCaptureModel_Raster(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Vector(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Text(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaCaptureModel_Window(ByVal job As IaCaptureJob)
+        Jobs.Add job
+    End Sub
+
+    Private Sub IaInputSink_Pointer(ByVal s As IaInputStep)
+        Dim k As IaInputSink = Input
+        k.Pointer s
+    End Sub
+
+    Private Sub IaInputSink_Key(ByVal s As IaInputStep)
+        Dim k As IaInputSink = Input
+        k.Key s
+    End Sub
+
+    Private Sub IaInputSink_ScrollIntoView(ByVal s As IaInputStep)
+        Dim k As IaInputSink = Input
+        k.ScrollIntoView s
+    End Sub
+
+    Private Function IaIdeBackend_Hello() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.Hello()
+    End Function
+
+    Private Function IaIdeBackend_Capabilities() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.Capabilities()
+    End Function
+
+    Private Sub IaIdeBackend_Handle(ByVal c As IaCall)
+        Dim b As IaIdeBackend = Input
+        b.Handle c
+    End Sub
+
+    Private Function IaIdeBackend_State() As IaValue
+        Dim b As IaIdeBackend = Input
+        Return b.State()
+    End Function
+
+    Private Function IaIdeBackend_IdleSince(ByVal condition As String) As Double
+        Dim b As IaIdeBackend = Input
+        Return b.IdleSince(condition)
+    End Function
+
+    Private Function IaIdeBackend_Frame() As Long
+        Dim b As IaIdeBackend = Input
+        Return b.Frame()
+    End Function
+
+    Private Sub IaIdeBackend_Ended(ByVal code As Long, ByVal exitIde As Boolean)
+        Dim b As IaIdeBackend = Input
         b.Ended code, exitIde
     End Sub
 End Class

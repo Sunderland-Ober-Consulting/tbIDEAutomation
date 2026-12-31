@@ -5,13 +5,18 @@
 '   IaNode          an element, as the backend describes it
 '   IaItem          an item of a list or a tree, for element.items
 '   IaElementTree   what a backend gives of its tree: a backend implements it beside IaIdeBackend
+'                   when it can answer at once
+'   IaElementSource what a backend implements instead when it reads its tree when asked, and the
+'                   answer comes later
+'   IaTreeReading   one reading of such a tree
+'   IaTrees         the tree as the library's domains get it, from either
 '   IaSelector      a Selector read from a request, and matched against nodes
 '   IaModel         the roles, handles and element requests the library knows
 '   IaElements      element.find, describe, tree, items, bounds and hitTest over a tree, and the
 '                   search that element.wait repeats
 '
 ' The library does the searching and the JSON; the backend only answers what is where. A
-' backend that implements IaElementTree has the server serve element.find, element.describe,
+' backend that implements IaElementTree or IaElementSource has the server serve element.find, element.describe,
 ' element.tree, element.items, element.bounds, element.hitTest and element.wait. The backend
 ' lists element.destroyed in its Capabilities, and emits it ({handle}) for each element that
 ' goes. element.click, element.hover and element.scrollIntoView go with the input domain, and
@@ -202,6 +207,145 @@ Class IaElementTree
     ' the element has no items.
     Public Function Items(ByVal handle As Long, ByVal first As Long, ByVal limit As Long, ByRef total As Long) As Collection
     End Function
+End Class
+
+' What a backend gives instead of IaElementTree when it cannot answer for its tree at once: its
+' elements live in a page or a process that it must ask. The library asks for a reading before it
+' looks at the tree, and works on that reading alone, so that what another request reads meanwhile
+' does not change it. A backend that implements both is read through this one.
+'
+' A backend that implements this and IaInputSink names the element each press landed on, in the
+' down step's Done: the library's own hit test is from a reading made before the press.
+Class IaElementSource
+    ' Reads the tree, and calls r.Done with it, or r.Fail, exactly once, then or later, on the
+    ' host's UI thread. Several readings can be under way at once.
+    Public Sub Read(ByVal r As IaTreeReading)
+    End Sub
+End Class
+
+' One reading of a backend's element tree, which the library asks for and the backend completes.
+[COMCreatable(False)]
+Class IaTreeReading
+    ' Whether the library will ask the tree's HitTest, and the one point it will ask it for.
+    Public HasPoint As Boolean
+    Public X As Double
+    Public Y As Double
+    ' The element whose Items the library will ask for, and the first and limit it will ask with
+    ' (-1 for all the rest); 0 for none.
+    Public ItemsOf As Long
+    Public ItemsFirst As Long
+    Public ItemsLimit As Long
+
+    Private mOwner As IaReadingOwner
+    Private mCall As IaCall
+    Private mTree As IaElementTree
+    Private mDone As Boolean
+    Private mFailed As Boolean
+    Private mMessage As String
+
+    Friend Sub Attach(ByVal owner As IaReadingOwner)
+        Set mOwner = owner
+    End Sub
+
+    ' The connection ended: a Done after this goes nowhere.
+    Friend Sub Detach()
+        Set mOwner = Nothing
+    End Sub
+
+    ' The request the reading is for, when its owner keeps it here.
+    Friend Property Get ForCall() As IaCall
+        Return mCall
+    End Property
+
+    Friend Property Set ForCall(ByVal c As IaCall)
+        Set mCall = c
+    End Property
+
+    ' The tree as it was read, which the library keeps for as long as it needs it: its answers
+    ' must not change once it is given. HitTest is asked for the reading's point alone, and Items
+    ' for ItemsOf alone.
+    Public Sub Done(ByVal tree As IaElementTree)
+        If mDone Then Err.Raise 5, "IaTreeReading", "the reading was completed already"
+        If tree Is Nothing Then Err.Raise 5, "IaTreeReading", "a reading is completed with a tree"
+        Set mTree = tree
+        Complete
+    End Sub
+
+    ' The tree could not be read.
+    Public Sub Fail(ByVal message As String)
+        If mDone Then Err.Raise 5, "IaTreeReading", "the reading was completed already"
+        mFailed = True
+        mMessage = message
+        Complete
+    End Sub
+
+    Private Sub Complete()
+        mDone = True
+        Dim o As IaReadingOwner = mOwner
+        Set mOwner = Nothing
+        If Not o Is Nothing Then o.ReadingEnded Me
+    End Sub
+
+    Public Property Get IsDone() As Boolean
+        Return mDone
+    End Property
+
+    Public Property Get Failed() As Boolean
+        Return mFailed
+    End Property
+
+    Public Property Get Message() As String
+        Return mMessage
+    End Property
+
+    Friend Property Get Tree() As IaElementTree
+        Return mTree
+    End Property
+End Class
+
+' What a reading tells when it has ended: the library's domains implement it.
+Class IaReadingOwner
+    Public Sub ReadingEnded(ByVal r As IaTreeReading)
+    End Sub
+End Class
+
+' The backend's tree as the domains get it: one that answers at once, or one that is read.
+[COMCreatable(False)]
+Class IaTrees
+    Private mSource As IaElementSource
+    Private mTree As IaElementTree
+
+    ' source is Nothing for a tree that answers at once.
+    Friend Sub Init(ByVal source As IaElementSource, ByVal tree As IaElementTree)
+        Set mSource = source
+        Set mTree = tree
+    End Sub
+
+    ' Whether the tree answers at once, as it stands.
+    Friend Property Get Live() As Boolean
+        Return mSource Is Nothing
+    End Property
+
+    ' The tree that answers at once; Nothing for one that is read.
+    Friend Property Get Tree() As IaElementTree
+        If mSource Is Nothing Then Return mTree
+        Return Nothing
+    End Property
+
+    ' Has the tree read. owner's ReadingEnded is called once it is, then or later. A backend that
+    ' raises an error has failed the reading.
+    Friend Sub Read(ByVal r As IaTreeReading, ByVal owner As IaReadingOwner)
+        r.Attach owner
+        On Error GoTo Failed
+        mSource.Read r
+        Exit Sub
+    Failed:
+        Dim number As Long = Err.Number
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        If r.IsDone Then Err.Raise number, "IaTrees", message
+        r.Fail message
+    End Sub
 End Class
 
 ' A Selector (SPEC.md section 4): each member given must hold; of the matches, the visible ones
@@ -409,12 +553,72 @@ End Class
 ' The element domain over a tree: the requests the server hands it, and the search.
 [COMCreatable(False)]
 Class IaElements
+    Implements IaReadingOwner
+
     Private mTree As IaElementTree
     Private mServer As IaServer
 
     Friend Sub Init(ByVal tree As IaElementTree, ByVal server As IaServer)
         Set mTree = tree
         Set mServer = server
+    End Sub
+
+    ' The same domain over another tree: a reading's.
+    Friend Function Over(ByVal tree As IaElementTree) As IaElements
+        Dim e As New IaElements
+        e.Init tree, mServer
+        Return e
+    End Function
+
+    ' Answers the request over a tree that is read first.
+    Friend Sub HandleRead(ByVal c As IaCall, ByVal trees As IaTrees)
+        Dim r As New IaTreeReading
+        Set r.ForCall = c
+        ' a member that is wrong is answered once the reading has ended
+        If c.Method = "element.hitTest" Then
+            Dim xv As IaValue = c.Params.Member("x")
+            Dim yv As IaValue = c.Params.Member("y")
+            If Not xv Is Nothing And Not yv Is Nothing Then
+                If xv.Kind = iaNumber And yv.Kind = iaNumber Then
+                    r.HasPoint = True
+                    r.X = xv.DblValue
+                    r.Y = yv.DblValue
+                End If
+            End If
+        ElseIf c.Method = "element.items" Then
+            Dim hv As IaValue = c.Params.Member("handle")
+            If Not hv Is Nothing Then
+                If IaModel.IsHandle(hv) Then r.ItemsOf = CLng(hv.IntValue)
+            End If
+            r.ItemsFirst = CountOr(c.Params.Member("from"), 0)
+            r.ItemsLimit = CountOr(c.Params.Member("count"), -1)
+        End If
+        trees.Read r, Me
+    End Sub
+
+    ' The member as a Long of 0 or more, or otherwise when it is absent or wrong.
+    Private Function CountOr(ByVal v As IaValue, ByVal otherwise As Long) As Long
+        If v Is Nothing Then Return otherwise
+        If v.Kind <> iaNumber Or Not v.IsInteger Then Return otherwise
+        If v.IntValue < 0 Or v.IntValue > 2147483647^ Then Return otherwise
+        Return CLng(v.IntValue)
+    End Function
+
+    Private Sub IaReadingOwner_ReadingEnded(ByVal r As IaTreeReading)
+        Dim c As IaCall = r.ForCall
+        If c.Finished Then Exit Sub
+        If r.Failed Then
+            c.Fail IaWire.ErrRefused, "the IDE failed: " & r.Message
+            Exit Sub
+        End If
+        On Error GoTo Failed
+        Dim over_ As IaElements = Over(r.Tree)
+        over_.Handle c
+        Exit Sub
+    Failed:
+        Dim message As String = Err.Description
+        On Error GoTo 0
+        If Not c.Finished Then c.Fail IaWire.ErrRefused, "the IDE failed: " & message
     End Sub
 
     ' Whether the request is one Handle answers.

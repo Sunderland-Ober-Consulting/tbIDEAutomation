@@ -247,6 +247,7 @@ Module InputTests
         Build
         Request "element.click", "{""handle"":3,""clickCount"":2,""modifiers"":{""shift"":true}}"
         Assert.Strict.AreEqual Lines("move 35,15 shift", "key down Shift ShiftLeft 16 shift", _
+            "down left 1 35,15 shift", "up left 1 35,15 shift", _
             "down left 2 35,15 shift", "up left 2 35,15 shift", _
             "key up Shift ShiftLeft 16"), Steps()
         Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
@@ -334,6 +335,28 @@ Module InputTests
         Kit.InputFake.PressLands = 3
         Request "element.click", "{""handle"":2}"
         Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_APressOnAnElementThatHasGoneLandedElsewhere()
+        Build
+        Kit.InputFake.PressLands = 99
+        Request "element.click", "{""handle"":3}"
+        Assert.Strict.AreEqual "landedElsewhere", Kit.LastCode()
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "error.data.on")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_APressThatEndsItsTargetLandedOnIt()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "element.click", "{""handle"":3}"
+        Kit.InputFake.Held(1).Done
+        Kit.TreeFake.RemoveNode 3
+        Kit.InputFake.Held(2).Done
+        Kit.InputFake.Held(3).Done
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
     End Sub
 
     [TestCase]

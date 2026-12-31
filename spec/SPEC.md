@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.8; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.9; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -126,7 +126,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 | `notVisible` | the element is off screen or hidden and cannot be scrolled into view; the menu item or dialog button is not drawn | `{handle}`; `{path}`; `{handle, button}` |
 | `zeroSize` | the element has no size | `{handle}` |
 | `covered` | another element is at the point | `{by: Node}` |
-| `landedElsewhere` | the press landed outside the target | `{on: Node}` |
+| `landedElsewhere` | the press landed outside the target | `{on: Node | null}`: `null` for an element that had gone before it could be read |
 | `noProject` | no project is open | |
 | `dialogOpen` | a modal state makes the request meaningless | `{dialog}` |
 | `compilerDown` | the compiler is not running or is in Safe Mode | `{state}` |
@@ -393,12 +393,13 @@ Under `clipboard: "private"` the store holds text only: `clipboard.get` answers
 
 `element.click` waits up to `waitMs` (default 5000) for the target to exist, have a size and be
 uncovered at its centre; scrolls it into view only when it is partly hidden or covered; moves
-the pointer to the centre, presses and releases; and reports the element the press landed on,
+the pointer to the centre, presses and releases; and reports the element the first press landed on,
 failing with `landedElsewhere` when that is neither the target nor inside it. A target whose
 centre is covered by a scrollable ancestor's edge is scrolled; one covered by a sibling is
 `covered`. The release is not checked, because a control may act on the press and close.
-`clickCount` (1 to 3, default 1) is carried by one press and one release, so a double click is
-`clickCount: 2`. `element.hover` aims as `element.click` does, with the same `waitMs` and the
+`clickCount` (1 to 3, default 1) is the number of presses, each with its release, counted from 1 as
+a person's are, so a double click is `clickCount: 2`. An IDE of protocol 1.8 sends one press that
+carries the count. `element.hover` aims as `element.click` does, with the same `waitMs` and the
 same errors, and then moves the pointer to the centre without pressing.
 
 | event | params |
@@ -437,7 +438,11 @@ win, and releases them after, in reverse. `input.key` `down` presses the modifie
 
 - `input.pointer` `click` is a move, a press and a release, the two carrying `clickCount`
   (1 to 3, default 1); `doubleClick` is a move and two presses and releases, counted 1 and 2;
-  `wheel` is a move, then the wheel event with `deltaX` and `deltaY` (default 0).
+  `wheel` is a move, then one wheel event with `deltaX` and `deltaY` (default 0). They are the
+  event's own values, positive to the right and down, and not a distance: how far a control
+  scrolls for them is its own matter, and one that scrolls by steps may move as far for a small
+  value as for a large one. A client that needs a certain place in view sends an event, looks, and
+  sends the next; `element.scrollIntoView` brings an element into view in one call.
 - `input.drag` makes `steps` moves (1 to 1000, default 10) at even spacing from `from`, the
   last at `to`; `holdMs` (default 0) is a pause after the press. A client that looks at a drag under
   way (an element's `dropTarget`) makes it of `input.pointer`'s `down`, `move` and `up`.

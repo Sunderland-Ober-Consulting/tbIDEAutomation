@@ -166,6 +166,12 @@ documentation repository's `ide-automation` branch, where the design was done.
   and 42): `dialog.startPage`'s `section` and `focused`, `pickerArgs.fileName` and the state `dropTarget`, in protocol 1.7.
 - **The explorer's rows say whether a file is linked, and whether it is missing on disk** (owner, 2026-12-31;
   `spec/DESIGN.md` decision 43): `linked` and `missing` in a row's `data`, in protocol 1.8.
+- **`element.click` sends `clickCount` presses, and the wheel's deltas are no distance** (owner,
+  2026-12-31; `spec/DESIGN.md` decisions 44 and 45), in protocol 1.9. `input.pointer` `click` still
+  carries the count it is given on one press.
+- **A backend may have its element tree read when asked** (owner, 2026-12-31; `spec/DESIGN.md`
+  decision 46): `IaElementSource` in place of `IaElementTree`, each request working on a reading of
+  its own. The stand-in has a live tree; `ReadingTests.twin` tests the other kind.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -348,7 +354,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.8, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.9, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.

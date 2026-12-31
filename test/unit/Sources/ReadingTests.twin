@@ -1,0 +1,346 @@
+' A tree that is read when asked (IaElementSource, IaElement.twin): the element requests, the
+' waits, the aim and the presses, and the captures over readings that end at once or later.
+
+[TestFixture]
+Module ReadingTests
+    ' The tree:
+    '   1 window main                    0,0 800x600
+    '     2 toolbar toolbar              0,0 800x30
+    '       3 button toolbar.build       10,5 50x20
+    '     4 list list                    0,100 400x200, two items
+    '     5 caret caret                  10,400 1x16
+    Private Sub Build()
+        Kit.BeginSource
+        Dim t As FakeTree = Kit.TreeFake
+        t.AddNode 0, "main", "window", "", True, 0, 0, 800, 600
+        t.AddNode 1, "toolbar", "toolbar", "", True, 0, 0, 800, 30
+        t.AddNode 2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20
+        t.AddNode 1, "list", "list", "", True, 0, 100, 400, 200
+        t.AddNode 1, "caret", "caret", "", True, 10, 400, 1, 16
+        Dim items As New Collection
+        Dim it As IaItem
+        Dim i As Long
+        For i = 1 To 2
+            Set it = New IaItem
+            it.Text = "Item " & i
+            items.Add it
+        Next
+        t.SetItems 4, items
+    End Sub
+
+    Private Sub Request(ByVal method As String, ByVal params As String, Optional ByVal id As Long = 1)
+        Kit.Send "{""id"":" & id & ",""method"":""" & method & """,""params"":" & params & "}"
+    End Sub
+
+    Private Function Reads() As Long
+        Return Kit.SourceFake.Readings.Count
+    End Function
+
+    Private Function Steps() As String
+        Return Replace$(Kit.InputFake.TakeSteps(), vbLf, "; ")
+    End Function
+
+    Private Function Handles(ParamArray list() As Variant) As Collection
+        Dim c As New Collection
+        Dim h As Variant
+        For Each h In list
+            c.Add CLng(h)
+        Next
+        Return c
+    End Function
+
+    Private Sub TickAt(ByVal ms As Double)
+        Kit.Clock.Now = ms
+        Kit.Server.Tick
+    End Sub
+
+    [TestCase]
+    Public Sub Elements_AreAnsweredOverTheirReading()
+        Build
+        Request "element.find", "{""selector"":{""id"":""toolbar.build""}}"
+        Assert.Strict.AreEqual 1&, Reads()
+        Request "element.hitTest", "{""x"":20,""y"":10}"
+        Assert.Strict.AreEqual "[3,2,1]", Kit.Field(Kit.Sink.LastLine, "result.path")
+        Request "element.items", "{""handle"":4,""from"":1,""count"":5}"
+        Assert.Strict.AreEqual "2", Kit.Field(Kit.Sink.LastLine, "result.total")
+        Request "element.bounds", "{""handle"":3}"
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.clipped")
+        Request "element.hitTest", "{""x"":20}"
+        Assert.Strict.AreEqual """y""", Kit.Field(Kit.Sink.LastLine, "error.data.member")
+        Request "element.describe", "{""handle"":99}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Elements_TwoReadingsEndInAnyOrder()
+        Build
+        Kit.SourceFake.Hold = True
+        Dim before As Long = Kit.Sink.Count
+        Request "element.describe", "{""handle"":3}", 1
+        Request "element.describe", "{""handle"":4}", 2
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.SourceFake.Complete 2
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Kit.SourceFake.Complete 1
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Elements_AFailedReadingIsRefused()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "element.describe", "{""handle"":3}"
+        Kit.SourceFake.Readings(1).Fail "the page is gone"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Ended_AReadingAfterTheConnectionGoesNowhere()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "element.describe", "{""handle"":3}", 1
+        Request "element.wait", "{""selector"":{""id"":""late""}}", 2
+        Request "element.click", "{""handle"":3}", 3
+        Kit.Send "{""id"":4,""method"":""quit""}"
+        Dim before As Long = Kit.Sink.Count
+        Assert.Strict.AreEqual 3&, Reads()
+        Kit.SourceFake.Complete 1
+        Kit.SourceFake.Complete 2
+        Kit.SourceFake.Complete 3
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_ReadsAgainAfterAPauseUntilItHolds()
+        Build
+        Request "element.wait", "{""selector"":{""id"":""late""},""timeout"":5000}"
+        Assert.Strict.AreEqual 1&, Reads()
+        TickAt 1049
+        Assert.Strict.AreEqual 1&, Reads()
+        Kit.TreeFake.AddNode 1, "late", "button"
+        TickAt 1050
+        Assert.Strict.AreEqual 2&, Reads()
+        Assert.Strict.AreEqual "6", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Assert.Strict.IsFalse Kit.Server.Waiting
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_ALongReadingMakesTheNextWait()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "element.wait", "{""selector"":{""id"":""late""},""timeout"":5000}"
+        Kit.Clock.Now = 1100
+        Kit.SourceFake.Complete 1
+        TickAt 1299
+        Assert.Strict.AreEqual 1&, Reads()
+        TickAt 1300
+        Assert.Strict.AreEqual 2&, Reads()
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_WaitsShareAReadingBegunAfterThem()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "element.wait", "{""selector"":{""id"":""toolbar""}}", 1
+        Request "element.wait", "{""selector"":{""id"":""list""}}", 2
+        Request "element.wait", "{""selector"":{""id"":""caret""}}", 3
+        Assert.Strict.AreEqual 1&, Reads()
+        Dim before As Long = Kit.Sink.Count
+        Kit.SourceFake.Complete 1
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count
+        TickAt 1001
+        Assert.Strict.AreEqual 2&, Reads()
+        Kit.SourceFake.Complete 2
+        Assert.Strict.AreEqual before + 3, Kit.Sink.Count
+        Assert.Strict.AreEqual "5", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_WithNoTimeAnswersFromItsFirstReading()
+        Build
+        Kit.SourceFake.Hold = True
+        Dim before As Long = Kit.Sink.Count
+        Request "element.wait", "{""selector"":{""id"":""late""},""timeout"":0}"
+        TickAt 1100
+        Assert.Strict.AreEqual before, Kit.Sink.Count
+        Kit.SourceFake.Complete 1
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""node"":null}}", Kit.Sink.LastLine
+        ' a reading that does not come is a timeout
+        Request "element.wait", "{""selector"":{""id"":""late""},""timeout"":0}", 2
+        TickAt 1999
+        Assert.Strict.AreEqual before + 1, Kit.Sink.Count
+        TickAt 2000
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+    End Sub
+
+    [TestCase]
+    Public Sub Wait_AtItsTimeoutGivesTheLastReadingsMatch()
+        Build
+        Request "element.wait", "{""selector"":{""id"":""list""},""state"":""gone"",""timeout"":30}"
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        TickAt 1030
+        Assert.Strict.AreEqual "4", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Assert.Strict.AreEqual 1&, Reads()
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_ExceptIsAppliedOnceTheTreeIsRead()
+        Build
+        Request "wait.change", "{""view"":""problems.get"",""from"":0,""except"":[{""role"":""caret""}]}"
+        Kit.Server.Changed "problems.get", Handles(5)
+        Assert.Strict.AreEqual 0&, Reads()
+        TickAt 1001
+        Assert.Strict.AreEqual 1&, Reads()
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Kit.Server.Changed "problems.get", Handles(4)
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        TickAt 1051
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":2,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitChange_AChangeNotJudgedByTheTimeoutCounts()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "wait.change", "{""view"":""problems.get"",""from"":0,""quietMs"":50,""except"":[{""role"":""caret""}],""timeout"":200}"
+        Kit.Server.Changed "problems.get", Handles(5)
+        TickAt 1100
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        TickAt 1200
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""version"":1,""changed"":true}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub WaitIdle_ExceptTakesTheBoundsOfTheReading()
+        Build
+        Kit.Backend.SetIdle "ui", iaHeldNot
+        Kit.TreeFake.ExceptUiSince = 0
+        Kit.SourceFake.Hold = True
+        Request "wait.idle", "{""except"":[{""role"":""caret""}]}"
+        Kit.Server.Tick
+        Assert.Strict.IsTrue Kit.Server.Waiting
+        Assert.Strict.IsTrue Kit.TreeFake.LastAreas Is Nothing
+        Kit.SourceFake.Complete 1
+        Kit.Server.Tick
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.idle")
+        Assert.Strict.AreEqual 1&, Kit.TreeFake.LastAreas.Count
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ReadsForTheTargetThenForItsCentre()
+        Build
+        Request "element.click", "{""selector"":{""id"":""toolbar.build""}}"
+        Assert.Strict.AreEqual "move 35,15; down left 1 35,15; up left 1 35,15", Steps()
+        Assert.Strict.AreEqual 2&, Reads()
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+        Request "input.lastPress", "{}"
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ATargetThatMovedIsAimedAtAgain()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "element.click", "{""handle"":3}"
+        Kit.SourceFake.Complete 1
+        Dim t As IaElementTree = Kit.TreeFake
+        t.Node(3).Bounds.X = 110
+        Kit.SourceFake.Complete 2
+        Assert.Strict.AreEqual "", Steps()
+        TickAt 1050
+        Assert.Strict.AreEqual 3&, Reads()
+        Kit.SourceFake.Complete 3
+        Assert.Strict.AreEqual "move 135,15; down left 1 135,15; up left 1 135,15", Steps()
+        Assert.Strict.AreEqual "{""x"":135,""y"":15}", Kit.Field(Kit.Sink.LastLine, "result.at")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_AnotherRequestsReadingDoesNotReachIt()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "element.click", "{""handle"":3}"
+        Kit.InputFake.Held(1).Done
+        ' the press ends the target, and a second request reads the tree without it
+        Kit.TreeFake.RemoveNode 3
+        Request "element.find", "{""selector"":{""role"":""button""},""all"":true}", 2
+        Assert.Strict.AreEqual "[]", Kit.Field(Kit.Sink.LastLine, "result.nodes")
+        Kit.InputFake.Held(2).Done 3
+        Kit.InputFake.Held(3).Done
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ATargetDrawnAgainIsLookedForAgain()
+        Build
+        Kit.InputFake.HoldSteps = True
+        Request "element.click", "{""selector"":{""id"":""toolbar.build""}}"
+        Kit.InputFake.Held(1).Done
+        Kit.TreeFake.RemoveNode 3
+        Kit.TreeFake.AddNode 2, "toolbar.build", "button", "Build", True, 10, 5, 50, 20
+        Kit.InputFake.Held(2).Done 6
+        Kit.InputFake.Held(3).Done
+        Assert.Strict.AreEqual "3", Kit.Field(Kit.Sink.LastLine, "result.node.handle")
+        Assert.Strict.AreEqual "6", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+        ' two for the aim, one for what the press landed on, one for the target again
+        Assert.Strict.AreEqual 4&, Reads()
+    End Sub
+
+    [TestCase]
+    Public Sub Click_AnUnknownLandingIsElsewhere()
+        Build
+        Kit.InputFake.PressLands = 99
+        Request "element.click", "{""handle"":3}"
+        Assert.Strict.AreEqual "landedElsewhere", Kit.LastCode()
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "error.data.on")
+    End Sub
+
+    [TestCase]
+    Public Sub Pointer_APressIsReadForOnceBeforeIt()
+        Build
+        Kit.SourceFake.Hold = True
+        Request "input.pointer", "{""action"":""doubleClick"",""x"":20,""y"":10}"
+        Assert.Strict.AreEqual "move 20,10", Steps()
+        Kit.SourceFake.Complete 1
+        Assert.Strict.AreEqual "down left 1 20,10; up left 1 20,10; down left 2 20,10; up left 2 20,10", Steps()
+        Assert.Strict.AreEqual 1&, Reads()
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        ' a press goes out even when the tree cannot be read
+        Request "input.pointer", "{""action"":""down"",""x"":20,""y"":10}"
+        Kit.SourceFake.Readings(2).Fail "the page is gone"
+        Assert.Strict.AreEqual "down left 1 20,10", Steps()
+        Request "input.lastPress", "{}"
+        Assert.Strict.AreEqual "null", Kit.Field(Kit.Sink.LastLine, "result.landedOn")
+    End Sub
+
+    [TestCase]
+    Public Sub ScrollIntoView_ReadsTheBoundsAfterTheScroll()
+        Build
+        Kit.InputFake.ScrollBy = 7
+        Request "element.scrollIntoView", "{""handle"":3}"
+        Assert.Strict.AreEqual "scroll 3", Steps()
+        Assert.Strict.AreEqual "{""x"":10,""y"":12,""w"":50,""h"":20}", Kit.Field(Kit.Sink.LastLine, "result.bounds")
+        Request "element.scrollIntoView", "{""handle"":99}"
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+        Assert.Strict.AreEqual "", Steps()
+    End Sub
+
+    [TestCase]
+    Public Sub Capture_AnElementIsReadForAndARectIsNot()
+        Build
+        Request "capture.raster", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":10,""h"":10}}}"
+        Assert.Strict.AreEqual 0&, Reads()
+        Assert.Strict.AreEqual 1&, Kit.SourceFake.Jobs.Count
+        ' a capture is an action: the next waits for its end
+        Dim job As IaCaptureJob = Kit.SourceFake.Jobs(1)
+        job.Fail "refused", "the test ends it"
+        Request "capture.raster", "{""target"":{""handle"":3}}", 2
+        Assert.Strict.AreEqual 1&, Reads()
+        Assert.Strict.AreEqual 2&, Kit.SourceFake.Jobs.Count
+        Set job = Kit.SourceFake.Jobs(2)
+        Assert.Strict.AreEqual 3&, job.Handle
+        job.Fail "refused", "the test ends it"
+        Request "capture.raster", "{""target"":{""handle"":99}}", 3
+        Assert.Strict.AreEqual "stale", Kit.LastCode()
+    End Sub
+End Module

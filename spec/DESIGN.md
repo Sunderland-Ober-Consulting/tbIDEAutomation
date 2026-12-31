@@ -1373,6 +1373,27 @@ ones marked **asks the launcher session** need that session's work and so the ow
     shown with the mouse, and its wording is the IDE's own), and members of `project.files` (it tells
     what the project holds, and the state of a file on disk is what the explorer shows and watches).
     Protocol 1.8.
+44. **`element.click` with `clickCount` n is n presses, counted 1 to n** (`SPEC.md` section 5.2).
+    **Taken (owner, 2026-12-31)**, in place of one press that carries the count (2026-12-26). A
+    person's double click is two presses, and a control may act on the second alone when the first
+    came before it: the code editor selects no word for one press that carries 2. `input.pointer`
+    keeps both: `doubleClick` is the two presses, and `click` carries the count it is given, so that a
+    client that has sent the first press can send the second. A press that landed on an element that
+    had gone before it could be read is `landedElsewhere` with `on: null`, where it passed as a
+    success. Protocol 1.9.
+45. **`deltaX` and `deltaY` are the wheel event's own values, not a distance** (`SPEC.md` section
+    5.3). **Taken (owner, 2026-12-31).** The code editor moves by the same step whatever the value,
+    and a list drawn by an add-in by the value itself, so a distance would be a promise that the
+    IDE cannot keep for every control. The alternative weighed: the IDE repeats the event until the
+    distance is reached (it cannot tell how far a control scrolled, nor that it is at its end).
+46. **A backend may have its element tree read when asked** (`IaElementSource`, `IaElement.twin`).
+    **Taken (owner, 2026-12-31).** A backend whose elements live in a web page is asked on the
+    thread that the page answers on, so it cannot answer within a call. The library asks for a
+    reading, and works on that reading alone. The alternatives weighed: one call that refreshes the
+    tree for everyone (a wait that looks at the tree while a click runs would change what the click
+    is judged by), and a copy that the backend keeps in step with the page (the page changes
+    thousands of times while a person types, and a hit test needs the order of stacking). A backend
+    with a tree of its own implements `IaElementTree`, as before. The protocol does not change.
 
 ## 14. Open questions, for the lead and for Wayne
 

@@ -158,6 +158,13 @@ End Class
 
 [COMCreatable(False)]
 Class IaServer
+    Implements IaReadingOwner
+
+    ' For a tree that is read when asked: the least time between two readings for the waits (or
+    ' twice the last one's), and how long past its timeout an element.wait waits for its first.
+    Private Const WAIT_READ_MS As Double = 50
+    Private Const READ_GRACE_MS As Double = 900
+
     Private mBackend As IaIdeBackend
     Private mOut As IaOutput
     ' mOut again, when it takes a flood's lines to write them together; else Nothing.
@@ -197,8 +204,17 @@ Class IaServer
     ' The debugger.evaluate that timed out and that the running compiler.restart ends, or Nothing.
     Private mStalled As IaCall
 
-    ' The element domain, when the backend implements IaElementTree; Nothing otherwise.
+    ' The backend's tree and the element domain, when the backend implements IaElementTree or
+    ' IaElementSource; Nothing otherwise.
+    Private mTrees As IaTrees
     Private mElements As IaElements
+    ' For a tree that is read: the reading the open waits share, its number, and when it began; the
+    ' domain over the last one completed, and when the next is due.
+    Private mWaitReading As IaTreeReading
+    Private mWaitSerial As Long
+    Private mWaitReadMs As Double
+    Private mWaitElements As IaElements
+    Private mNextWaitRead As Double
     ' The ui condition with exceptions, when the backend implements IaIdleExcept beside the tree.
     Private mIdleExcept As IaIdleExcept
     ' The input domain, when the backend implements IaInputSink; Nothing otherwise.
@@ -458,8 +474,20 @@ Class IaServer
         ' the element domain over the backend's tree (IaElement.twin)
         Set mElements = Nothing
         Set mIdleExcept = Nothing
-        If TypeOf mBackend Is IaElementTree Then
-            Dim tree As IaElementTree = mBackend
+        Set mTrees = Nothing
+        Set mWaitReading = Nothing
+        Set mWaitElements = Nothing
+        mNextWaitRead = 0
+        Dim source As IaElementSource
+        Dim tree As IaElementTree
+        If TypeOf mBackend Is IaElementSource Then
+            Set source = mBackend
+        ElseIf TypeOf mBackend Is IaElementTree Then
+            Set tree = mBackend
+        End If
+        If Not source Is Nothing Or Not tree Is Nothing Then
+            Set mTrees = New IaTrees
+            mTrees.Init source, tree
             Set mElements = New IaElements
             mElements.Init tree, Me
             If TypeOf mBackend Is IaIdleExcept Then Set mIdleExcept = mBackend
@@ -471,11 +499,7 @@ Class IaServer
         If TypeOf mBackend Is IaInputSink Then
             Dim inputSink As IaInputSink = mBackend
             Set mInput = New IaInput
-            If mElements Is Nothing Then
-                mInput.Init inputSink, Nothing, Nothing, mClock
-            Else
-                mInput.Init inputSink, tree, mElements, mClock
-            End If
+            mInput.Init inputSink, mTrees, mElements, mClock
             AddServed caps, mInput.Methods()
         End If
         ' the command and menu domains (IaMenu.twin), with menu.open, invoke and close when there
@@ -538,10 +562,8 @@ Class IaServer
         Set mCaptures = Nothing
         If TypeOf mBackend Is IaCaptureModel Then
             Dim captureModel As IaCaptureModel = mBackend
-            Dim captureTree As IaElementTree
-            If TypeOf mBackend Is IaElementTree Then Set captureTree = mBackend
             Set mCaptures = New IaCaptures
-            mCaptures.Init captureModel, mBackend, captureTree, Me, Listed(theirs, "capture.vector"), _
+            mCaptures.Init captureModel, mBackend, mTrees, Me, Listed(theirs, "capture.vector"), _
                 Listed(theirs, "capture.window"), Listed(theirs, "capture.alpha")
             AddServed caps, mCaptures.Methods()
         End If
@@ -808,7 +830,10 @@ Class IaServer
         Dim w As IaWait
         For Each w In Snapshot()
             If w.Kind = "change" And w.View = view Then
-                If Not ChangeExcepted(w, within) Then
+                If JudgedLater(w, within) Then
+                    ' once the tree has been read (LookForWaits)
+                    w.Unjudged.Add Array(within, st.ChangedMs, mWaitSerial)
+                ElseIf Not ChangeExcepted(w, within) Then
                     w.Counted = True
                     w.LastCountedMs = st.ChangedMs
                 End If
@@ -1021,6 +1046,10 @@ Class IaServer
             If mConsole.Running Then mConsole.Tick
             If mEnded Then Exit Sub
         End If
+        If mWaits.Count > 0 Then
+            LookForWaits
+            If mEnded Then Exit Sub
+        End If
         Dim now As Double = mClock.NowMs()
         ' a wait answers its own result at its timeout (SPEC.md section 2, "Time limits")
         Dim w As IaWait
@@ -1031,7 +1060,7 @@ Class IaServer
         Dim due As New Collection
         Dim c As IaCall
         For Each c In mCalls
-            If Not c.Lapsed And c.Deadline <= now Then due.Add c
+            If Not c.Lapsed And c.Deadline <= now And Not AwaitsReading(c) Then due.Add c
         Next
         Dim data As IaValue
         Dim state As IaValue
@@ -1369,9 +1398,138 @@ Class IaServer
         wait.StartMs = mClock.NowMs()
         If wait.Kind = "frames" Then wait.Target = mBackend.Frame() + wait.Target
         If wait.Kind = "change" Then wait.DifferedAtStart = Version(wait.View) <> wait.From
+        wait.ReadAfter = mWaitSerial
         mWaits.Add wait
+        LookForWaits
+        If mEnded Or c.Finished Then Exit Sub
         CheckWait wait, wait.StartMs
     End Sub
+
+    ' ---- a tree that is read when asked, for the waits -----------------------------------------
+
+    Private Function TreeIsRead() As Boolean
+        If mTrees Is Nothing Then Return False
+        Return Not mTrees.Live
+    End Function
+
+    ' Whether the wait looks at the tree now; fresh is set when no reading begun since it began,
+    ' or since its first change not judged, has ended.
+    Private Function WaitReads(ByVal w As IaWait, ByRef fresh As Boolean) As Boolean
+        fresh = Not w.WasRead
+        Select Case w.Kind
+            Case "element"
+                Return True
+            Case "idle"
+                If w.Excepts Is Nothing Or mIdleExcept Is Nothing Then Return False
+                Dim c As Variant
+                For Each c In w.Conditions
+                    If c = "ui" Then Return True
+                Next
+            Case "change"
+                Return w.Unjudged.Count > 0
+        End Select
+        Return False
+    End Function
+
+    ' Has the tree read for the waits that look at it, one reading for them all, when one is due.
+    Private Sub LookForWaits()
+        If Not TreeIsRead() Or Not mWaitReading Is Nothing Then Exit Sub
+        Dim w As IaWait
+        Dim wanted As Boolean
+        Dim fresh As Boolean
+        Dim now_ As Double = mClock.NowMs()
+        For Each w In mWaits
+            If WaitReads(w, fresh) Then
+                If fresh Or now_ >= mNextWaitRead Then wanted = True
+            End If
+        Next
+        If Not wanted Then Exit Sub
+        Dim r As New IaTreeReading
+        mWaitSerial = mWaitSerial + 1
+        mWaitReadMs = now_
+        Set mWaitReading = r
+        mTrees.Read r, Me
+    End Sub
+
+    ' The waits' reading has ended: each wait that was open when it began is judged by it.
+    Private Sub IaReadingOwner_ReadingEnded(ByVal r As IaTreeReading)
+        If Not r Is mWaitReading Then Exit Sub
+        Set mWaitReading = Nothing
+        If mEnded Then Exit Sub
+        Dim now As Double = mClock.NowMs()
+        Dim pause As Double = 2 * (now - mWaitReadMs)
+        If pause < WAIT_READ_MS Then pause = WAIT_READ_MS
+        mNextWaitRead = now + pause
+        Set mWaitElements = Nothing
+        If Not r.Failed Then Set mWaitElements = mElements.Over(r.Tree)
+        Dim serial As Long = mWaitSerial
+        Dim w As IaWait
+        For Each w In Snapshot()
+            If w.ReadAfter < serial And Not w.Call_.Finished Then
+                w.WasRead = True
+                If w.Kind = "element" Then
+                    If r.Failed Then
+                        RemoveWait w
+                        w.Call_.Fail IaWire.ErrRefused, "the IDE failed: " & r.Message
+                    Else
+                        JudgeElement w, now, mWaitElements
+                    End If
+                ElseIf w.Kind = "change" Then
+                    JudgeChanges w, serial
+                    CheckWait w, now
+                End If
+            End If
+            If mEnded Then Exit Sub
+        Next
+    End Sub
+
+    ' Whether a change must wait for a reading of the tree before except is applied to it.
+    Private Function JudgedLater(ByVal w As IaWait, ByVal within As Collection) As Boolean
+        If w.Excepts Is Nothing Or within Is Nothing Or Not TreeIsRead() Then Return False
+        Return within.Count > 0
+    End Function
+
+    ' Judges the changes that came before reading serial began, by that reading. When it failed,
+    ' none is left out.
+    Private Sub JudgeChanges(ByVal w As IaWait, ByVal serial As Long)
+        Dim nodes As Collection
+        If Not mWaitElements Is Nothing Then Set nodes = mWaitElements.Excepted(w.Excepts)
+        Dim later As New Collection
+        Dim e As Variant
+        Dim handles As Collection
+        For Each e In w.Unjudged
+            If e(2) >= serial Then
+                later.Add e
+            Else
+                Set handles = e(0)
+                If Not AllInside(handles, nodes, mWaitElements) Then CountChange w, CDbl(e(1))
+            End If
+        Next
+        Set w.Unjudged = later
+    End Sub
+
+    Private Sub CountChange(ByVal w As IaWait, ByVal ms As Double)
+        w.Counted = True
+        If ms > w.LastCountedMs Then w.LastCountedMs = ms
+    End Sub
+
+    ' Whether every element is one of the nodes or inside one; false when there is no node.
+    Private Function AllInside(ByVal handles As Collection, ByVal nodes As Collection, ByVal elements As IaElements) As Boolean
+        If nodes Is Nothing Then Return False
+        If nodes.Count = 0 Then Return False
+        Dim h As Variant
+        For Each h In handles
+            If Not elements.IsInside(CLng(h), nodes) Then Return False
+        Next
+        Return True
+    End Function
+
+    ' Whether the call is an element.wait running over a tree that is read, which answers for its
+    ' own timeout (CheckElement).
+    Private Function AwaitsReading(ByVal c As IaCall) As Boolean
+        If Not c.Running Or c.PendingWait Is Nothing Then Return False
+        Return c.PendingWait.Kind = "element" And TreeIsRead()
+    End Function
 
     ' ---- wait.* (SPEC.md sections 5.15 and 6) ------------------------------------------------
 
@@ -1574,22 +1732,22 @@ Class IaServer
     Private Function ChangeExcepted(ByVal w As IaWait, ByVal within As Collection) As Boolean
         If w.Excepts Is Nothing Or within Is Nothing Or mElements Is Nothing Then Return False
         If within.Count = 0 Then Return False
-        Dim nodes As Collection = mElements.Excepted(w.Excepts)
-        If nodes.Count = 0 Then Return False
-        Dim h As Variant
-        For Each h In within
-            If Not mElements.IsInside(CLng(h), nodes) Then Return False
-        Next
-        Return True
+        Return AllInside(within, mElements.Excepted(w.Excepts), mElements)
     End Function
 
     ' The time since which a condition has held for a wait: for ui with except, as the backend's
-    ' IaIdleExcept answers for the excepted elements' bounds.
+    ' IaIdleExcept answers for the excepted elements' bounds, as the last reading has them when the
+    ' tree is one that is read; nothing is excepted before the first.
     Private Function HeldSinceFor(ByVal w As IaWait, ByVal condition As String) As Double
         If condition = "ui" And Not w.Excepts Is Nothing And Not mIdleExcept Is Nothing Then
+            Dim elements As IaElements = mElements
+            If TreeIsRead() Then
+                If Not w.WasRead Or mWaitElements Is Nothing Then Return HeldSince(condition)
+                Set elements = mWaitElements
+            End If
             Dim areas As New Collection
             Dim n As IaNode
-            For Each n In mElements.Excepted(w.Excepts)
+            For Each n In elements.Excepted(w.Excepts)
                 If Not n.Bounds Is Nothing Then
                     If Not n.Bounds.IsEmpty() Then areas.Add n.Bounds
                 End If
@@ -1654,6 +1812,15 @@ Class IaServer
                 Dim done As Boolean
                 Dim moved As Boolean
                 Dim lastMs As Double
+                If w.Unjudged.Count > 0 And nowMs < w.Call_.Deadline Then
+                    ' unless one that except does not leave out has come already, the answer waits
+                    ' for the reading
+                    If w.QuietMs >= 0 Or Not (w.DifferedAtStart Or w.Counted) Then Exit Sub
+                End If
+                If w.Unjudged.Count > 0 Then
+                    Dim newest As Variant = w.Unjudged(w.Unjudged.Count)
+                    CountChange w, CDbl(newest(1))
+                End If
                 If w.Excepts Is Nothing Then
                     moved = ver <> w.From
                     ' quietMs counts from the request at the earliest
@@ -1697,9 +1864,28 @@ Class IaServer
     ' Answers element.wait once its state holds, or at its timeout, with the match the selector
     ' picks: null for present and visible at the timeout, and for gone once it holds.
     Private Sub CheckElement(ByVal w As IaWait, ByVal nowMs As Double)
+        If Not TreeIsRead() Then
+            JudgeElement w, nowMs, mElements
+            Exit Sub
+        End If
+        ' a reading judges it as it ends: here, only the timeout
+        If nowMs < w.Call_.Deadline Then Exit Sub
+        If w.WasRead Then
+            Dim r As IaValue = IaJson.NewObject()
+            If w.LastHit Is Nothing Then r.SetMember "node", IaJson.NewNull() Else r.SetMember "node", w.LastHit
+            AnswerWith w, r
+        ElseIf nowMs >= w.Call_.Deadline + READ_GRACE_MS Then
+            RemoveWait w
+            Dim d As IaValue = IaJson.NewObject()
+            d.SetMember "state", IdeView()
+            w.Call_.Fail IaWire.ErrTimeout, "element.wait did not finish within its timeout", d
+        End If
+    End Sub
+
+    Private Sub JudgeElement(ByVal w As IaWait, ByVal nowMs As Double, ByVal elements As IaElements)
         On Error GoTo Failed
         Dim gone As Boolean
-        Dim found As Collection = mElements.Search(w.Selector, gone)
+        Dim found As Collection = elements.Search(w.Selector, gone)
         If w.State = "visible" Then
             Dim shown As New Collection
             Dim n As IaNode
@@ -1715,12 +1901,14 @@ Class IaServer
         Else
             met = Not hit Is Nothing
         End If
+        Set w.LastHit = Nothing
+        If Not hit Is Nothing Then Set w.LastHit = elements.NodeJson(hit)
         If Not met And nowMs < w.Call_.Deadline Then Exit Sub
         Dim r As IaValue = IaJson.NewObject()
         If hit Is Nothing Then
             r.SetMember "node", IaJson.NewNull()
         Else
-            r.SetMember "node", mElements.NodeJson(hit)
+            r.SetMember "node", w.LastHit
         End If
         On Error GoTo 0
         AnswerWith w, r
@@ -1809,7 +1997,7 @@ Class IaServer
         End If
         If Not mElements Is Nothing Then
             If mElements.Serves(c.Method) Then
-                mElements.Handle c
+                If mTrees.Live Then mElements.Handle c Else mElements.HandleRead c, mTrees
                 Exit Sub
             End If
         End If
@@ -2084,6 +2272,9 @@ Class IaServer
         Set mHeld = New Collection
         If Not mMenus Is Nothing Then mMenus.Abandon
         If Not mInput Is Nothing Then mInput.Abandon
+        If Not mWaitReading Is Nothing Then mWaitReading.Detach
+        Set mWaitReading = Nothing
+        Set mWaitElements = Nothing
         Dim c As IaCall
         For Each c In mCalls
             c.Detach
@@ -2229,5 +2420,10 @@ Class IaWait
     Public DifferedAtStart As Boolean  ' change with except: the version was not from at the start
     Public Counted As Boolean          ' change: a change came that except did not leave out
     Public LastCountedMs As Double     ' change: when the last such change came
+    ' For a tree that is read when asked:
+    Public ReadAfter As Long           ' the number of the last reading begun before the wait
+    Public WasRead As Boolean          ' whether a reading begun since has ended
+    Public LastHit As IaValue          ' element: the match in the last reading, a Node; Nothing for none
+    Public Unjudged As New Collection  ' change: Array(within, ms, the last reading begun before it)
 End Class
 

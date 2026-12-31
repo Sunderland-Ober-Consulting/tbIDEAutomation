@@ -9,6 +9,8 @@ Module Kit
     Public TreeFake As FakeTree
     ' The backend of BeginInput, whose Tree is TreeFake.
     Public InputFake As FakeInput
+    ' The backend of BeginSource, whose Input is InputFake: its tree is read when asked.
+    Public SourceFake As FakeSource
     ' The backend of BeginMenus, whose Input is InputFake.
     Public MenusFake As FakeMenus
     ' The backend of BeginDialogs, and its model; and the nested pump it is given.
@@ -81,6 +83,21 @@ Module Kit
         Set Sink = New FakeOutput
         Set Clock = New FakeClock
         Set Server = New IaServer(InputFake, Sink, Clock)
+        Server.Start
+        Send "{""id"":0,""method"":""configure""}"
+        Server.SignalReady
+    End Sub
+
+    ' As BeginInput, with a backend whose tree is read when asked (IaElementSource), and which
+    ' draws.
+    Public Sub BeginSource()
+        Set SourceFake = New FakeSource
+        Set InputFake = SourceFake.Input
+        Set TreeFake = InputFake.Tree
+        Set Backend = TreeFake.Inner
+        Set Sink = New FakeOutput
+        Set Clock = New FakeClock
+        Set Server = New IaServer(SourceFake, Sink, Clock)
         Server.Start
         Send "{""id"":0,""method"":""configure""}"
         Server.SignalReady
