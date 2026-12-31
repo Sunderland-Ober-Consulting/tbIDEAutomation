@@ -913,6 +913,9 @@ export async function clickQuickFind(c, name) {
 async function findPanel(c) {
   const shown = (await ask(c, "layout.get")).panels.some((p) => p.shown && p.title.trim() === "FIND / REPLACE");
   if (!shown) return null;
+  return windowNodes(c);
+}
+async function windowNodes(c) {
   const { nodes, children } = await ask(c, "element.tree");
   const inside = new Set(Object.values(children).flat());
   const byHandle = new Map(nodes.map((n) => [n.handle, n]));
@@ -966,6 +969,129 @@ export async function clickFindPanel(c, caption) {
   if (!part) throw new Error(`the FIND / REPLACE panel shows no ${caption}`);
   await ask(c, "element.click", { handle: part.handle });
 }
+// ------------------------------------------------------------------ the Object Browser
+
+// The open Object Browser: its dialog, its elements in tree order, and what is under one of them; null when none is open.
+async function objectBrowser(c) {
+  const box = (await dialogs(c)).findLast((d) => d.kind !== "native" && d.title.trim() === "Object Browser");
+  if (!box) return null;
+  const tree = await unless(["stale"], null, () => ask(c, "element.tree", { root: box.handle }));
+  if (!tree) return null;
+  const byHandle = new Map(tree.nodes.map((n) => [n.handle, n]));
+  const under = (h) => (tree.children[h] ?? []).flatMap((k) => [...(byHandle.has(k) ? [byHandle.get(k)] : []), ...under(k)]);
+  return { box, all: under(box.handle), under };
+}
+const textsOf = (nodes) => nodes.filter((n) => n.visible).map((n) => flat(n.text)).filter(Boolean);
+// The list with this name, and its rows: each the row's element with its texts, the glyph first, then the name and what stands at
+// its right; null while the list does not show. A list with nothing in it shows one text, which is no row.
+function obList(ob, label) {
+  const list = ob.all.find((n) => n.role === "list" && n.name.trim() === label && n.visible);
+  if (!list) return null;
+  const rows = ob.under(list.handle).filter((n) => n.role === "listItem" || n.role === "button").map((node) => ({ node, texts: textsOf([node, ...ob.under(node.handle)]) }));
+  return { list, rows: rows.filter((r) => r.texts.length > 1) };
+}
+const obPart = (ob, part) => ob.all.findLast((n) => n.visible && ["button", "textBox", "splitter"].includes(n.role) && [flat(n.name), flat(n.text)].includes(part));
+const obLibrary = (ob) => ob.all.find((n) => n.role === "comboBox" && n.visible);
+const OB_SEARCH = "Search components and members";
+
+export const obOpen = async (c) => (await dialogs(c)).some((d) => d.kind !== "native" && d.title.trim() === "Object Browser");
+/**
+ * The open Object Browser as a person sees it, null when none is open. A row is its glyph, its name, and the text at its right in
+ * brackets, with * before the selected one. Whether a row is in italics the protocol does not say.
+ */
+export async function obState(c) {
+  const ob = await objectBrowser(c);
+  if (!ob) return null;
+  const listed = (label) => obList(ob, label)?.rows.map(({ node, texts: [glyph, name, right] }) => `${node.states.includes("selected") ? "*" : ""}${glyph} ${name}${right ? ` (${right})` : ""}`) ?? null;
+  const library = obLibrary(ob);
+  const search = obPart(ob, OB_SEARCH);
+  const view = ["Browse", "Results"].find((v) => obPart(ob, v)?.states.includes("pressed"));
+  if (!view) throw new Error("the IDE does not say which of the Object Browser's buttons Browse and Results is pressed");
+  const from = ob.all.findLastIndex((n) => n.text.trim() === "Description");
+  const go = ob.all.findIndex((n) => n.text.trim() === "Go to Definition");
+  const focused = ob.all.find((n) => n.focused);
+  return {
+    library: library.properties.value,
+    libraries: (await ask(c, "element.items", { handle: library.handle })).items.map((i) => i.text),
+    search: search.properties.value,
+    matchCase: !!obPart(ob, "Match case")?.states.includes("pressed"),
+    view,
+    components: listed("Components"),
+    members: listed("Members"),
+    results: listed("Search results"),
+    counts: textsOf(ob.all).filter((t) => /^\d+ items$/.test(t)),
+    componentsWidth: Math.round(obList(ob, "Components")?.list.bounds.w ?? 0),
+    description: textsOf(ob.all.slice(from + 1, go).filter((n) => n.role !== "button")).join(" "),
+    goToDefinition: ob.all[go].visible ? "visible" : "hidden",
+    focus: focused === search ? "search" : flat(focused?.name) || focused?.role || null,
+  };
+}
+/** Clicks the row with this name in one of its lists; false when the list has none. */
+export async function obClickRow(c, label, name, { clickCount = 1 } = {}) {
+  const ob = await objectBrowser(c);
+  const row = ob && obList(ob, label)?.rows.find((r) => r.texts[1] === name);
+  if (row) await ask(c, "element.click", { handle: row.node.handle, clickCount });
+  return !!row;
+}
+/** Clicks one of its parts, by its name or its text; false when it shows none. */
+export async function obClick(c, part) {
+  const ob = await objectBrowser(c);
+  const node = ob && obPart(ob, part);
+  if (node) await ask(c, "element.click", { handle: node.handle });
+  return !!node;
+}
+/** The middle of one of its parts, or null. */
+export async function obAt(c, part) {
+  const ob = await objectBrowser(c);
+  const node = ob && obPart(ob, part);
+  return node ? centre(node.bounds) : null;
+}
+/** Chooses a library in the box Project / Library; false when the box does not have it. */
+export async function obSetLibrary(c, text) {
+  const ob = await objectBrowser(c);
+  const { items } = await ask(c, "element.items", { handle: obLibrary(ob).handle });
+  const field = ob.box.fields.find((f) => f.label.trim() === "Project / Library");
+  if (!field || !items.some((i) => i.text === text)) return false;
+  await ask(c, "dialog.setField", { handle: ob.box.handle, field: field.id, value: text });
+  return true;
+}
+// What the open filter or sort list shows, from its caption on. It lies over the dialog and is not in it, the last thing in the window.
+async function obMenu(c) {
+  const nodes = await windowNodes(c);
+  const at = nodes.findLastIndex((n) => /^(?:Show (?:component|member) types|Sort (?:components|members|results))$/.test(flat(n.text)));
+  return at < 0 ? [] : nodes.slice(at);
+}
+export const obMenuText = async (c) => textsOf(await obMenu(c)).join(" ");
+const OB_OPTIONS = { showInherited: "Show inherited members", showNonPublic: "Show private members", alphabetical: "Alphabetical", declared: "Declaration order" };
+/** Clicks the box in the open list that stands for a setting, by the setting's name in the page; false when there is none. */
+export async function obClickOption(c, setting) {
+  const box = optionOf(await obMenu(c), OB_OPTIONS[setting]);
+  if (box) await ask(c, "element.click", { handle: box.handle });
+  return !!box;
+}
+/** Presses its copy button; what the clipboard has then, null when nothing came. */
+export async function obCopy(c, { timeout = 3000 } = {}) {
+  await ask(c, "clipboard.set", { text: "" });
+  if (!(await obClick(c, "Copy selection or declaration"))) throw new Error("the Object Browser shows no copy button");
+  return (await until(async () => (await ask(c, "clipboard.get")).text, timeout)) || null;
+}
+const IDE_KEY = "HKEY_CURRENT_USER\\Software\\VB and VBA Program Settings\\twinBASIC_IDE";
+/** What it has saved in the IDE's setting OBJECT_BROWSER, in the registry tree; null when it has saved nothing. */
+export async function obSaved(c) {
+  // a key's values are under its member ""
+  const value = (await ask(c, "registry.read", { key: IDE_KEY })).tree[""]?.OBJECT_BROWSER;
+  const text = value?.data ?? value;
+  return text ? JSON.parse(text) : null;
+}
+/** The caret in the code editor, whether the editor is read-only, and whether it has the focus. */
+export async function editorPlace(c) {
+  const { line, column, focused } = await ask(c, "editor.get");
+  const editor = (await ask(c, "element.find", { selector: { role: "editor" } })).nodes[0];
+  return { line, column, readOnly: editor.states.includes("readOnly"), focused };
+}
+/** Whether a box to type a name in shows in the code editor, as Monaco's for Rename Symbol: a text box that is not Quick Find's. */
+export const renameBoxShown = async (c) => (await editorNodes(c)).some((n) => n.role === "textBox" && n.visible && !/^(?:Editor content|Find|Replace)\b/.test(n.name));
+
 /** The page's own alerts since this was last read, each { message }: native message boxes, which guard() records. One still up is answered. */
 export async function pageAlerts(c) {
   for (const b of await nativeBoxes(c)) await unless(["stale"], null, () => ask(c, "dialog.answer", { handle: b.handle, button: b.buttons[0].text }));

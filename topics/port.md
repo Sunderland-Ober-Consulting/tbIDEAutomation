@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty-four that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty-five that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -179,7 +179,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Twenty-four tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and four cases of `addin:keys`:
+Twenty-five tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and four cases of `addin:keys`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -193,6 +193,7 @@ Twenty-four tests, with their edits in `lane/page-edits.mjs`, written and run on
 | `ide:console-space` | `console.input`, `language.pending`, `options.set`, `editor.open`, `editor.setCursor`, `editor.get`, `layout.get`, `element.find` and `element.click` on the console's input, `input.key`, `input.text`, `debugger.get` |
 | `ide:hover-values` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.revealLine`, `editor.decorations`, `editor.widgets`, `input.pointer`, `input.key`, `debugger.get` |
 | `ide:language` | `editor.open`, `editor.setCursor`, `editor.get`, `editor.decorations`, `input.key`, `input.text`, `menu.bar`, `menu.open`, `menu.invoke`, `options.get`, `problems.get`, and the language packs of its environment's APPDATA read beside the install's |
+| `ide:object-browser` | `element.tree`, `element.click` and `element.items` with the Object Browser's lists, `dialog.list` and `dialog.setField` with its box Project / Library as a field, `menu.*`, `input.*`, the private clipboard, `registry.read`, and `editor.open`, `editor.get`, `editor.text`, `editor.setCursor`, `editor.setSelection`, `editor.positionRect` |
 | `ide:packages` | for its first scenario, the import and Cancel: `dialog.queueAnswer` with the picker `openPackage`, `compiler.tap` with `compiler.tapDetail`, `element.*` with the References page's ticks, `project.files`, `project.get`. Those two cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `packages` of `jobs/port-lanes.job.json`, about a minute, with `--cases`). For the second, never run, which replaces an embedded package, also `editor.open` and `editor.setText` |
 | `ide:quick-find-keys` | `editor.*` with `selections` (1.11), `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
@@ -243,6 +244,9 @@ Twenty-four tests, with their edits in `lane/page-edits.mjs`, written and run on
   options are saved as the value `GENERAL`, one `registry.changed` for each save;
 - a click on a package's tick changes that row's `checked` alone, and neither the other rows nor their order. The page's working copy of the references, which `packages` compares over CDP after each click, has no
   counterpart, so `toggleReference` compares the rows shown;
+- in the Object Browser, each list is an element of role `list` with the page's name (`Components`, `Members`, `Search results`), which has the focus after a click in it; a row has the state `selected`, and its glyph, its name and the text at
+  its right are elements of its own; Browse, Results and Aa have the state `pressed` while they are on; and the open filter or sort list is the last thing in the window;
+- a code editor that takes no typing has the state `readOnly`, and Monaco's box for Rename Symbol is a `textBox` inside the editor;
 - a press where the status bar is empty takes the focus from everything (`focusNothing`), and Monaco's command palette takes it from the code editor;
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
 
@@ -261,6 +265,9 @@ layout, hides the window and applies the default layout, which has the add-in ma
 
 **The three cases P17 of `addin:widgets` fail by design**, with `not ported to the protocol: ...`: they register a hover provider in the page by JavaScript, as an add-in could, and nothing runs in the IDE through the
 protocol. The first checks the IDE's own hover before it fails. The three cases P16, on the widgets that an add-in adds through its API, are whole.
+
+**In `object-browser`**, whether a row is in italics has no counterpart: the base class's name beside it, which is checked, says the same. By tblaunch's sources, 83.0 gives the rows and the parts of the Object Browser as elements, but not its lists,
+a row's `selected`, a button's `pressed`, or an editor's `readOnly`. Its session has not been told.
 
 **In `addin:keys`**, the check that the IDE keeps the names of the add-ins' shortcuts in lower case went with the page's table of them.
 

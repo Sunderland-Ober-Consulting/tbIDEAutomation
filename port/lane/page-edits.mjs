@@ -145,6 +145,108 @@ const paletteOpen = async (c) => !(await editorState(c))?.focused;
     [/c\.evaluate\("sigHelpIsExpanded"\)/g, "port.signatureExpanded(c)"],
   ],
 
+  "test/ide/object-browser.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    // the page's settings are the registry tree's, its clipboard the private one, and what is drawn is read by port.obState
+    [{ from: "// Keeps OBJECT_BROWSER in the page, blocks", until: 'scenario("object-browser"' }, ""],
+    ["c.evaluate(STATE_JS)", "port.obState(c)"],
+    ['c.evaluate("!!window.__twinBasicObjectBrowser")', "port.obOpen(c)"],
+    ["c.evaluate(EDITOR_JS)", "port.editorPlace(c)"],
+    ["    await c.evaluate(GUARD_JS);\n", ""],
+    // editor.setCursor, which follows each, gives the focus
+    [/^    await c\.evaluate\("editor\.focus\(\)"\);\n/gm, ""],
+    [
+      `    const p = await c.evaluate(ROW_JS(label, name));
+    assert.ok(p, \`the \${label} list has no row \${name}\`);
+    await clickAt(c, p.x, p.y, { clickCount });
+`,
+      `    assert.ok(await port.obClickRow(c, label, name, { clickCount }), \`the \${label} list has no row \${name}\`);
+`,
+    ],
+    [
+      { from: "  async function clickOn(css, n = 0) {", until: "  async function waitOpen(" },
+      `  async function clickOn(part) {
+    assert.ok(await port.obClick(c, part), \`the Object Browser shows no \${part}\`);
+    await sleep(300);
+  }
+`,
+    ],
+    [{ from: "    const p = await c.evaluate(`(() => {\n      const s = window.", until: "    assert.ok(p, `the Project / Library box" }, "    const p = await port.obSetLibrary(c, text);\n"],
+    [
+      { from: "    const p = await c.evaluate(`(() => {\n      const i = [...document", until: "    await sleep(300);\n  }\n  const openList" },
+      "    assert.ok(await port.obClickOption(c, setting), `the open list has no box for ${setting}`);\n",
+    ],
+    [{ from: "  const openList = () =>", until: "  before(async () => {" }, "  const openList = () => port.obMenuText(c);\n\n"],
+    // the parts by their names
+    [/"\.tbob-dialog \.tbob-viewbutton", 0/g, '"Browse"'],
+    [/"\.tbob-dialog \.tbob-viewbutton", 1/g, '"Results"'],
+    [/"\.tbob-dialog input\[type=search\]"/g, '"Search components and members"'],
+    [/clickOn\(MEMBER_FILTER, 1\)/g, 'clickOn("Filter member types")'],
+    ['".tbob-dialog .tbob-sortbutton", 1', '"Sort members"'],
+    [/"\.tbob-dialog \.tbob-searchcase"/g, '"Match case"'],
+    [/"\.tbob-dialog \.tbob-iconbutton", 0/g, '"Back"'],
+    [/"\.tbob-dialog \.tbob-iconbutton", 1/g, '"Forward"'],
+    [/"#obGoToDefinition"/g, '"Go to Definition"'],
+    ['".modalDialogContainer .msgBoxButton:not(#obGoToDefinition)"', '"Close"'],
+    ['    await clickOn(".modalDialogContainer .modalTitleBarCloseBtn");\n', "    await port.closeBox(c);\n"],
+    // whether a row is in italics has no counterpart: the base class's name beside it says the same
+    [/(?<=\)) italic(?=")/g, ""],
+
+    // View > Object Browser
+    [
+      { from: '    await clickOn("#rootMenuView");', until: "    t.diagnostic(J(items));\n    const item = items.find(" },
+      `    await c.ask("menu.open", { path: ["View"] });
+    const items = (await port.menuItems(c)).map(({ text, cls, x, y }) => ({ text, disabled: !!cls, x, y }));
+`,
+    ],
+    [{ from: "    const at = await c.evaluate(", until: "    await clickAt(c, at.x, at.y);" }, ""],
+    ["await clickAt(c, at.x, at.y);", "await clickAt(c, item.x, item.y);"],
+    [{ from: "    const title = await c.evaluate(", until: "    const s = await state();\n    t.diagnostic(J({ title, s }));" }, "    const title = (await port.boxes(c)).map((b) => b.title);\n"],
+
+    // Rename Symbol
+    [{ from: "    const rename = await c.evaluate(", until: "    t.diagnostic(J({ s, rename }));" }, "    const rename = await port.renameBoxShown(c);\n"],
+    [{ from: "    assert.ok(\n      rename.every(", until: "  });" }, '    assert.equal(rename, false, "the rename box shows");\n'],
+    ['const before = await c.evaluate("editor.getModel().getValue()");', 'const before = (await c.ask("editor.text", { file: HELPERS })).text;'],
+    [
+      { from: "    const p = await c.evaluate(`(() => {\n      const r = editor.getDomNode()", until: '    for (const type of ["mouseMoved", "mousePressed"' },
+      '    const p = await port.pointOf(c, TWICE, HELPERS_SRC[TWICE - 1].indexOf("Twice") + 3);\n',
+    ],
+    [{ from: "    const items = await c.evaluate(", until: "    t.diagnostic(J(items));\n    assert.ok(items.includes(" }, "    const open = await port.menuItems(c);\n    const items = open.map((i) => i.text);\n"],
+    [{ from: "    const item = await c.evaluate(`(() => {", until: "    await clickAt(c, item.x, item.y);\n    await sleep(2000);" }, '    const item = open.find((i) => i.text === "Rename Symbol F2");\n'],
+    [
+      { from: "    const after = await c.evaluate(`(() => ({", until: "    t.diagnostic(J({ box: after.box" },
+      `    const after = {
+      box: await port.renameBoxShown(c),
+      focus: (await editorNow()).focused,
+      text: (await c.ask("editor.text", { file: HELPERS })).text,
+    };
+`,
+    ],
+
+    [{ from: "    const text = await c.evaluate(\n", until: "    t.diagnostic(J({ e, text }));" }, '    const { file, lineText, lineCount } = await c.ask("editor.get");\n    const text = { file, lineText, lineCount };\n'],
+
+    // the copy button
+    ['    await c.evaluate("window.__copies.length = 0");\n', "    const copies = [];\n"],
+    [/await clickOn\("\.tbob-dialog \.tbob-desc-copy"\)/g, "copies.push(await port.obCopy(c))"],
+    ['    const copies = await c.evaluate("window.__copies");\n', ""],
+
+    // what is remembered
+    ['await c.evaluate(AT_JS(".tbob-dialog .tbob-splitter", 0))', 'await port.obAt(c, "Drag to resize component and member panes")'],
+    ['JSON.parse(await c.evaluate("window.__obSetting"))', "await port.obSaved(c)"],
+    ["    await c.evaluate(`window.__obSetting = \"\"`);\n", ""],
+
+    // Tab
+    [
+      { from: "    const where = async () =>\n      c.evaluate(", until: "    const seen = [];" },
+      `    const NAMES = { "Match case": "Aa", comboBox: "Project / Library" };
+    const where = async () => {
+      const { focus } = await state();
+      return NAMES[focus] ?? focus;
+    };
+`,
+    ],
+  ],
+
   // P17 puts JavaScript in the page: Monaco's hover provider, and a listener for the click. Its three cases end where they
   // register the first one; what the first of them checks before, the IDE's own hover, is checked.
   "test/addin/widgets.test.mjs": [

@@ -765,6 +765,80 @@ test("the focus on nothing: left alone when nothing has it, else a press in the 
   await assert.rejects(kit.focusNothing(at([bar[0], node("statusField", R(0, 980, 1600, 20))])), /no empty place/);
 });
 
+test("the Object Browser: what it shows, a click on a row, a part and an option, a library, a copy and what it saved", async () => {
+  const node = (handle, role, text, more = {}) => ({ handle, role, name: "", text, visible: true, enabled: true, focused: false, states: [], properties: {}, bounds: R(0, handle, 10, 10), ...more });
+  const hidden = { visible: false };
+  const row = (h, glyph, name, right, more) => [node(h, "listItem", "", more), [[node(h + 1, "label", glyph)], [node(h + 2, "label", name)], ...(right ? [[node(h + 3, "label", right)]] : [])]];
+  // [node, children], as the browser stands in Browse
+  const tree = [
+    [node(2, "comboBox", "", { properties: { value: "Demo (project)" } })], [node(3, "textBox", "", { name: "Search components and members", properties: { value: "ir" }, focused: true })],
+    [node(4, "button", "Aa", { name: "Match case" })], [node(5, "button", "", { name: "Back" })], [node(6, "button", "Browse", { name: "Browse components and their members", states: ["pressed"] })], [node(7, "button", "Results")],
+    [node(8, "label", "Components")], [node(9, "label", "1 items")], [node(10, "list", "", { name: "Components", bounds: R(0, 0, 400.4, 99) }), [row(20, "C", "Circle", null, { states: ["selected"] })]],
+    [node(11, "splitter", "", { name: "Drag to resize component and member panes", bounds: R(400, 0, 14, 100) })],
+    [node(12, "list", "", { name: "Members" }), [row(30, "ƒ", "Area", "Shape"), row(40, "F", "Radius")]], [node(13, "list", "", { name: "Search results", ...hidden }), [row(50, "C", "Demo.Circle", "Class", hidden)]],
+    [node(14, "label", "Description")], [node(15, "button", "", { name: "Copy selection or declaration" })], [node(16, "label", "Class")], [node(17, "label", "Circle  Public")],
+    [node(18, "button", "Go to Definition", hidden)], [node(19, "button", "Close")],
+  ];
+  const flatTree = (root, kids) => {
+    const nodes = [root];
+    const children = {};
+    (function add(parent, list) {
+      children[parent] = list.map(([n]) => n.handle);
+      for (const [n, below = []] of list) nodes.push(n), add(n.handle, below);
+    })(root.handle, kids);
+    return { nodes, children };
+  };
+  const menu = [[node(60, "label", "Sort members")], [node(61, "checkBox", "", { name: "Alphabetical" })], [node(62, "checkBox", "", { name: "Declaration order" })], [node(63, "label", "Declaration order")]];
+  const box = { handle: 1, kind: "dialog", title: "Object Browser", text: "", buttons: [], bounds: R(0, 0, 9, 9), fields: [{ id: "lib", label: "Project / Library" }] };
+  let copied = null;
+  const answers = {
+    "dialog.list": { dialogs: [box] },
+    "element.tree": ({ root }) => (root === 1 ? flatTree(node(1, "dialog", ""), tree) : flatTree(node(100, "window", ""), [[node(1, "dialog", ""), tree], ...menu])),
+    "element.items": { items: [{ text: "<All Libraries>" }, { text: "Demo (project)" }] },
+    "element.click": ({ handle }) => {
+      if (handle === 15) copied = "Demo.Circle";
+      return {};
+    },
+    "clipboard.set": ({ text }) => {
+      copied = text;
+      return {};
+    },
+    "clipboard.get": () => ({ text: copied }),
+    "registry.read": { tree: { "": { OBJECT_BROWSER: '{"viewMode":"results"}' } } },
+  };
+  const c = fake(answers);
+  assert.deepEqual(await kit.obState(c), {
+    library: "Demo (project)", libraries: ["<All Libraries>", "Demo (project)"], search: "ir", matchCase: false, view: "Browse",
+    components: ["*C Circle"], members: ["ƒ Area (Shape)", "F Radius"], results: null, counts: ["1 items"], componentsWidth: 400,
+    description: "Class Circle Public", goToDefinition: "hidden", focus: "search",
+  });
+  const last = () => c.asked.findLast(([m]) => m !== "dialog.list" && m !== "element.tree" && m !== "element.items");
+  assert.equal(await kit.obClickRow(c, "Members", "Radius", { clickCount: 2 }), true);
+  assert.deepEqual(last(), ["element.click", { handle: 40, clickCount: 2 }]);
+  assert.equal(await kit.obClickRow(c, "Search results", "Demo.Circle"), false, "a list that does not show");
+  assert.equal(await kit.obClick(c, "Match case"), true);
+  assert.deepEqual(last(), ["element.click", { handle: 4 }]);
+  assert.equal(await kit.obClick(c, "Go to Definition"), false, "hidden");
+  assert.deepEqual(await kit.obAt(c, "Drag to resize component and member panes"), { x: 407, y: 50 });
+  assert.equal(await kit.obMenuText(c), "Sort members Declaration order");
+  assert.equal(await kit.obClickOption(c, "declared"), true);
+  assert.deepEqual(last(), ["element.click", { handle: 62 }]);
+  assert.equal(await kit.obClickOption(c, "showInherited"), false);
+  assert.equal(await kit.obSetLibrary(c, "stdole"), false);
+  assert.equal(await kit.obSetLibrary(c, "<All Libraries>"), true);
+  assert.deepEqual(last(), ["dialog.setField", { handle: 1, field: "lib", value: "<All Libraries>" }]);
+  assert.equal(await kit.obCopy(c), "Demo.Circle");
+  assert.deepEqual(await kit.obSaved(c), { viewMode: "results" });
+  assert.equal(await kit.obState(fake({ "dialog.list": { dialogs: [] } })), null);
+  tree[4][0].states = [];
+  await assert.rejects(kit.obState(c), /which of the Object Browser's buttons/);
+
+  const inEditor = (more) => fake({ "editor.get": { line: 4, column: 1, focused: true }, "element.find": { nodes: [node(70, "editor", "", { states: ["readOnly"] })] }, "element.tree": flatTree(node(70, "editor", ""), more) });
+  assert.deepEqual(await kit.editorPlace(inEditor([])), { line: 4, column: 1, readOnly: true, focused: true });
+  assert.equal(await kit.renameBoxShown(inEditor([[node(71, "textBox", "", { name: "Find" })]])), false);
+  assert.equal(await kit.renameBoxShown(inEditor([[node(72, "textBox", "", { name: "Rename input" })]])), true);
+});
+
 test("page: the Find / Replace panel's options by their captions, greyed or not, and a click on each of its parts", async () => {
   const node = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, visible: true, enabled: true, focused: false, properties: {}, bounds, ...more });
   // two options in one row, each box left of its caption; the boxes of the first row have names of their own
