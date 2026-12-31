@@ -15,7 +15,8 @@
 //
 // The lane tests, test/ide and test/addin, drive the IDE through scripts/lib's tb-lane.mjs, tb-addin.mjs and
 // the helpers of four modules: those two and the tests get port/lane/'s in place of the four. A test's
-// own lines of JavaScript for the page are replaced as port/lane/edits.mjs says.
+// own lines of JavaScript for the page are replaced as port/lane/edits.mjs says; what stands for them can
+// import a module of port/lane/ as "port:<name>".
 //
 // PORT_EXE names the IDE and PORT_ARGS its arguments'
 // template as JSON (SPEC.md section 1's by default); the tool's own --ide still names the
@@ -46,6 +47,7 @@ registerHooks({
   },
   resolve(specifier, context, next) {
     if (specifier.startsWith("docs:")) return next(docsUrl(`scripts/lib/${specifier.slice(5)}`), context);
+    if (specifier.startsWith("port:")) return next(new URL(`./lane/${specifier.slice(5)}`, import.meta.url).href, context);
     const found = next(specifier, context);
     if (found.url.endsWith("/scripts/lib/tb-build.mjs")) return { ...found, url: build };
     const lane = LANE_USERS.test(context.parentURL ?? "") && LANE_MODULES.exec(found.url);

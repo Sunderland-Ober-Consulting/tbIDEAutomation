@@ -6,8 +6,14 @@
 // made before the rules, and each has to fit exactly once. port/edits.test.mjs checks them against
 // the documentation's sources with no IDE.
 //
+// An edit is [what is there, what replaces it]. What is there is a text, or { from, until }: from the one text
+// up to the next of the other, which stays; or a RegExp, for every place it fits, at least one.
+// port/lane/kit-edits.mjs has those of the shared kits and of the tests that use them.
+//
 // In a test, `c.ask(method, params)` is a request's result, or a throw that names the error, and
 // `c.command(id)` runs an IDE command once it is enabled (port/protocol-lane.mjs).
+
+import { KIT_EDITS, KIT_LEFT } from "./kit-edits.mjs";
 
 /** [what it is, pattern, replacement] */
 export const RULES = [
@@ -25,6 +31,8 @@ const ENTER = [
 ];
 
 export const EDITS = {
+  ...KIT_EDITS,
+
   "test/ide/restart-file-order.test.mjs": [
     [`await c.evaluate("buildConfigSelector.value")`, `(await c.request("project.get", {})).result.target`],
     ["await c.evaluate(`executeIdeCommand(\"tbProject_SaveAllChanges\")`)", `assert.deepEqual((await c.request("project.saveAll", {}, { timeout: 30000 })).result, {})`],
@@ -312,6 +320,7 @@ const holdAnswer = async (c) => {
 
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
+  ...KIT_LEFT,
   "test/ide/breakpoints.test.mjs": [
     // two commands in one task of the page, so that the timer between them cannot fire
     "    await c.evaluate(`(() => {",
@@ -321,13 +330,26 @@ export const LEFT = {
 /** Whether `rel`, a path from the documentation's root, is a file the edits and the rules are for. */
 export const isLaneFile = (rel) => /^test\/(?:ide|addin)\/[^/]+\.mjs$/.test(rel);
 
+function fail(rel, from) {
+  throw new Error(`${rel}: port/lane/edits.mjs no longer fits: ${from.from ?? from}`);
+}
+
+// The source with one edit made; null when it does not fit.
+function edited(source, from, to) {
+  if (from instanceof RegExp) return from.test(source) ? source.replace(from, () => to) : null;
+  const start = from.from ?? from;
+  if (source.split(start).length !== 2) return null;
+  const at = source.indexOf(start);
+  const end = from.until === undefined ? at + start.length : source.indexOf(from.until, at + start.length);
+  return end < 0 ? null : source.slice(0, at) + to + source.slice(end);
+}
+
 /** The source of the file `rel` as it runs over the protocol. Throws when an edit does not fit exactly once. */
 export function ported(rel, text) {
   // a checkout can have CR LF line ends, and an edit can be of several lines
   let source = text.replaceAll("\r\n", "\n");
   for (const [from, to] of EDITS[rel] ?? []) {
-    if (source.split(from).length !== 2) throw new Error(`${rel}: port/lane/edits.mjs no longer fits: ${from}`);
-    source = source.replace(from, () => to);
+    source = edited(source, from, to) ?? fail(rel, from);
   }
   for (const [, pattern, to] of RULES) source = source.replace(pattern, to);
   return source;

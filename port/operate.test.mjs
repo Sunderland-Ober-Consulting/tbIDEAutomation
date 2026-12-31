@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { lf, mainPath, stageProject } from "../test/conformance/lib/project.mjs";
 import { attachIde, launchIde, shutdownIdeAsync, waitForCompile } from "./protocol-lane.mjs";
 import * as op from "./protocol-operate.mjs";
+import { nextIde } from "./lane/next.mjs";
 import { selectorOf } from "./lane/targets.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,13 +37,14 @@ let stage;
 let ide;
 let c;
 let main;
+let install;
 
 before(async () => {
   stage = stageProject();
   // beside the folder that launchIde adds
   if (process.env.PORT_ADDINS) process.env.PORT_ARGS = JSON.stringify([...JSON.parse(process.env.PORT_ARGS), "--addins", process.env.PORT_ADDINS]);
   // launchIde gives the IDE this path as TB_IDE, and the add-ins folder beside it
-  const install = process.env.PORT_ARGS ? process.env.PORT_IDE || (await docs("tb-install.mjs")).findIde() : process.env.PORT_EXE;
+  install = process.env.PORT_ARGS ? process.env.PORT_IDE || (await docs("tb-install.mjs")).findIde() : process.env.PORT_EXE;
   ide = await launchIde({ exe: install, project: stage.open });
   c = await attachIde(ide);
   const first = await waitForCompile(c, { project: stage.open });
@@ -78,6 +80,26 @@ async function eventAfter(name, work, ms) {
   assert.ok(e, `no ${name} came`);
   return e.params;
 }
+
+test("an IDE starts with no project, and one asked for by request opens as a lane's does", async (t) => {
+  if (needs(t, "project.open", "project.get")) return;
+  const none = await launchIde({ exe: install });
+  try {
+    assert.equal((await (await attachIde(none)).ask("project.get")).path, null);
+  } finally {
+    await shutdownIdeAsync(none);
+  }
+  const own = stageProject();
+  nextIde({ byRequest: true });
+  const asked = await launchIde({ exe: install, project: own.open });
+  try {
+    const first = await waitForCompile(await attachIde(asked), { project: own.open });
+    assert.equal(first.code, undefined, JSON.stringify(first));
+  } finally {
+    await shutdownIdeAsync(asked);
+    own.remove();
+  }
+});
 
 test("notifications reads an add-in's notification", async (t) => {
   if (!process.env.PORT_ADDINS) return t.skip("PORT_ADDINS names no folder with NotifyAddin");

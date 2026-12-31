@@ -1,0 +1,391 @@
+// What the shared kits of the documentation's lane tests (test/ide/building-kit.mjs, projects-kit.mjs and
+// starting-kit.mjs) read from the page and put in it, over the protocol. port/lane/kit-edits.mjs puts these
+// in the kits, which import this module as "port:kit.mjs" (port/over-protocol.mjs).
+//
+// THE GUARD. A kit wraps the page's own functions, so that no picker opens, nothing is run or fetched, and
+// each is recorded. Over the protocol the IDE does that itself (configure's `network: "record"`, `shell:
+// "intercept"`, the private clipboard and the registry tree, all defaults), and the records are its events.
+// guard() subscribes to them and answers each picker as it opens, from what setAnswer gave: every time, as
+// the page's guard does, and with Cancel when nothing was given. A message box is left to the test.
+//
+// Read from SPEC.md, and seen on no IDE:
+//   * the highlighted button of the New / Open Project dialog is the one whose `default` is true;
+//   * the section shown in it is the one whose title is drawn in an element with the state `selected`,
+//     since dialog.startPage does not say which it is;
+//   * the window's title begins with the project's file name, as the title drawn in the page does.
+
+import { answerMessageBox, ask, clickAt, notifications, pressKey } from "../protocol-operate.mjs";
+import { nextIde } from "./next.mjs";
+
+export { nextIde };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const flat = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+const centre = ({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2 });
+const holds = (r, p) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+
+// The answer of `work`, or `otherwise` when the IDE answers one of these codes.
+async function unless(codes, otherwise, work) {
+  try {
+    return await work();
+  } catch (e) {
+    if (codes.includes(e.code)) return otherwise;
+    throw e;
+  }
+}
+
+/** Runs `work` until its answer is truthy, or `ms` have passed; its last answer. */
+async function until(work, ms) {
+  for (const end = Date.now() + ms; ; await sleep(100)) {
+    const v = await work();
+    if (v || Date.now() >= end) return v;
+  }
+}
+
+// ------------------------------------------------------------------ the guard and what it recorded
+
+const EVENTS = [
+  "dialog.opened", "network.requested", "shell.requested", "ide.internalError", "ide.exitRequested", "notification.shown",
+  "registry.changed", "project.opening", "project.closed",
+];
+
+/** The page's name of a picker, as hostAppObject has it: OpenProject for openProject. */
+const pickerName = (p) => p[0].toUpperCase() + p.slice(1);
+const isPicker = (d) => d.kind === "native" && d.picker !== "messageBox";
+
+/** Records what the IDE does from now on, and answers its pickers. With `hold`, each project open is cancelled. */
+export async function guard(c, { hold = false } = {}) {
+  if (c.guard) return true;
+  await ask(c, "subscribe", { events: EVENTS.filter((e) => c.caps.has(e)) });
+  const client = c.ide.c;
+  const g = { log: client.log, from: client.log.length, seen: client.log.length, at: {}, answers: {}, given: new Map(), failed: [] };
+  c.guard = g;
+  const act = (method, params) => ask(c, method, params).catch((e) => g.failed.push(e.message));
+  const look = () => {
+    for (; g.seen < g.log.length; g.seen++) {
+      const { event, params } = g.log[g.seen];
+      if (event === "dialog.opened" && isPicker(params.dialog)) {
+        const { handle, picker } = params.dialog;
+        const set = g.answers[pickerName(picker)];
+        const path = (Array.isArray(set) ? set.shift() : set) ?? "";
+        g.given.set(handle, path);
+        act("dialog.answer", path ? { handle, path } : { handle });
+      } else if (event === "project.opening" && hold) act("project.cancel", {});
+    }
+  };
+  client.waiters.add(look); // called after each read of the pipe
+  return true;
+}
+
+// What `pick` makes of each event since `what` was last read; `keep` leaves them to be read again.
+function recorded(c, what, pick, { keep = false } = {}) {
+  const g = c.guard;
+  if (!g) throw new Error("the test read what the guard records before guard()");
+  if (g.failed.length) throw new Error(`the guard could not answer the IDE: ${g.failed.join("; ")}`);
+  const from = g.at[what] ?? g.from;
+  if (!keep) g.at[what] = g.log.length;
+  return g.log.slice(from).flatMap((m) => (m.event ? pick(m.event, m.params) : []));
+}
+
+export const setAnswer = async (c, name, value) => {
+  c.guard.answers[name] = value;
+  return true;
+};
+
+const shellText = (p) => p.command ?? p.url ?? "";
+/** Each picker and each command or link the IDE would run, as [name, [], answer]. The protocol gives no file name that a Save As picker offers. */
+export const hostCalls = async (c) =>
+  recorded(c, "hostCalls", (event, p) => {
+    if (event === "dialog.opened" && isPicker(p.dialog)) return [[pickerName(p.dialog.picker), [], c.guard.given.get(p.dialog.handle) ?? ""]];
+    return event === "shell.requested" ? [["Shell", [shellText(p)], ""]] : [];
+  });
+export const shells = async (c) => recorded(c, "shells", (event, p) => (event === "shell.requested" ? [shellText(p)] : []), { keep: true });
+export const requests = async (c, re) =>
+  recorded(c, "requests", (event, p) => (event === "network.requested" && re.test(p.url) ? [p.url.replace(/\?.*/, "?...")] : []), { keep: true });
+export const internalErrors = async (c) => recorded(c, "errors", (event, p) => (event === "ide.internalError" ? [p.message] : []));
+export const messages = async (c) => recorded(c, "messages", (event, p) => (event === "notification.shown" ? [flat(p.text)] : []));
+
+const KEPT = /^(NEWFRONTPAGE|OBJECT_BROWSER|LICENCEAGREEMENTV3|ALLOWERRORREPORTINGV3)$/;
+/** The IDE's own settings written into the registry tree, each [name, value]. */
+export const settingSaves = async (c) =>
+  recorded(c, "saves", (event, p) =>
+    event === "registry.changed" && /\\twinBASIC_IDE(?:\\|$)/i.test(p.key) && p.value !== null
+      ? [[p.name, KEPT.test(p.name) ? String(p.value.data ?? p.value).slice(0, 200) : "(value not kept)"]]
+      : [],
+  );
+
+/** What the IDE did, in order, by starting-kit.mjs's words. */
+export const happened = async (c) =>
+  recorded(c, "events", (event, p) => {
+    if (event === "dialog.opened" && isPicker(p.dialog)) return [`dialog ${pickerName(p.dialog.picker)}`];
+    if (event === "project.opening") return [`open ${p.path}`];
+    if (event === "project.closed") return ["call closeProjectNow"];
+    if (event === "notification.shown") return [`msgBox ${flat(p.text).slice(0, 200)}`];
+    return event === "ide.exitRequested" ? ["host Exit"] : [];
+  });
+
+// ------------------------------------------------------------------ dialogs
+
+const dialogs = async (c) => (await ask(c, "dialog.list")).dialogs;
+
+/** The IDE's own boxes; `text` is all a box shows, its title and its buttons too, on one line. */
+export const boxes = async (c) =>
+  (await dialogs(c))
+    .filter((d) => d.kind !== "native")
+    .map((d) => {
+      const buttons = d.buttons.map((b) => b.caption.trim()).filter(Boolean);
+      return { title: flat(d.title), text: flat([d.title, d.text, ...buttons].join(" ")), buttons };
+    });
+
+export async function answer(c, caption) {
+  await answerMessageBox(c, caption);
+  await sleep(500);
+}
+
+/** The system's message boxes, the compiler's among them, oldest first. */
+export const nativeBoxes = async (c) =>
+  (await dialogs(c))
+    .filter((d) => d.kind === "native" && d.picker === "messageBox")
+    .map((d) => ({ handle: d.handle, title: d.title, texts: [d.text], buttons: d.buttons.map((b) => ({ text: b.caption.trim() })) }));
+
+export async function pressNative(c) {
+  const [b] = await nativeBoxes(c);
+  if (!b) return false;
+  await ask(c, "dialog.answer", { handle: b.handle, button: b.buttons[0].text });
+  await sleep(500);
+  return true;
+}
+
+const topDialog = async (c) => {
+  const d = (await dialogs(c)).findLast((x) => x.kind !== "native");
+  if (!d) throw new Error("no dialog is up");
+  return d;
+};
+
+/** Click the element of the dialog on top that shows `text`. */
+export async function clickInDialog(c, text) {
+  await ask(c, "element.click", { selector: { within: (await topDialog(c)).handle, text } });
+  await sleep(250);
+}
+
+/** Click the check box in the row of the dialog on top that shows `text`. */
+export async function tickRow(c, text) {
+  const within = (await topDialog(c)).handle;
+  const find = async (selector, all) =>
+    unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { within, ...selector }, all })).nodes);
+  const [label] = await find({ text }, false);
+  if (!label) throw new Error(`the dialog on top has no row ${text}`);
+  const { bounds } = await ask(c, "element.scrollIntoView", { handle: label.handle });
+  const { y } = centre(bounds);
+  const box = (await find({ role: "checkBox" }, true)).find((n) => n.visible && y >= n.bounds.y && y <= n.bounds.y + n.bounds.h);
+  if (!box) throw new Error(`the row ${text} has no check box`);
+  await ask(c, "element.click", { handle: box.handle });
+  await sleep(500);
+}
+
+// The first text field of the dialog on top: Project Name in New Project Options.
+const nameField = async (c) => {
+  const f = (await topDialog(c)).fields.find((x) => x.kind === "text");
+  if (!f) throw new Error("the dialog on top has no text field");
+  return f;
+};
+export const nameBox = async (c) => (await nameField(c)).value;
+export async function selectName(c) {
+  const p = centre((await nameField(c)).bounds);
+  await clickAt(c, p.x, p.y);
+  await pressKey(c, "a", { ctrl: true });
+}
+export const fieldLabels = async (c) => (await topDialog(c)).fields.map((f) => f.label.split("\n")[0].trim());
+
+// ------------------------------------------------------------------ menus, elements, waits
+
+/** An item of a menu of the bar, by the start of its text. */
+export async function menu(c, root, item) {
+  const { items } = await ask(c, "menu.open", { path: [root] });
+  const found = items.find((i) => plain(i.text).startsWith(item));
+  if (!found) throw new Error(`the ${root} menu has no item ${item}: ${items.map((i) => i.text).join(" | ")}`);
+  await ask(c, "menu.invoke", { path: [root, found.text] });
+  await sleep(600);
+}
+// A menu item's text without its mnemonic marker (SPEC.md section 5.4).
+const plain = (text) => flat(text.replace(/&(&?)/g, "$1"));
+
+export async function clickText(c, text, { startsWith = false } = {}) {
+  await ask(c, "element.click", { selector: startsWith ? { textStartsWith: text } : { text } });
+  await sleep(600);
+}
+
+/** The items of the open context menu, or of its submenu, where they are. */
+export const menuItems = async (c, sub = false) =>
+  ((await ask(c, "menu.items")).open[sub ? 1 : 0] ?? [])
+    .filter((i) => !i.separator && i.bounds)
+    .map((i) => ({ cls: i.enabled ? "" : "Disabled", text: flat(`${plain(i.text)} ${i.keys ?? ""}`), ...centre(i.bounds), w: i.bounds.w, left: i.bounds.x }));
+export const menuOpen = async (c) => (await ask(c, "menu.items")).open.length > 0;
+
+/** Whether a text box has the focus: the box that renames a row, after F2. */
+export const textBoxFocused = async (c) =>
+  unless(["noSuchElement"], false, async () =>
+    (await ask(c, "element.find", { selector: { role: "textBox" }, all: true })).nodes.some((n) => n.focused && n.visible),
+  );
+
+/** Whether the conditions hold now, or do within `timeout`. */
+export const idle = async (c, conditions, { quietMs = 0, timeout = 1000 } = {}) => (await ask(c, "wait.idle", { for: conditions, quietMs }, timeout)).idle;
+
+// ------------------------------------------------------------------ the project and its explorer
+
+export const projectSettings = async (c) => unless(["noProject"], null, async () => (await ask(c, "project.settings")).settings);
+export async function projectState(c) {
+  const p = await ask(c, "project.get");
+  return { dirty: p.dirty, tx: p.unsavedTransactions, path: p.path };
+}
+/** Every file and folder of the project, as paths; [] with none open. */
+export const projectPaths = async (c) => unless(["noProject"], [], async () => (await ask(c, "project.files")).items.map((i) => i.path));
+export const exists = async (c, p) => (await projectPaths(c)).some((x) => x.toLowerCase() === p.toLowerCase());
+/** A file as the IDE holds it, as text; null when the project has none of that path. */
+export const fileText = async (c, path) =>
+  unless(["noSuchElement"], null, async () => {
+    const r = await ask(c, "project.readFile", { path });
+    return r.text ?? Buffer.from(r.data, "base64").toString("utf8");
+  });
+
+/** The explorer's rows, those under a closed folder only with `all`. */
+export async function rows(c, { all = false } = {}) {
+  const e = await unless(["noProject"], { rows: [], selected: [] }, () => ask(c, "explorer.get"));
+  const selected = new Set(e.selected);
+  const walk = (items) =>
+    items.flatMap((i) => {
+      const folder = i.data.type === "folder" || !!i.children?.length;
+      const row = { path: i.data.path, name: i.text, folder, collapsed: folder && !i.expanded, sel: selected.has(i.data.path), shown: i.visible };
+      return [row, ...(i.children && (all || i.expanded) ? walk(i.children) : [])];
+    });
+  return walk(e.rows);
+}
+
+/** Where to press a row, scrolled into view; null when it is under a closed folder, or is not there. */
+export async function nodeAt(c, p) {
+  if (!(await rows(c)).some((r) => r.path.toLowerCase() === p.toLowerCase())) return null;
+  const { bounds: b } = await ask(c, "explorer.reveal", { path: p });
+  return b && b.w ? { x: b.x + Math.min(b.w / 2, 30), y: b.y + b.h / 2 } : null;
+}
+export async function expand(c, p) {
+  await ask(c, "explorer.expand", { path: p });
+  await sleep(300);
+}
+export const tabs = async (c) => (await ask(c, "editor.tabs")).tabs.map(({ name, selected, dirty }) => ({ name, selected, dirty }));
+export async function clip(c) {
+  const { text } = await ask(c, "clipboard.get");
+  return text === null ? [] : [`text/plain: ${text}`];
+}
+export const lastTitle = async (c) => (await ask(c, "window.get")).title;
+
+/** Drags one row onto another. */
+export async function drag(c, from, to) {
+  await ask(c, "input.drag", { from, to, steps: 6, holdMs: 40 });
+}
+
+// ------------------------------------------------------------------ the New / Open Project dialog
+
+// The elements under `root`, in tree order.
+async function elementsOf(c, root) {
+  const { nodes, children } = await ask(c, "element.tree", { root });
+  const byHandle = new Map(nodes.map((n) => [n.handle, n]));
+  const walk = (h) => [...(byHandle.has(h) ? [byHandle.get(h)] : []), ...(children[h] ?? []).flatMap(walk)];
+  return walk(root);
+}
+
+// The dialog's content, or null when it is not up. Each item has `drawn`, the texts shown within its bounds.
+async function startPage(c) {
+  const box = (await dialogs(c)).find((d) => d.kind === "startPage");
+  if (!box) return null;
+  const page = await ask(c, "dialog.startPage");
+  const nodes = (await elementsOf(c, box.handle)).filter((n) => n.visible);
+  const items = page.sections
+    .flatMap((s) => s.items)
+    .filter((i) => i.bounds)
+    .map((i) => ({ ...i, drawn: nodes.filter((n) => n.text.trim() && holds(i.bounds, centre(n.bounds))).map((n) => flat(n.text)) }));
+  return { box, page, nodes, items };
+}
+
+/** The dialog as a person sees it, as starting-kit.mjs gives it; null when it is not up. */
+export async function startDialog(c) {
+  const s = await startPage(c);
+  if (!s) return null;
+  const { box, page, nodes, items } = s;
+  const chosen = nodes.filter((n) => n.states.includes("selected"));
+  const at = nodes.findLast((n) => n.focused);
+  const on = at && items.find((i) => holds(i.bounds, centre(at.bounds)));
+  return {
+    rail: page.sections.find((x) => nodes.some((n) => flat(n.text) === x.title && chosen.some((k) => holds(k.bounds, centre(n.bounds)))))?.title,
+    search: page.search,
+    selected: items.find((i) => i.selected)?.name ?? null,
+    focus: !at ? "body" : at.role === "textBox" ? "search" : on ? `card:${on.name}` : at.role,
+    hilite: box.buttons.filter((b) => b.default).map((b) => b.caption.trim()),
+  };
+}
+const shownPage = async (c) => {
+  const s = await startPage(c);
+  if (!s) throw new Error("the New / Open Project dialog is not up");
+  return s;
+};
+/** Each card or row: its drawn text, and the path it opens. */
+export const startItems = async (c) => (await shownPage(c)).items.map((i) => [i.drawn.join(" | "), i.path]);
+/** Where the card or row is whose drawn text matches; null when none does. */
+export async function startItemAt(c, re) {
+  const i = (await shownPage(c)).items.find((x) => re.test(x.drawn.join(" ")));
+  return i ? centre(i.bounds) : null;
+}
+export async function clickCard(c, name) {
+  const i = (await shownPage(c)).items.find((x) => x.name === name);
+  if (!i) throw new Error(`the New / Open Project dialog shows no card named ${JSON.stringify(name)}`);
+  const p = centre(i.bounds);
+  await clickAt(c, p.x, p.y);
+  await sleep(600);
+}
+/** Click the search box. */
+export async function clickSearch(c) {
+  const { box } = await shownPage(c);
+  const [n] = (await ask(c, "element.find", { selector: { within: box.handle, role: "textBox" } })).nodes;
+  await clickAt(c, n.bounds.x + Math.min(50, n.bounds.w / 2), centre(n.bounds).y);
+}
+
+// ------------------------------------------------------------------ a project that starts
+
+const rootOf = async (c) => (await projectPaths(c))[0]?.split("/")[1] ?? null;
+
+/** The open project, as starting-kit.mjs gives it. */
+export async function openState(c) {
+  const p = await ask(c, "project.get");
+  const { services } = await ask(c, "compiler.get");
+  const root = await rootOf(c);
+  return {
+    title: (await lastTitle(c)).split(" - ")[0].trim(),
+    dirty: p.dirty,
+    file: p.path === null ? null : p.path.split(/[\\/]/).pop(),
+    loaded: p.loaded,
+    root: root === null ? [] : [root.toLowerCase()],
+    services: services.state.toUpperCase(),
+  };
+}
+/** Whether a project is open and the IDE has been at rest for `quietMs`. */
+export const openReady = async (c, { quietMs = 0, timeout = 1000 } = {}) =>
+  (await ask(c, "project.get")).loaded && (await idle(c, ["io", "compiler", "licence", "unlocked"], { quietMs, timeout }));
+
+export async function readUnderRoot(c, rel) {
+  const root = await rootOf(c);
+  return root === null ? null : fileText(c, `/${root}/${rel}`);
+}
+// The paths below a folder of the project's root, each split.
+async function below(c, folder) {
+  const parts = (await projectPaths(c)).map((p) => p.split("/").slice(2));
+  return parts.filter((p) => p[0] === folder && p.length > 1).map((p) => p.slice(1));
+}
+export const sources = async (c) => (await below(c, "Sources")).filter((p) => p.length === 1).map(([name]) => name);
+export const resources = async (c) => (await below(c, "Resources")).filter((p) => p.length === 2).map(([type, name]) => [type, name, name]);
+
+/** Opens a file with project.open; a message when it does not open within `ms`. */
+export async function openWithin(c, path, ms) {
+  const r = await c.request("project.open", { path, timeout: ms }, { timeout: ms + 5000 });
+  return r.result ? "reported open" : `${r.error?.code}: ${r.error?.message}`;
+}
+
+export { notifications, until };

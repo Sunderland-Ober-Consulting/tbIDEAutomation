@@ -109,8 +109,12 @@ export function rowText(p) {
 /** Counts (SPEC.md 5.9) in the CDP code's order: errors, warnings, hints, infos. */
 export const countsOf = (c) => [c.errors, c.warnings, c.hints, c.infos];
 
-/** The IDE's arguments: the template's {pipe}, {profile} and {project} filled, the project first when it holds none. */
+/**
+ * The IDE's arguments: the template's {pipe}, {profile} and {project} filled, the project first when it holds
+ * none. With no project, the argument that names it is left out.
+ */
 export function ideArgs(template, { pipe, profile, project }) {
+  if (!project) return template.filter((a) => !a.includes("{project}")).map((a) => a.replaceAll("{pipe}", pipe).replaceAll("{profile}", profile));
   const placed = template.some((a) => a.includes("{project}"));
   const args = template.map((a) => a.replaceAll("{pipe}", pipe).replaceAll("{profile}", profile).replaceAll("{project}", project));
   if (!placed) args.unshift(project);
@@ -199,7 +203,7 @@ async function unlessCrashed(ide, work) {
  * subscription, before `ready` comes. Throws, the IDE ended, when it could not be started or does not
  * list a name of `needs`.
  * @param {object} o
- * @param {string} o.project
+ * @param {string | null} o.project  null for an IDE with none
  * @param {{exe: string, args?: string[]}} o.ide
  * @param {object} [o.slot]
  * @param {string[]} [o.needs]
@@ -215,7 +219,7 @@ export async function openIde({ project, ide, slot = null, needs = NEEDS, env, c
     try {
       opened.run = await launchOnDesktop({
         exe: ide.exe,
-        args: ideArgs(ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"], { pipe, profile: opened.profile, project: path.resolve(project) }),
+        args: ideArgs(ide.args ?? ["--automation", "{pipe}", "--profile", "{profile}"], { pipe, profile: opened.profile, project: project && path.resolve(project) }),
         desktop: slot?.desktop,
         tag: "tbia-port",
         dialogs: "close",

@@ -16,14 +16,18 @@
 //     (console-cleared-at-open); here the lines so erased are kept, and only a clear that a program or
 //     a command made takes any away.
 //
-// Not ported, and refused: an IDE shown or kept, one with no project, the user's own settings, and a
-// lane that shares its IDE between projects.
+//   * An IDE with no project is started without one, and is there once `ready` has come. What else a test
+//     asks of the next IDE, port/lane/next.mjs holds.
+//
+// Not ported, and refused: an IDE shown or kept, the user's own settings, and a lane that shares its IDE
+// between projects.
 
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { takeNext } from "./lane/next.mjs";
 import { ask, command, mouseEvent } from "./protocol-operate.mjs";
 import { BUILD_NEEDS } from "./protocol-run.mjs";
-import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, rowText } from "./protocol-build.mjs";
+import { NEEDS, build, compileFor, countsOf, endIde, endIdeSync, firstCompile, openIde, openProject, rowText } from "./protocol-build.mjs";
 
 const lib = (name) => import(pathToFileURL(path.join(process.env.TB_DOCS, "scripts", "lib", name)).href);
 const { ADDIN_TEST_ENV, normPath } = await lib("tb-ide.mjs");
@@ -33,6 +37,7 @@ export const LANE_NEEDS = [...new Set([...NEEDS, ...BUILD_NEEDS, ...CONSOLE, "co
 // Lane's PAGE, which it gives each IDE as it attaches.
 const PAGE = { width: 1600, height: 1000 };
 const COMPILE_MS = 120000;
+const READY_MS = 60000;
 // What the CDP code allows a compiler's restart before its compile's own limit starts.
 const RESTART_MS = 60000;
 
@@ -41,18 +46,27 @@ const portArgs = () => (process.env.PORT_ARGS ? JSON.parse(process.env.PORT_ARGS
 // ------------------------------------------------------------------ starting, reaching and ending
 
 export async function launchIde({ exe, project, slot = null, show, keep, userSettings, env = {} }) {
-  const refused = Object.entries({ show, keep, userSettings, "no project": !project }).filter(([, v]) => v);
+  const { configure = {}, byRequest = false } = takeNext();
+  const refused = Object.entries({ show, keep, userSettings }).filter(([, v]) => v);
   if (refused.length) throw new Error(`not ported to the protocol: ${refused.map(([k]) => k).join(", ")}`);
   const addins = path.join(path.dirname(path.resolve(exe)), "addins");
   const ide = await openIde({
-    project,
+    project: byRequest ? null : (project ?? null),
     ide: { exe: process.env.PORT_EXE, args: [...portArgs(), "--addins", addins] },
     slot,
     needs: LANE_NEEDS,
     env: { ...process.env, NODE_OPTIONS: undefined, TB_IDE: exe, [ADDIN_TEST_ENV]: "1", ...env },
-    configure: { window: { clientSize: { w: PAGE.width, h: PAGE.height } } },
+    configure: { window: { clientSize: { w: PAGE.width, h: PAGE.height } }, ...configure },
     events: CONSOLE,
   });
+  if (byRequest || !project) {
+    // with a project on the command line firstCompile waits for `ready`
+    await ide.c.event("ready", { timeout: READY_MS }).catch(async (e) => {
+      await endIde(ide);
+      throw new Error(`the IDE with no project was not ready: ${e.message.split(";")[0]}`);
+    });
+    if (project) openProject(ide, project);
+  }
   // `port` is what the lane hands to attachIde.
   return Object.assign(ide, { addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });
 }
@@ -126,8 +140,17 @@ export async function restartCompiler(c, { timeout = COMPILE_MS }) {
   return { pid: r.result.pid, waited: await latest(c.ide, r.result.pid, timeout) };
 }
 
+// Over CDP a crash is a line of the console, so a test that has asserted one clears the console, and the lane
+// then ends without a complaint. So a clear by a command forgets the crashes before it. The command is answered
+// before the console is cleared, hence the second look.
 export async function readCrash({ ide }) {
-  const crashes = ide.c.log.filter((m) => m.event === "compiler.crashed");
+  const { log } = ide.c;
+  const look = () => {
+    const cleared = log.findLastIndex((m) => m.event === "console.cleared" && m.params.by === "command");
+    return log.slice(cleared + 1).filter((m) => m.event === "compiler.crashed");
+  };
+  if (look().length) await new Promise((r) => setTimeout(r, 500));
+  const crashes = look();
   return crashes.length ? { n: crashes.length, files: [...new Set(crashes.map((m) => m.params.file).filter(Boolean))] } : null;
 }
 /** Each crashed event names its own file. */

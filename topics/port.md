@@ -12,13 +12,14 @@ sections named here are `spec/SPEC.md`'s.
 | `protocol-tests.mjs` | `runTest` (`tb-tests.mjs`): one `[TestCase]` Sub, over `debugger.evaluate` in the `test` context |
 | `protocol-session.mjs` | `IdeSession` (`tb-session.mjs`): one IDE that opens project after project. The class is the documentation's own, with a driver over `project.close`, `project.open`, `project.get` and `compiler.setTarget` |
 | `protocol-lane.mjs`, `lane/` | what the documentation's `Lane` and the lane tests take from the IDE. `lane/` holds a module for each of the four they import (`tb-ide`, `tb-ide-console`, `tb-ide-addins`, `tb-operate`), and `edits.mjs`, the lines of a test that hold JavaScript for the page and what stands for each: `RULES` for every test, `EDITS` for one |
+| `lane/kit-edits.mjs`, `lane/kit.mjs`, `lane/next.mjs` | the edits of the three kits that lane tests share (`building-kit`, `projects-kit`, `starting-kit`) and of the tests over them; what stands for the kits' page code, imported as `port:kit.mjs`; and what a test asks of the next IDE its lane starts |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
 | `tb-run-shim.mjs` | what `tbrun.mjs`, and no other module, gets for `tb-ide`, `tb-ide-console`, `tb-run` and `tb-tests`. It lists every name `tbrun` imports, so that a new one there is an error here |
 | `tb-session-shim.mjs` | what `check_examples.mjs`, and no other module, gets for `tb-session` |
 | `compare.mjs`, `compare-tools.mjs`, `compare-repro.mjs`, `compare-examples.mjs`, `compare-lanes.mjs` | run the sweep's batches, the tools' cases, `bug_repro verify`, `check_examples` and the lane tests both ways, and report the differences |
-| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs`, `edits.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; `captureRun` over scripted events with no IDE; and `lane/edits.mjs` against the documentation's tests as they are now, with no IDE |
+| `selftest.test.mjs`, `session.test.mjs`, `tests.test.mjs`, `operate.test.mjs`, `capture.test.mjs`, `edits.test.mjs`, `kit.test.mjs` | the port against one IDE; the session against one; the helpers against one and over scripted answers; `runTest` against one and over scripted answers; `captureRun` over scripted events with no IDE; and `lane/edits.mjs` against the documentation's tests as they are now, with no IDE; and `lane/kit.mjs` over scripted answers |
 
 `PORT_EXE` names the protocol's IDE, `PORT_ARGS` its arguments' template, `TB_DOCS` the
 documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASIC.exe that a tblaunch runs, and
@@ -34,12 +35,12 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` with two lines changed |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | six of the debugger's: "What the six debugger tests wait for" |
+| lane tests written, never run | six of the debugger's: "What the six debugger tests wait for"; and eight over the shared kits: "What the eight kit tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
 still needs: each goes into `lane/edits.mjs`, after which `node --test port/edits.test.mjs` (`TB_DOCS` set, a second, no IDE) says
-whether it fits. `` c.evaluate(`executeIdeCommand("<id>")`) `` needs no edit: a rule makes it `c.command`, in every test. An IDE with no project, one shown or kept, and a lane that shares its IDE are
+whether it fits. `` c.evaluate(`executeIdeCommand("<id>")`) `` needs no edit: a rule makes it `c.command`, in every test. An IDE shown or kept, and a lane that shares its IDE, are
 refused. `compare-lanes.mjs` takes no lane that names `settings`: the documentation's own runner guards the user's
 saved settings for those.
 
@@ -94,6 +95,42 @@ Read from SPEC.md, and seen on no IDE:
 - `debugger.memory.get`'s `address` is the cell the page gives the focus to;
 - `language.pending` counts an answer that `test.holdResponse` holds.
 
+## What the eight kit tests wait for
+
+`ide:starting`, `ide:building`, `ide:building-hklm`, `ide:building-llvm-box`, `ide:build-path-appdata`, `ide:projects-loss`,
+`ide:projects-import-crash` and `ide:projects-import-lf` are written and have run on no IDE. The kits' edits also serve the other tests that import
+them (`projects`, `projects-linked`, `linked-watch`, `troubleshooting`, `troubleshooting-missing`, `addin:designers`), whose own lines are not ported.
+
+| Test | Needs of an IDE |
+|---|---|
+| all eight | `dialog.*` with the pickers, `network.requested`, `shell.requested`, `wait.idle` for `licence` and `unlocked`, `command.*` |
+| `build-path-appdata` | nothing more. The first to try |
+| `building-hklm` | `project.open` that a box holds up, answered meanwhile; `project.settings` |
+| `building-llvm-box` | the Compiling... box in `dialog.list`, `dialog.closed`, `ide.get`'s `locked` |
+| `building` | `menu.*`, `input.*`, `dialog.startPage`, `project.get`, `project.settings` |
+| `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `input.drag`, `element.*`, `project.open` |
+| `starting` | `dialog.startPage`, `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
+
+**The guard** that each kit puts in the page is `guard()` of `lane/kit.mjs`: the IDE's events, and an answer to each picker as it opens. A
+fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of them.
+
+**16 cases fail by design**, with `not ported to the protocol: ...`, and `KIT_LEFT` in `kit-edits.mjs` names their lines: the six of `building` on Package Publishing,
+which set the page's variables; the one of `building-llvm-box` that opens a second box from the page; and nine of `starting`: four on the marks in a search row, one that
+clicks the dialog's description line, and four on `--no-save-ide-settings`. The control beside those four, on the build target, means nothing in a run without that flag.
+
+**Three checks went with the page's own state**: the variables `g_UseLastMassagedSettings` and `g_IsLoadingVBP` of `starting`, whose effects its tests check beside them;
+the mark on the folder that a row is dragged over (`projects-loss`); and the file name that the Save As picker offers (`building`).
+
+**Where the specification falls short**, for the owner to decide:
+
+- A box that the load of the command line's project waits for cannot be answered: `ready` waits for the load, and `dialog.answer` for `ready`. `building-hklm`
+  and the damaged project of `projects-loss` start with no project and use `project.open`.
+- `dialog.startPage` does not say which section is shown, and SPEC.md does not say what its `focused` holds. The port reads both from the elements.
+- `pickerArgs` has no file name for `saveProjectAs`.
+- Nothing says that a folder is marked as a drag's target.
+
+Read from SPEC.md, and seen on no IDE: the header of `lane/kit.mjs` lists it.
+
 ## Differences that stay
 
 - **`ide:typing-after-open`** has nothing to port. It types within 700 ms of an open, while the page still puts the cursor back, and
@@ -105,6 +142,7 @@ Read from SPEC.md, and seen on no IDE:
 - **A click that fails** names the protocol's error and its data, and saves no picture of the page.
 - **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect
   in the page (`console-cleared-at-open`); `ide:console-cleared`, which shows it, has nothing to port.
+- **A crash that a test has asserted** is forgotten when a command clears the console, as over CDP, where the crash is a line of it.
 - **A lane's add-ins** come from its copy of the install alone, through `--addins`. Under `--automation` tblaunch loads none from APPDATA,
   so `addin:appdata` and `addin:arch`, which are about those folders, are not ported.
 - **A stop at an unhandled error.** CDP names the error and its line. The port does so where the IDE

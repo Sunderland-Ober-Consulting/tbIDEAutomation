@@ -243,7 +243,8 @@
       "run": [
         "node",
         "--test",
-        "port\\edits.test.mjs"
+        "port\\edits.test.mjs",
+        "port\\kit.test.mjs"
       ]
     }
   ]

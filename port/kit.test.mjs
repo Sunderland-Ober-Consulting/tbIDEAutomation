@@ -1,0 +1,188 @@
+// port/lane/kit.mjs, what the shared kits of the lane tests read and do, over scripted answers with no IDE;
+// and what a lane's start and end make of a missing project and a crash. port/edits.test.mjs checks that the
+// kits' edits fit the documentation. TB_DOCS names the documentation's checkout.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { methods } from "../test/conformance/lib/catalogue.mjs";
+import * as kit from "./lane/kit.mjs";
+import { nextIde, takeNext } from "./lane/next.mjs";
+import { ideArgs } from "./protocol-build.mjs";
+import { readCrash } from "./protocol-lane.mjs";
+
+// A connection whose answers are `byMethod`'s, a value or a function of the params; one with `code` is an error.
+// `asked` has each request, and `raise` gives the client an event.
+function fake(byMethod = {}) {
+  const client = { log: [], waiters: new Set() };
+  const asked = [];
+  return {
+    ide: { c: client },
+    caps: new Set(["dialog.opened", "project.opening", "shell.requested"]),
+    asked,
+    async request(method, { timeout, ...params }) {
+      asked.push([method, params]);
+      const a = byMethod[method];
+      const r = (typeof a === "function" ? a(params) : a) ?? {};
+      return r.code ? { error: r } : { result: r };
+    },
+    raise(event, params) {
+      client.log.push({ event, params });
+      for (const w of [...client.waiters]) w();
+    },
+  };
+}
+const native = (handle, picker) => ({ dialog: { handle, kind: "native", picker, title: "", text: "", buttons: [] } });
+const R = (x, y, w, h) => ({ x, y, w, h });
+
+test("every request the kits make is one of the protocol's", () => {
+  const source = readFileSync(new URL("./lane/kit.mjs", import.meta.url), "utf8");
+  const asked = [...source.matchAll(/\b(?:ask\(c, |act\(|c\.request\()"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(asked.length > 20);
+  assert.deepEqual(asked.filter((m) => !methods.has(m)), []);
+});
+
+test("the guard answers each picker, every time, and Cancel when no answer was given; a message box it leaves", async () => {
+  const c = fake();
+  await kit.guard(c);
+  assert.deepEqual(c.asked.splice(0), [["subscribe", { events: ["dialog.opened", "shell.requested", "project.opening"] }]]);
+  c.raise("dialog.opened", native(1, "openProject"));
+  await kit.setAnswer(c, "OpenProject", "C:\\a.twinproj");
+  c.raise("dialog.opened", native(2, "openProject"));
+  c.raise("dialog.opened", native(3, "openProject"));
+  c.raise("dialog.opened", native(4, "messageBox"));
+  const path = "C:\\a.twinproj";
+  assert.deepEqual(c.asked, [["dialog.answer", { handle: 1 }], ["dialog.answer", { handle: 2, path }], ["dialog.answer", { handle: 3, path }]]);
+  c.raise("shell.requested", { url: "https://x.test/" });
+  assert.deepEqual(await kit.hostCalls(c), [["OpenProject", [], ""], ["OpenProject", [], path], ["OpenProject", [], path], ["Shell", ["https://x.test/"], ""]]);
+  assert.deepEqual(await kit.hostCalls(c), [], "read once");
+  assert.deepEqual(await kit.shells(c), ["https://x.test/"]);
+  assert.deepEqual(await kit.shells(c), ["https://x.test/"], "kept");
+});
+
+test("a held open is recorded and cancelled, and what the guard could not answer is told", async () => {
+  const c = fake({ "project.cancel": { code: "refused", message: "none is held" } });
+  await kit.guard(c, { hold: true });
+  c.raise("project.opening", { path: "$\\_Standard EXE", source: "startPage" });
+  assert.deepEqual(c.asked.at(-1), ["project.cancel", {}]);
+  await new Promise((r) => setTimeout(r, 10));
+  await assert.rejects(kit.happened(c), /could not answer the IDE: project\.cancel: refused/);
+});
+
+test("what the IDE did, its settings and its requests, in the kits' words", async () => {
+  const c = fake();
+  await kit.guard(c);
+  c.raise("project.closed", { path: "C:\\a.twinproj" });
+  c.raise("dialog.opened", native(1, "openProjectVBP"));
+  c.raise("project.opening", { path: "C:\\b.twinproj", source: "menu" });
+  const key = "HKEY_CURRENT_USER\\Software\\VB and VBA Program Settings\\twinBASIC_IDE\\IDESettings";
+  c.raise("registry.changed", { key, name: "NEWFRONTPAGE", value: "{}" });
+  c.raise("registry.changed", { key, name: "PUBLISHER", value: "secret" });
+  c.raise("registry.changed", { key: "HKEY_CURRENT_USER\\Software\\Other", name: "X", value: "1" });
+  c.raise("network.requested", { url: "https://www.everythingaccess.com/list?key=1", method: "GET" });
+  assert.deepEqual(await kit.happened(c), ["call closeProjectNow", "dialog OpenProjectVBP", "open C:\\b.twinproj"]);
+  assert.deepEqual(await kit.settingSaves(c), [["NEWFRONTPAGE", "{}"], ["PUBLISHER", "(value not kept)"]]);
+  assert.deepEqual(await kit.requests(c, /everythingaccess/), ["https://www.everythingaccess.com/list?..."]);
+});
+
+test("a box's text is all it shows, and the system's boxes are apart", async () => {
+  const box = { handle: 5, kind: "messageBox", title: "twinBASIC", text: "Delete it?\nNo undo.", buttons: [{ caption: "Delete" }, { caption: "Cancel" }] };
+  const system = { handle: 9, kind: "native", picker: "messageBox", title: "bad file format", text: "WARNING", buttons: [{ caption: "OK" }] };
+  const c = fake({ "dialog.list": { dialogs: [box, system] } });
+  assert.deepEqual(await kit.boxes(c), [{ title: "twinBASIC", text: "twinBASIC Delete it? No undo. Delete Cancel", buttons: ["Delete", "Cancel"] }]);
+  assert.deepEqual(await kit.nativeBoxes(c), [{ handle: 9, title: "bad file format", texts: ["WARNING"], buttons: [{ text: "OK" }] }]);
+  await kit.pressNative(c);
+  assert.deepEqual(c.asked.at(-1), ["dialog.answer", { handle: 9, button: "OK" }]);
+});
+
+test("the explorer's rows, closed folders, and where a row is", async () => {
+  const row = (path, type, more = {}) => ({ index: 0, text: path.split("/").pop(), visible: true, data: { path, type }, ...more });
+  const tree = [row("/P", "folder", { expanded: true, children: [
+    row("/P/Sources", "folder", { expanded: false, children: [row("/P/Sources/A.twin", "twin", { visible: false })] }),
+    row("/P/Settings", "json"),
+  ] })];
+  const c = fake({ "explorer.get": { rows: tree, selected: ["/P/Settings"] }, "explorer.reveal": { bounds: R(10, 20, 200, 16) } });
+  assert.deepEqual((await kit.rows(c)).map((r) => [r.path, r.collapsed, r.sel]), [["/P", false, false], ["/P/Sources", true, false], ["/P/Settings", false, true]]);
+  assert.equal((await kit.rows(c, { all: true })).length, 4);
+  assert.deepEqual(await kit.nodeAt(c, "/P/Sources"), { x: 40, y: 28 });
+  assert.equal(await kit.nodeAt(c, "/P/Sources/A.twin"), null);
+});
+
+test("the files of the project: whether one is there, its text, its sources and resources", async () => {
+  const paths = ["/P", "/P/Sources", "/P/Sources/A.twin", "/P/Sources/Sub", "/P/Sources/Sub/B.twin", "/P/Resources", "/P/Resources/CUSTOM", "/P/Resources/CUSTOM/"];
+  const c = fake({
+    "project.files": { items: paths.map((path) => ({ path })) },
+    "project.readFile": ({ path }) => (path === "/P/Settings" ? { data: Buffer.from("{}").toString("base64") } : { code: "noSuchElement", message: "none" }),
+  });
+  assert.equal(await kit.exists(c, "/p/sources/a.TWIN"), true);
+  assert.equal(await kit.exists(c, "/P/Sources/C.twin"), false);
+  assert.equal(await kit.readUnderRoot(c, "Settings"), "{}");
+  assert.equal(await kit.fileText(c, "/P/None"), null);
+  assert.deepEqual(await kit.sources(c), ["A.twin", "Sub"]);
+  assert.deepEqual(await kit.resources(c), [["CUSTOM", "", ""]]);
+  const none = fake({ "project.files": { code: "noProject", message: "none" } });
+  assert.deepEqual(await kit.projectPaths(none), []);
+});
+
+test("the New / Open Project dialog: its section, its selected item, the focus and the highlighted button", async () => {
+  const node = (handle, role, text, bounds, more = {}) => ({ handle, role, text, bounds, visible: true, focused: false, states: [], ...more });
+  const nodes = [
+    node(1, "dialog", "", R(0, 0, 600, 400)),
+    node(2, "listItem", "", R(0, 40, 100, 20), { states: ["selected"] }),
+    node(3, "label", "New", R(5, 42, 40, 16)),
+    node(4, "label", "Recent", R(5, 72, 40, 16)),
+    node(5, "listItem", "", R(200, 40, 100, 100), { states: ["selected"], focused: true }),
+    node(6, "label", "Standard EXE", R(210, 100, 80, 14)),
+    node(7, "label", "(Console App)", R(210, 118, 80, 14)),
+    node(8, "textBox", "", R(200, 5, 300, 20)),
+  ];
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "startPage", title: "New / Open Project", text: "", buttons: [{ caption: "Open", default: true }, { caption: "Cancel", default: false }] }] },
+    "element.tree": { nodes, children: { 1: [2, 4, 5, 8], 2: [3], 5: [6, 7] } },
+    "element.find": { nodes: [nodes[7]] },
+    "dialog.startPage": { sections: [{ id: "new", title: "New", items: [{ name: "Standard EXE", path: "$\\_Standard EXE", bounds: R(200, 40, 100, 100), selected: true }] }, { id: "recent", title: "Recent", items: [] }], search: "", focused: null },
+  });
+  assert.deepEqual(await kit.startDialog(c), { rail: "New", search: "", selected: "Standard EXE", focus: "card:Standard EXE", hilite: ["Open"] });
+  assert.deepEqual(await kit.startItems(c), [["Standard EXE | (Console App)", "$\\_Standard EXE"]]);
+  assert.equal(await kit.startItemAt(c, /^Standard EXE$/), null, "a variant's badge is part of its text");
+  assert.deepEqual(await kit.startItemAt(c, /^Standard EXE \(Console/), { x: 250, y: 90 });
+  await kit.clickSearch(c);
+  assert.deepEqual(c.asked.at(-1), ["input.pointer", { action: "click", x: 250, y: 15, button: "left", clickCount: 1 }]);
+  assert.equal(await kit.startDialog(fake({ "dialog.list": { dialogs: [] } })), null);
+});
+
+test("a menu's item by the start of its text, and the check box of a row", async () => {
+  const c = fake({
+    "menu.open": { items: [{ text: "", separator: true }, { text: "&Close Project" }] },
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "Import", text: "", buttons: [] }] },
+    "element.find": ({ selector }) => ({ nodes: selector.text ? [{ handle: 2 }] : [{ handle: 3, visible: true, bounds: R(0, 0, 16, 16) }, { handle: 4, visible: true, bounds: R(0, 20, 16, 16) }] }),
+    "element.scrollIntoView": { bounds: R(30, 20, 80, 16) },
+  });
+  await kit.menu(c, "File", "Close Project");
+  assert.deepEqual(c.asked.at(-1), ["menu.invoke", { path: ["File", "&Close Project"] }]);
+  await kit.tickRow(c, "Startup.twin");
+  assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 4 }]);
+});
+
+test("what a test asks of the next IDE is taken once", () => {
+  nextIde({ byRequest: true });
+  nextIde({ configure: { firstRun: true } });
+  assert.deepEqual(takeNext(), { byRequest: true, configure: { firstRun: true } });
+  assert.deepEqual(takeNext(), {});
+});
+
+test("an IDE with no project gets no argument for one", () => {
+  const at = { pipe: "p", profile: "C:\\f", project: null };
+  assert.deepEqual(ideArgs(["ide", "{project}", "--automation", "{pipe}", "--profile", "{profile}"], at), ["ide", "--automation", "p", "--profile", "C:\\f"]);
+  assert.deepEqual(ideArgs(["--automation", "{pipe}"], at), ["--automation", "p"]);
+  assert.deepEqual(ideArgs(["--automation", "{pipe}"], { ...at, project: "C:\\a" }), ["C:\\a", "--automation", "p"]);
+});
+
+test("a crash counts until a command clears the console, not when a program or the page does", async () => {
+  const crash = { event: "compiler.crashed", params: { file: "A.twin" } };
+  const clear = (by) => ({ event: "console.cleared", params: { by, lines: [] } });
+  const read = (...log) => readCrash({ ide: { c: { log } } });
+  assert.deepEqual(await read(crash, clear("program")), { n: 1, files: ["A.twin"] });
+  assert.equal(await read(crash, clear("command")), null);
+  assert.deepEqual(await read(crash, clear("command"), crash), { n: 1, files: ["A.twin"] });
+});
