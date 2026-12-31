@@ -9,7 +9,7 @@ import { methods } from "../test/conformance/lib/catalogue.mjs";
 import * as kit from "./lane/kit.mjs";
 import { nextIde, takeNext } from "./lane/next.mjs";
 import { ideArgs } from "./protocol-build.mjs";
-import { readCrash } from "./protocol-lane.mjs";
+import { readCrash, waitForCompile } from "./protocol-lane.mjs";
 
 // A connection whose answers are `byMethod`'s, a value or a function of the params; one with `code` is an error.
 // `asked` has each request, and `raise` gives the client an event.
@@ -552,4 +552,39 @@ test("page: the IDE Font Size as the options hold it, as it is drawn, and the sa
   saved("GENERAL", `${key}\\Licence`);
   assert.equal((await kit.zoomState(c)).saves, 1);
   assert.equal((await kit.zoomState(c)).saves, 1, "counted from guard(), not from the last look");
+});
+
+test("Project Settings: what a row shows, by its label, and a value chosen in it", async () => {
+  const fields = [{ id: "project.startupObject", label: "Startup Object\nwhat runs first", kind: "combo", value: "Default: (none)" }];
+  const settings = { handle: 4, kind: "dialog", buttons: [{ caption: "Apply Changes" }], fields };
+  const c = fake({ "dialog.list": { dialogs: [{ handle: 2, kind: "dialog", buttons: [], fields: [] }, settings] } });
+  assert.equal(await kit.settingShown(c, "Startup Object"), "Default: (none)");
+  assert.equal(await kit.settingShown(c, "Startup"), null);
+  assert.equal(await kit.settingShown(fake({ "dialog.list": { dialogs: [] } }), "Startup Object"), null);
+  await kit.chooseSetting(c, "Startup Object", "(none)");
+  assert.deepEqual(c.asked.at(-1), ["dialog.setField", { handle: 4, field: "project.startupObject", value: "(none)" }]);
+  await assert.rejects(kit.chooseSetting(c, "None", "x"), /has no row None/);
+});
+
+test("the compile of a project is waited for again in the same IDE, and is then the latest one", async () => {
+  const project = "C:\\p\\P.twinproj";
+  const ended = (errors) => ({ event: "compile.ended", params: { pid: 1, rows: [], counts: { errors, warnings: 0, hints: 0, infos: 0 } } });
+  const log = [{ event: "ready", params: { project } }, ended(0)];
+  const taken = new Set();
+  const client = {
+    log,
+    async event(name) {
+      const m = log.find((x) => x.event === name && !taken.has(x));
+      if (!m) throw new Error(`${name} did not come`);
+      taken.add(m);
+      return m;
+    },
+    request: async () => ({ result: { idle: true } }),
+  };
+  const c = { ide: { c: client, caps: new Set(), crashed: new Promise(() => {}) } };
+  assert.equal((await waitForCompile(c, { project })).counts[0], 0);
+  log.push(ended(3));
+  const again = await waitForCompile(c, { project });
+  assert.equal(again.code, undefined, again.message);
+  assert.equal(again.counts[0], 3);
 });

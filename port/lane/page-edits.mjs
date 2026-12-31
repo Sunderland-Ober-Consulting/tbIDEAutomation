@@ -208,6 +208,21 @@ const STATUS = /Imported ICO|Unsupported\\/corrupt ICO|New blank icon|Imported n
     ["assert.equal(Number(s1.scaling), 14 / 13, `--generalScaling is ${s1.scaling}`);", "assert.ok(Math.abs(s1.scaling - 14 / 13) < 1e-6, `the zoom is ${s1.scaling}`);"],
   ],
 
+  "test/ide/samples.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "const STARTUP_SELECT = `", until: 'scenario("what Start does' }, 'const STARTUP = "Startup Object";\n\n'],
+    [/c\.evaluate\(`!!\$\{STARTUP_SELECT\}`\)/g, "port.settingShown(c, STARTUP)"],
+    ["await c.evaluate(`${STARTUP_SELECT}.value`)", "await port.settingShown(c, STARTUP)"],
+    [/c\.evaluate\(`!\$\{STARTUP_SELECT\}`\)/g, "port.settingsOpen(c).then((open) => !open)"],
+    ['click(c, { css: ".modalTitleBarCloseBtn" })', "port.closeBox(c)"],
+    [
+      { from: "    await c.evaluate(`(() => {\n      const s = ${STARTUP_SELECT};", until: "    assert.ok(\n" },
+      `    await port.chooseSetting(c, STARTUP, "(none)");
+    await port.answer(c, "Apply Changes");
+`,
+    ],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],

@@ -211,6 +211,20 @@ export async function rowTexts(c, re) {
 
 /** Whether Project Settings is up: the box with an Apply Changes button. */
 export const settingsOpen = async (c) => (await dialogs(c)).some((d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes"));
+// The row of Project Settings with this label; null when the box is not up, or has no such row.
+async function settingRow(c, label) {
+  const box = (await dialogs(c)).findLast((d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes"));
+  const field = box?.fields.find((f) => f.label.split("\n")[0].trim().toLowerCase() === label.toLowerCase());
+  return field ? { handle: box.handle, field } : null;
+}
+/** What a row of Project Settings shows as its value; null when the box is not up, or has no such row. */
+export const settingShown = async (c, label) => (await settingRow(c, label))?.field.value ?? null;
+/** Chooses a value in a row of Project Settings, as a person does in its list. */
+export async function chooseSetting(c, label, value) {
+  const row = await settingRow(c, label);
+  if (!row) throw new Error(`Project Settings has no row ${label}`);
+  await ask(c, "dialog.setField", { handle: row.handle, field: row.field.id, value });
+}
 /** Whether the button `caption` of the dialog on top can be pressed. */
 export async function buttonEnabled(c, caption) {
   const b = (await topDialog(c)).buttons.find((x) => x.caption.trim() === caption);

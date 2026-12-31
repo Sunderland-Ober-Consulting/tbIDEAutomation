@@ -109,10 +109,15 @@ async function latest({ c }, pid, timeout) {
   return { rows: ended.params.rows.map(rowText), counts: countsOf(ended.params.counts) };
 }
 
-/** The compile the project opened with. */
+/** The compile the project opened with; asked again of the same IDE, the latest one, once the compiler is idle. */
 export async function waitForCompile({ ide }, { project, timeout = COMPILE_MS }) {
-  const first = await firstCompile(ide, { project, timeout });
-  return first.code === undefined ? latest(ide, null, timeout) : first;
+  // `ready` and the opening compile's event come once, and are taken by the call that waits for them
+  if (!ide.compiled) {
+    const first = await firstCompile(ide, { project, timeout });
+    if (first.code !== undefined) return first;
+    ide.compiled = true;
+  }
+  return latest(ide, null, timeout);
 }
 
 /** What waitForCompile and its like answered, as compileOutcome answers it. */
