@@ -166,7 +166,7 @@
         "--out",
         "out\\port\\lanes-keys.json",
         "--cases",
-        "the add-in loads and registers|plain, Shift and function keys fire$|pressed alone just before"
+        "the add-in loads and registers|plain, Shift and function keys fire$|Ctrl and Alt keys do not fire|pressed alone just before"
       ]
     },
     {
