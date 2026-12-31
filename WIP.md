@@ -177,6 +177,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   runs, `documentation` of `language.signatureHelp` with `declaredAt` and the meaning of `lazy` in `language.completion`, the role `link`,
   and `unknownCommand` from `editor.command`, in protocol 1.10.
 - **`editor.get` gives the selection of every cursor** (owner, 2026-12-31; `spec/DESIGN.md` decision 52): `selections`, the main cursor's first, in protocol 1.11.
+- **A dialog's `handle` is its element's** (owner, 2026-12-31): SPEC.md section 5.5 says so, and `modal.test.mjs` checks it, from 0.53.0. The protocol stays at 1.11.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next

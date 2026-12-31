@@ -9,13 +9,16 @@ pipe. That is why the `WebViewBackend` lives there (owner, 2026-12-25).
 
 ## What it serves, and what comes next
 
-tblaunch 79.0 (contract 79, on the library's 0.47.0) serves the lifecycle, the registry tree, the compiler and its problems, the
+tblaunch 82.0 (contract 82, installed, on the library's 0.52.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
 console (but `console.input`), the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), `command.*`,
-`dialog.*` for the page's boxes and the nine file pickers, `notification.*`, and of the debugger `debugger.get`, its stops, the error
+`dialog.*` for the page's boxes and the nine file pickers, `notification.*`, `element.*`, `input.*`, and of the debugger `debugger.get`, its stops, the error
 panel, the breakpoints, `debugger.evaluate` in the `test` context, and `wait.idle` for `debugger` and `editor`. It withholds every other
 name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details. It withholds `dialog.setField`, and a box's `fields`
 are empty, since the page's fields have no id or label to go by. Of its commands the page's table gives none a caption, so
-`caption` is the command's id until the menus are served.
+`caption` is the command's id until the menus are served. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
+A reading of 269 elements takes about 46 ms, and the first of a page of thousands about 0.5 s.
+
+The suite of 0.53.0 has no failure on it: 157 cases, 83 pass, 74 are skipped (tbLauncher-10's run, 2026-12-31).
 
 **What protocol 1.7 (0.48.0) asks of it**: its page's boxes in `IaDialogModel.Dialogs` while the project loads, before `SignalReady`, with input
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
@@ -38,23 +41,19 @@ Its session was sent word of both, and that the tag is on `origin`, on 2026-12-3
 file and the line, so column 1); role `link` for the links of a hover and of an add-in's widget; and `op.NotFound` in `Command` for an id the editor
 does not have. Its session was told on 2026-12-31, and that the tag is on `origin`.
 
-**Its contract 80** (tblaunch 80.0, installed, on the library's 0.50.0) adds to that. It serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
-with the project's settings open, 60 to 500 ms. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
+**The menus are being built** (contract 83, on 0.53.0, not installed on 2026-12-31), with the commands' captions and Quick Find's widget in the element tree: the boxes, the toggles, the buttons and
+the count, whose elements stay in the page, not `visible`, once the widget is closed. `git -C <checkout> log` and its `WIP.md` say how far that is.
 
-**Its contract 81** (tblaunch 81.0, on the library's 0.51.0) serves the rest of `element.*`, and `input.*`. **Its contract 82** (tblaunch 82.0, installed,
-on 0.52.0) mends two faults of 81.0 that `addin:references` met: a dialog's `handle` is its element's, and the tick box of a reference is a `checkBox` with `checked`.
-The suite of 0.53.0 passes on it: 157 cases, 83 pass, 74 are skipped, none fails (tbLauncher-10's run, 2026-12-31).
-
-**The menus are being built** (contract 83), with Quick Find's widget in the element tree. **The editor comes after them** (owner, 2026-12-31), and its session has the brief: `editor.*` of SPEC.md section 5.8, which 24 of the 39 lane tests written for the protocol need.
+**The editor comes after them** (owner, 2026-12-31): `editor.*` of SPEC.md section 5.8, which more of the lane tests written for the protocol need than any other domain. Its session has the brief.
+Before an order is recommended again, look at what that session has begun: the owner may have chosen there.
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
-network and `shell.requested`; menus; `dialog.setField` and `dialog.startPage`. What is known of it for the backend:
+network and `shell.requested`; `dialog.setField` and `dialog.startPage`. What is known of it for the backend:
 
 - **Protocol 1.5's rules go before the brief** where they differ (DESIGN.md decisions 35 to 39). The backend fills in
   `properties.command` for each control that runs a command.
 - **The page's File > Open takes files alone**, so the suite's picker case needs `run.mjs --picker-file`.
-- **What input to a WebView2 does on a private desktop**, and whether the page gives stable handles while it redraws, are not
-  measured yet.
+- **Input works on a private desktop**, and needs neither the foreground nor a visible window: the browser takes each event where it takes the operating system's.
 
 ## Its control pipe: the prior art
 
