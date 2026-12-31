@@ -45,7 +45,7 @@ with the project's settings open, 60 to 500 ms. With several add-ins loaded a to
 on 0.52.0) mends two faults of 81.0 that `addin:references` met: a dialog's `handle` is its element's, and the tick box of a reference is a `checkBox` with `checked`.
 The suite of 0.53.0 passes on it: 157 cases, 83 pass, 74 are skipped, none fails (tbLauncher-10's run, 2026-12-31).
 
-**The editor is next** (owner, 2026-12-31): `editor.*` of SPEC.md section 5.8, which 24 of the 39 lane tests written for the protocol need.
+**The menus are being built** (contract 83), with Quick Find's widget in the element tree. **The editor comes after them** (owner, 2026-12-31), and its session has the brief: `editor.*` of SPEC.md section 5.8, which 24 of the 39 lane tests written for the protocol need.
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; menus; `dialog.setField` and `dialog.startPage`. What is known of it for the backend:
