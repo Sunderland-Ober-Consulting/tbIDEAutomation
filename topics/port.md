@@ -179,14 +179,17 @@ Eight tests, with their edits in `lane/page-edits.mjs`, written and run on no ID
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
 
 **Two cases of `symbols` fail by design**, and `PAGE_LEFT` names their lines: `language.signatureHelp` gives a signature's label without its
-documentation, and `language.completion` does not say where an item is declared. `hover.mjs` keeps two lines for the page as well, for where a link is in
-a hover and in an add-in's widget: `widgets`, `integration` and `help` need them.
+documentation, and `language.completion` does not say where an item is declared. `hover.mjs` keeps two lines for the page as well: the link in a hover, which `integration` and
+`help` click, and an add-in's widgets, which `widgets` reads. Both come with those tests: `element.click` finds a link by its text where the IDE gives it an element of its own.
 
 **Checks that went with the page's own state**: the add-ins' shortcuts by name in `reload`, where the key is pressed beside each; the ids of the commands that
 the page keeps, in `integration-toggle`; and in `completion-row-zero` a row's lazy index and whether it was asked for, so the row is known as the one with no type.
 
 **Not ported, for want of something in the protocol**: `addin:console-colour`, which is about the colour a console line is drawn in (a `ConsoleLine` has a `kind`
-and no colour); and `addin:toolwindow-layouts`, which makes panel layouts in the page's variables (`layout.set` takes a saved one, and no request saves one).
+and no colour).
+
+**`addin:toolwindow-layouts` can be ported, and is not yet.** It makes its panel layouts in the page's variables. Over the protocol a layout is made with `layout.float` or
+`layout.dock` and saved with the command `tbPanels_SaveCurrentPanelLayoutAs`, whose box asks for the name. Its control that writes `floatingToolWindowsData` has no counterpart.
 
 ## Differences that stay
 
