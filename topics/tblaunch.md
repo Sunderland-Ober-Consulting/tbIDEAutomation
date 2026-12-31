@@ -29,6 +29,14 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
+**What protocol 1.10 (0.51.0) asks of it**, as it serves each: `IaTextRun.Colour`, `#rrggbb` in lower case; `op.Documentation` beside `op.Strings` in
+`SignatureHelp`; `IaCompletionItem.DeclaredAt` and `Detail` of every item under `lazy` (the page's `textDocument/lazyCompletion`, whose answer has the
+file and the line, so column 1); role `link` for the links of a hover and of an add-in's widget; and `op.NotFound` in `Command` for an id the editor
+does not have. Its session was told on 2026-12-31, before 0.51.0 was compiled or tagged: tell it when the tag is on `origin`.
+
+**Its contract 80** serves `element.*` but click, hover and scrollIntoView, over `IaElementSource` as it is. A reading of 269 elements takes about 46 ms, and of 1,157,
+with the project's settings open, 60 to 500 ms. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
+
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
 documentation that are still to be ported need the user interface. What is known of it for the backend:
