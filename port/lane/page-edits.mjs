@@ -10,6 +10,12 @@ export const PAGE_EDITS = {
   "test/addin/hover.mjs": [
     after('import { waitFor } from "../../scripts/lib/tb-operate.mjs";'),
     [
+      { from: "export const widgets = (c) =>", until: "/** Where a position in the code editor" },
+      `export const widgets = (c) => port.addinWidgets(c);
+
+`,
+    ],
+    [
       { from: "export const pointOf = (c, line, column) =>", until: "/** The text of the hover Monaco shows" },
       `export const pointOf = (c, line, column) => port.pointOf(c, Number(line), Number(column));
 
@@ -18,6 +24,12 @@ export const PAGE_EDITS = {
     [
       { from: "export const hoverText = (c) =>", until: "/**\n * The centre of the link in the shown hover" },
       `export const hoverText = (c) => port.hoverText(c);
+
+`,
+    ],
+    [
+      { from: "export const hoverLink = (c, text) =>", until: "/**\n * Move the mouse to the page's corner" },
+      `export const hoverLink = (c, text) => port.hoverLink(c, text);
 
 `,
     ],
@@ -85,13 +97,24 @@ const definition = (c, text, word) => port.languageDefinition(c, doc.uri, at(tex
 `,
     ],
     ["await c.evaluate(`!!fs.tree.resolvePath(${JSON.stringify(d.uri)})`)", 'await port.exists(c, d.uri.replace("twinbasic:", ""))'],
-    // the protocol gives a signature's label, and neither its documentation nor a completion's declaration
-    ["assert.equal(declaredIn(s.doc), where,", 'assert.equal(declaredIn(await c.evaluate("a signature\'s documentation")), where,'],
     [
       { from: "    const r = await c.evaluate(\n      `new Promise((resolve) => {", until: '    assert.ok(r, "no Add among' },
-      `    const r = await c.evaluate("the file and line of the declaration of " + SOURCE[line].slice(0, character) + "Add");
+      `    const r = await port.completionDeclaration(c, doc.uri, { line, character }, "Add");
 `,
     ],
+  ],
+
+  // the line's kind stands for the class the page gives it, and its colour is the one it is drawn in
+  "test/addin/console-colour.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "const probeRows = (c) =>", until: 'scenario("DebugConsole.PrintText' },
+      `const probeRows = (c) => port.consoleColours(c, PREFIX);
+
+`,
+    ],
+    ['rows.none?.cls, "debugConsoleOutputTextYELLOW"', 'rows.none?.kind, "ide"'],
+    [/await c\.evaluate\("g_TraceMode"\)/g, '(await c.ask("project.get")).traceMode'],
   ],
 
   "test/ide/export.test.mjs": [
@@ -162,16 +185,5 @@ const definition = (c, text, word) => port.languageDefinition(c, doc.uri, at(tex
     after('import { connect, frame } from "./compiler-client.mjs";'),
     ['c.evaluate("lspSocket.webSocket?.url")', "port.languageUrl(c)"],
     ['await c.evaluate("editor.getModel().getValue()")', '(await c.ask("editor.text", { file: FILE })).text'],
-  ],
-};
-
-/** The lines for the page that stay, as LEFT of edits.mjs has them. */
-export const PAGE_LEFT = {
-  // an add-in's widgets with where a link in one is, and where a link in the hover is: the protocol gives a
-  // hover's links as texts, and has no role for a link
-  "test/addin/hover.mjs": ["  c.evaluate(`(() => {", "  c.evaluate(`(() => {"],
-  "test/addin/symbols.test.mjs": [
-    '      assert.equal(declaredIn(await c.evaluate("a signature\'s documentation")), where, `after ${JSON.stringify(after)}: ${JSON.stringify(s.doc)}`);',
-    '    const r = await c.evaluate("the file and line of the declaration of " + SOURCE[line].slice(0, character) + "Add");',
   ],
 };

@@ -1394,6 +1394,29 @@ ones marked **asks the launcher session** need that session's work and so the ow
     is judged by), and a copy that the backend keeps in step with the page (the page changes
     thousands of times while a person types, and a hit test needs the order of stacking). A backend
     with a tree of its own implements `IaElementTree`, as before. The protocol does not change.
+47. **`capture.text` gives the colour of each run** (`SPEC.md` section 5.16). **Taken (owner,
+    2026-12-31).** An add-in gives `DebugConsole.PrintText` a colour, and whether the line is drawn in it
+    is what the documentation's test asks; a console line's `kind` cannot tell. The alternative
+    weighed: a colour in each `ConsoleLine` (the IDE would find it for every line of a flood, and a
+    change of theme would change every line). Protocol 1.10.
+48. **`language.signatureHelp` gives the signatures' documentation, and `language.completion` where an
+    item is declared; `lazy` is defined** (`SPEC.md` section 5.8). **Taken (owner, 2026-12-31).** The
+    compiler answers both, and the documentation's tests read them. The documentation is a list beside
+    `signatures`, not members of it, since `signatures` holds strings and a minor version only adds.
+    The compiler gives a completion's declaration by its line, so `declaredAt`'s `column` can be 1.
+    Protocol 1.10.
+49. **A link in a hover or an add-in's widget is an element of role `link`** (`SPEC.md` section 4).
+    **Taken (owner, 2026-12-31).** A client presses it by its label. The alternative weighed: bounds in
+    `editor.widgets`' `links` (they are strings, so a client of 1.9 would break, and a long hover has
+    to be scrolled to its link). Protocol 1.10.
+50. **`editor.command` of an id the editor does not have is `unknownCommand`** (`SPEC.md` section 5.8),
+    as `command.execute` answers it. **Taken (owner, 2026-12-31).** No code was named, so a client could not tell
+    it from another failure. Protocol 1.10.
+51. **An add-in's toolbar button is `addin//<id>` when the IDE cannot tell whose it is** (`SPEC.md`
+    section 4), beside decision 36. **Taken (owner, 2026-12-31).** The page is told a button's id and caption, and
+    nothing that names its add-in, so with several add-ins loaded an IDE over it would have to guess,
+    and a client could press the wrong button. An add-in's `root` is `null` for the same reason
+    (decision 31). Protocol 1.10.
 
 ## 14. Open questions, for the lead and for Wayne
 

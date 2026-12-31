@@ -172,6 +172,10 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **A backend may have its element tree read when asked** (owner, 2026-12-31; `spec/DESIGN.md`
   decision 46): `IaElementSource` in place of `IaElementTree`, each request working on a reading of
   its own. The stand-in has a live tree; `ReadingTests.twin` tests the other kind.
+- **An add-in's toolbar button is `addin//<id>` when the IDE cannot tell whose it is** (owner, 2026-12-31; `spec/DESIGN.md` decision 51), in protocol 1.10.
+- **Four gaps that the lane tests met are closed** (owner, 2026-12-31; `spec/DESIGN.md` decisions 47 to 50): `colour` of `capture.text`'s
+  runs, `documentation` of `language.signatureHelp` with `declaredAt` and the meaning of `lazy` in `language.completion`, the role `link`,
+  and `unknownCommand` from `editor.command`, in protocol 1.10.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -354,7 +358,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.9, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.10, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.
@@ -362,7 +366,7 @@ documentation repository's `ide-automation` branch, where the design was done.
    each run compared with its CDP run, until no tool uses CDP. Ported so far: `sweep_attributes`,
    `tbbuild`, `probe_build_twice`, `tbrun` and `check_examples`. `bug_repro` runs through `tbbuild` and
    `tbrun`, and all its reproducers that go through them have been compared.
-   The lane tests have begun: five run over the protocol whole and `addin:references` in part, and twenty-six more are
+   The lane tests have begun: five run over the protocol whole and `addin:references` in part, and twenty-seven more are
    written and wait for what an IDE has yet to serve ([topics/port.md](topics/port.md)).
 6. Handing it to Wayne, and publishing the specification.
 

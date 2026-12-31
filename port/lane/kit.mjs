@@ -650,15 +650,37 @@ export async function pointOf(c, line, column) {
 export const completionRows = async (c) =>
   ((await ask(c, "editor.widgets")).completion?.rows ?? []).map(({ label, kind, detail }) => ({ name: label, kind, type: detail }));
 
+/** The first link whose label holds `text` in the hover that shows, as hover.mjs's hoverLink gives it; null when there is none. */
+export async function hoverLink(c, text) {
+  if (!(await ask(c, "editor.widgets")).hover) return null;
+  const nodes = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "link" }, all: true })).nodes);
+  const link = nodes.find((n) => n.visible && n.text.includes(text));
+  if (!link) return null;
+  const p = centre((await ask(c, "element.scrollIntoView", { handle: link.handle })).bounds);
+  const { node, path } = await ask(c, "element.hitTest", p);
+  return { ...p, top: node.handle === link.handle || path.includes(link.handle), at: node.role, html: null };
+}
+
+/** The add-ins' widgets in the code editor, as hover.mjs's widgets gives them. */
+export async function addinWidgets(c) {
+  const { addin } = await ask(c, "editor.widgets");
+  const nodes = [];
+  for (const { bounds, root } of addin) {
+    const inside = await elementsOf(c, root);
+    const link = inside.find((n) => n.role === "link");
+    nodes.push({ text: inside.map((n) => n.text).join(""), top: bounds.y, height: bounds.h, link: link ? centre(link.bounds) : null });
+  }
+  return { active: addin.length, nodes };
+}
+
 /** Runs an editor command by its own id: "ran", or "not found" when the editor has none of that id. */
 export async function editorCommand(c, id, ...args) {
   try {
     await ask(c, "editor.command", { id, args });
     return "ran";
   } catch (e) {
-    // SPEC.md section 5.8 names no error for it; these say something else than that
-    if (["unsupported", "timeout", "invalidParams", "busy", "dialogOpen"].includes(e.code) || e.code === undefined) throw e;
-    return "not found";
+    if (e.code === "unknownCommand") return "not found";
+    throw e;
   }
 }
 
@@ -676,9 +698,17 @@ export async function languageDefinition(c, uri, position) {
   return p ? { uri: `twinbasic:${p.file}`, range: { start: { line: p.line - 1, character: p.column - 1 } } } : null;
 }
 
-/** The signatures of the call at a place: the label of each, which is all the protocol gives. */
-export const languageSignatures = async (c, uri, position) =>
-  (await ask(c, "language.signatureHelp", placeOf(uri, position))).signatures.map((label) => ({ label }));
+/** The signatures of the call at a place, each with its label and its documentation. */
+export async function languageSignatures(c, uri, position) {
+  const { signatures, documentation } = await ask(c, "language.signatureHelp", placeOf(uri, position));
+  return signatures.map((label, i) => ({ label, doc: documentation[i] }));
+}
+
+/** Where the completion `name` offered at a place is declared: its file without the scheme, and its line from 0; null when none is offered. */
+export async function completionDeclaration(c, uri, position, name) {
+  const item = (await ask(c, "language.completion", { ...placeOf(uri, position), lazy: true })).items.find((i) => i.label === name);
+  return item ? { uri: item.declaredAt?.file, line: item.declaredAt && item.declaredAt.line - 1 } : null;
+}
 
 /** The address of the compiler's language connection, for a client of the test's own. */
 export async function languageUrl(c) {
@@ -704,6 +734,30 @@ export async function exportProject(c, dir, verbose) {
 
 /** The texts drawn in the IDE's window that hold `part`. */
 export const drawnTexts = async (c, part) => (await ask(c, "element.tree")).nodes.filter((n) => n.visible && n.text.includes(part)).map((n) => n.text);
+
+// ------------------------------------------------------------------ the console's colours
+
+/**
+ * Each line of the DEBUG CONSOLE that holds `prefix`, by the word after it: its kind, the colour it is drawn in,
+ * and whether its text was read as HTML. The pane draws the lines in view alone, so it is floated, large, first.
+ */
+export async function consoleColours(c, prefix) {
+  const pane = (await ask(c, "layout.get")).panels.find((p) => /^debug console/i.test(p.title.trim()));
+  if (!pane) throw new Error("the IDE has no DEBUG CONSOLE pane");
+  if (pane.docked || !pane.shown) await ask(c, "layout.float", { panel: pane.id, rect: { x: 100, y: 100, w: 1000, h: 700 } });
+  const { runs } = await ask(c, "capture.text", { target: { window: true } });
+  const rows = {};
+  for (const { kind, text } of (await ask(c, "console.lines")).lines) {
+    const at = text.indexOf(prefix);
+    if (at < 0) continue;
+    const name = text.slice(at + prefix.length).trim().split(" ")[0];
+    const run = runs.find((r) => r.text.trimEnd().endsWith(prefix + name) || r.text.includes(`${prefix}${name} `));
+    if (!run) throw new Error(`the console draws no line ${JSON.stringify(text)}`);
+    if (!run.colour) throw new Error(`the IDE gives no colour for the line ${JSON.stringify(text)}, which is protocol 1.10's`);
+    rows[name] = { kind, colour: run.colour, html: text.includes("<b>") && !run.text.includes("<b>") };
+  }
+  return rows;
+}
 
 // ------------------------------------------------------------------ what an add-in has put in the IDE
 

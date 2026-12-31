@@ -364,24 +364,60 @@ test("page: the hover, a place in the editor and the completion list's rows", as
   assert.deepEqual(await kit.completionRows(none), []);
 });
 
-test("page: an editor command that is gone is told apart from an IDE that runs none", async () => {
+test("page: an editor command that is gone is told apart from one that fails", async () => {
   assert.equal(await kit.editorCommand(fake(), "a.b", "again"), "ran");
-  assert.equal(await kit.editorCommand(fake({ "editor.command": { code: "refused", message: "no such command" } }), "a.b"), "not found");
-  await assert.rejects(kit.editorCommand(fake({ "editor.command": { code: "unsupported", message: "x" } }), "a.b"), /unsupported/);
+  assert.equal(await kit.editorCommand(fake({ "editor.command": { code: "unknownCommand", message: "no such command" } }), "a.b"), "not found");
+  await assert.rejects(kit.editorCommand(fake({ "editor.command": { code: "refused", message: "x" } }), "a.b"), /refused/);
 });
 
 test("page: the language service is asked at a place counted from 1, and answers one counted from 0", async () => {
   const c = fake({
     "language.hover": { markdown: null },
     "language.definition": { places: [{ file: "/P/Sources/A.twin", line: 8, column: 5 }] },
-    "language.signatureHelp": { signatures: ["Sub Add(x)"], active: 0, parameter: 0 },
+    "language.signatureHelp": { signatures: ["Sub Add(x)", "Sub Add()"], documentation: ["**Add**", null], active: 0, parameter: 0 },
+    "language.completion": { items: [{ label: "Add", declaredAt: { file: "/P/Sources/A.twin", line: 8, column: 1 } }, { label: "If", declaredAt: null }], incomplete: false },
   });
   const [uri, at] = ["twinbasic:/P/Sources/A.twin", { line: 0, character: 4 }];
   assert.equal(await kit.languageHover(c, uri, at), null);
   assert.deepEqual(c.asked.at(-1), ["language.hover", { file: "/P/Sources/A.twin", line: 1, column: 5 }]);
   assert.deepEqual(await kit.languageDefinition(c, uri, at), { uri, range: { start: { line: 7, character: 4 } } });
-  assert.deepEqual(await kit.languageSignatures(c, uri, at), [{ label: "Sub Add(x)" }]);
+  assert.deepEqual(await kit.languageSignatures(c, uri, at), [{ label: "Sub Add(x)", doc: "**Add**" }, { label: "Sub Add()", doc: null }]);
+  assert.deepEqual(await kit.completionDeclaration(c, uri, at, "Add"), { uri: "/P/Sources/A.twin", line: 7 });
+  assert.equal(c.asked.at(-1)[1].lazy, true);
+  assert.equal(await kit.completionDeclaration(c, uri, at, "None"), null);
   assert.equal(await kit.languageDefinition(fake({ "language.definition": { places: [] } }), uri, at), null);
+});
+
+test("page: a link in the hover, by a part of its label, and an add-in's widgets", async () => {
+  const link = { handle: 5, role: "link", text: "Help: Run probe", visible: true, bounds: R(10, 400, 60, 14) };
+  const answers = {
+    "editor.widgets": { hover: { text: "x", links: [], bounds: R(0, 0, 9, 9) }, addin: [{ id: "w", bounds: R(0, 30, 90, 20), root: 4 }] },
+    "element.find": { nodes: [{ ...link, handle: 9, visible: false }, link] },
+    "element.scrollIntoView": { bounds: R(10, 100, 60, 14) },
+    "element.hitTest": { node: { handle: 6, role: "label" }, path: [6, 5, 1] },
+    "element.tree": { nodes: [{ handle: 4, role: "custom", text: "" }, { handle: 8, role: "label", text: "See " }, link], children: { 4: [8, 5] } },
+  };
+  const c = fake(answers);
+  assert.deepEqual(await kit.hoverLink(c, "Run probe"), { x: 40, y: 107, top: true, at: "label", html: null });
+  assert.equal(await kit.hoverLink(c, "No args"), null);
+  assert.equal(await kit.hoverLink(fake({ ...answers, "editor.widgets": { addin: [] } }), "Run probe"), null);
+  assert.deepEqual(await kit.addinWidgets(c), { active: 1, nodes: [{ text: "See Help: Run probe", top: 30, height: 20, link: { x: 40, y: 407 } }] });
+});
+
+test("page: the console's lines with the colour each is drawn in, the pane floated first", async () => {
+  const line = (id, text) => ({ id, kind: "ide", time: "", text });
+  const run = (text, colour = "#ffff00") => ({ text, colour });
+  const answers = (runs) => ({
+    "layout.get": { panels: [{ id: "c", title: "DEBUG CONSOLE", shown: true, docked: true }] },
+    "console.lines": { lines: [line(1, "other"), line(2, "[P] red"), line(3, "[P] reddish <b>bold</b>")] },
+    "capture.text": { runs },
+  });
+  const c = fake(answers([run("[P] reddish <b>bold</b>"), run("[P] red", "#ff0000")]));
+  assert.deepEqual(await kit.consoleColours(c, "[P] "), { red: { kind: "ide", colour: "#ff0000", html: false }, reddish: { kind: "ide", colour: "#ffff00", html: false } });
+  assert.equal(c.asked[1][0], "layout.float");
+  assert.equal((await kit.consoleColours(fake(answers([run("[P] red"), run("[P] reddish bold")])), "[P] ")).reddish.html, true);
+  await assert.rejects(kit.consoleColours(fake(answers([run("[P] red")])), "[P] "), /draws no line/);
+  await assert.rejects(kit.consoleColours(fake(answers([run("[P] red", null)])), "[P] "), /gives no colour/);
 });
 
 test("page: the language connection's address, and none to use when it asks for a key", async () => {

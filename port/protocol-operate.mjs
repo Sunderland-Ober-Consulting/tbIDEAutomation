@@ -52,7 +52,12 @@ async function resolve(c, target) {
       const own = { id: `addin/${name}/${addinButton}`, role: "button" };
       if (await first(c, own)) return own;
     }
-    return null;
+    // an IDE that cannot tell whose a button is leaves the add-in's name out (protocol 1.10)
+    const unnamed = { id: `addin//${addinButton}`, role: "button" };
+    if (!(await first(c, unnamed))) return null;
+    const { nodes } = await ask(c, "element.find", { selector: unnamed, all: true });
+    if (nodes.length > 1) throw new Error(`${nodes.length} add-ins have a toolbar button ${addinButton}, and the IDE does not say whose each is`);
+    return unnamed;
   }
   if (!toolWindow) return selector;
   const w = (await ask(c, "toolWindow.list")).windows.find((x) => x.id === toolWindow);

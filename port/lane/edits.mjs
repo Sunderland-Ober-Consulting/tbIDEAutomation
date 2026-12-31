@@ -15,7 +15,7 @@
 // `c.command(id)` runs an IDE command once it is enabled (port/protocol-lane.mjs).
 
 import { KIT_EDITS, KIT_LEFT } from "./kit-edits.mjs";
-import { PAGE_EDITS, PAGE_LEFT } from "./page-edits.mjs";
+import { PAGE_EDITS } from "./page-edits.mjs";
 
 /** [what it is, pattern, replacement] */
 export const RULES = [
@@ -328,7 +328,6 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
-  ...PAGE_LEFT,
   "test/ide/breakpoints.test.mjs": [
     // two commands in one task of the page, so that the timer between them cannot fire
     "    await c.evaluate(`(() => {",

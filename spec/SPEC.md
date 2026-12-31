@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.9; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.10; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -143,7 +143,7 @@ twinBASIC.exe [<project.twinproj>] --automation <pipe-name> --profile <dir> [--a
 ### 3.1 `hello` (event, first line, unsubscribed)
 
 ```
-{ protocol: {major: 1, minor: 8}, ide: {build: int, version: string, product: string},
+{ protocol: {major: 1, minor: 10}, ide: {build: int, version: string, product: string},
   pid: int, capabilities: string[], arch: "win32" | "win64" }
 ```
 
@@ -303,8 +303,8 @@ Node = { handle, id: string, role: Role, name: string, text: string, bounds: Rec
 Role = "window" | "panel" | "toolbar" | "button" | "menuBar" | "menu" | "menuItem" | "tab" |
        "tabStrip" | "list" | "listItem" | "tree" | "treeItem" | "editor" | "textBox" | "checkBox" |
        "comboBox" | "dialog" | "statusBar" | "statusField" | "splitter" | "scrollBar" | "tooltip" |
-       "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "caret" |
-       "custom"
+       "toolWindow" | "designer" | "designerControl" | "webContent" | "image" | "label" | "link" |
+       "caret" | "custom"
 Selector = { id?: string, role?: Role, name?: string, text?: string, textStartsWith?: string,
              command?: string, within?: Handle, visibleFirst?: boolean, nth?: int, last?: boolean }
 Substitution = { find: string, regex?: boolean, replace: string, where?: ("draw" | "views")[] }
@@ -322,13 +322,19 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   choice, so a client finds a control that runs a command by the command. An add-in's element keeps
   the id the add-in gave it, prefixed by its tool window's id and a slash; a button that an add-in
   puts on the IDE's toolbar has the id `addin/<add-in>/<id>`, with the add-in's `name` in
-  `compiler.get` and the id the add-in gave the button.
+  `compiler.get` and the id the add-in gave the button. An IDE that cannot tell which add-in a button
+  belongs to leaves the name out, `addin//<id>`, and never guesses (protocol 1.10's). Two add-ins that
+  use one id then have buttons of the same id, which a client tells apart by their `name`.
 - **`text`** is the text the element itself shows, never its children's: a container that shows none
   of its own has `""`.
 - **`visible`** is false when the element, or one that holds it, is hidden. An element that is shown
   and lies outside the view of what scrolls it is visible, and `element.bounds` says `clipped`.
 - **The editor's caret** is an element of role `caret`, a child of its editor, so that a
   selector can name it (`wait.idle`'s `except`).
+- **A link** in a hover of the editor, or in an add-in's widget there, is an element of role `link`, a
+  descendant of the hover or of the widget's `root`, with the link's label as its `text`. So a client
+  finds it by its label and presses it with `element.click`, which scrolls a long hover to it. The role
+  is protocol 1.10's: an IDE of 1.9 answers a selector that names it `invalidParams`.
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
   `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`, `dropTarget`. `dropTarget` is
   protocol 1.7's: while a drag is under way, the IDE gives it to the element it marks as the one that
@@ -699,8 +705,8 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 | `editor.command {id, args?}` **A** | `{}`: an editor command by its own id |
 | `language.hover {file, line, column}` | `{ markdown: string | null }` |
 | `language.definition {file, line, column}` | `{ places: Place[] }` |
-| `language.completion {file, line, column, lazy?: boolean}` | `{ items: {label, kind, detail, insertText}[], incomplete: boolean }` |
-| `language.signatureHelp {file, line, column}` | `{ signatures, active, parameter }` |
+| `language.completion {file, line, column, lazy?: boolean}` | `{ items: {label, kind, detail, insertText, declaredAt: Place | null}[], incomplete: boolean }` |
+| `language.signatureHelp {file, line, column}` | `{ signatures: string[], documentation: (string | null)[], active: int, parameter: int }` |
 | `language.pending {}` | `{ count: int }` requests to the compiler not yet answered |
 
 | event | params |
@@ -713,6 +719,18 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 **The focus.** `editor.open`, `editor.setCursor` and `editor.setSelection` give the keyboard focus to
 the editor they act on, the code editor or the designer, before they answer, so that `input.text` and
 `input.key` sent next reach it.
+
+**An editor command** that the editor does not have is `unknownCommand` with `{id}` (protocol 1.10; an
+IDE of 1.9 answers an error of its own choice).
+
+**What the compiler gives of a name.** With `lazy: true`, `language.completion` answers once each item
+has what the IDE asks the compiler for as it shows the item's row: its `detail` and its `declaredAt`,
+the place where the name is declared. The `column` of `declaredAt` is 1 when the compiler gives the
+line alone, and `declaredAt` is `null` for a name with no declaration in a file. Without `lazy`, an item
+has what the compiler's first answer gives: `detail` can be `""`, and `declaredAt` `null`.
+`language.signatureHelp`'s `documentation` has an entry for each of `signatures`, in their order: its
+documentation as markdown, `null` when it has none. `declaredAt` and `documentation` are protocol
+1.10's.
 
 **The text's version** is the file's own: the `version` of `editor.text`, `editor.changed` and
 `editor.editAcknowledged`, the answer of `editor.replace`, `editor.setText` and `editor.undoTo`,
@@ -1112,7 +1130,7 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
 |---|---|
 | `capture.raster {target, scale?: 1 | 2 | number, background?: "theme" | "transparent" | string, keep?: Handle[], exclude?: Handle[], requireIdle?: boolean, theme?: "dark" | "light"}` **A** | `{ png: base64, bounds: Rect, scale, substituted: {pattern, count}[] }` |
 | `capture.vector {target, keep?, exclude?, theme?}` **A** *capability `capture.vector`* | `{ svg: string, bounds, fonts: {family, weight, style, file, glyphs: int[]}[], images: int, unsupported: string[], substituted }` |
-| `capture.text {target}` | `{ runs: {text, bounds, font: {family, size, weight, style}, clipped: boolean, node: Handle}[] }` |
+| `capture.text {target}` | `{ runs: {text, bounds, font: {family, size, weight, style}, colour: string | null, clipped: boolean, node: Handle}[] }` |
 | `capture.window {frame?: boolean, hwnd?: int}` **A** | `{ png, bounds, frameBounds }`: a top-level window of the IDE's process, the main one by default |
 | `web.frames {}` | `{ frames: {id, host: Handle, url, bounds, kind: "webpagePane" | "toolWindow" | "addinElement"}[] }` |
 | `web.devtools {frame, method, params?}` | `{ result }` of the browser's DevTools method |
@@ -1132,6 +1150,9 @@ Target = { handle?: Handle, rect?: Rect, window?: boolean }   // exactly one
   IDE's own in the target (a WebView2) is composited in under capability `capture.childWindows`;
   without it, the area is drawn as the framework sees it. `requireIdle` fails
   with `notIdle` rather than capture a moving page. Bounds are snapped outward to whole pixels.
+- **Text.** A run's `colour` is the colour its text is drawn in, as `#rrggbb`, or as `#rrggbbaa` when
+  the text is partly transparent, in lower-case digits. It is `null` for text that is not drawn in one colour.
+  `colour` is protocol 1.10's.
 - **Vector.** Section 8.2 says what the SVG must hold. `fonts` lists each font file drawn with
   and the glyph ids used, for subsetting. A `webContent` node is a blank rectangle in the SVG
   with `data-web-frame="<id>"`; the client draws the frame from a snapshot taken through

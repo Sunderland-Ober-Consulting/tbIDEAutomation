@@ -269,6 +269,16 @@ test("an add-in's toolbar button is found among the add-ins, by its own id", asy
   });
   await op.click(s, "addinButton-Show");
   assert.deepEqual(s.asked.at(-1)[1].selector, { id: "addin/Two/Show", role: "button" });
+  const unnamed = (nodes) =>
+    scripted({
+      "compiler.get": { addins: [{ name: "One" }, { name: "Two" }] },
+      "element.find": ({ selector }) => (selector.id === "addin//Show" ? { nodes } : fails("noSuchElement")),
+      "element.click": {},
+    });
+  const u = unnamed([{ handle: 5 }]);
+  await op.click(u, "addinButton-Show");
+  assert.deepEqual(u.asked.at(-1), ["element.click", { ...u.asked.at(-1)[1], selector: { id: "addin//Show", role: "button" } }]);
+  await assert.rejects(op.click(unnamed([{ handle: 5 }, { handle: 6 }]), "addinButton-Show"), /2 add-ins have a toolbar button Show/);
 });
 
 test("a command that is disabled is tried again until it is enabled", async () => {

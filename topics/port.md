@@ -36,7 +36,7 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and eight that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and nine that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -55,7 +55,7 @@ those cases. The notification comes from `port/addin/NotifyAddin`, which the job
 - **The commands** `tbBuild_Start`, `tbBuild_Clean` and `tbCompiler_Restart`. A click on the toolbar's Build, Clean or Restart button is
   `command.execute` here (owner, 2026-12-30: a tool issues commands, and a click is for showing that a button works), and one on a menu of
   the bar is `menu.open` by its text.
-- **An add-in's toolbar button** as `addin/<add-in>/<id>` (SPEC.md section 4), with role `button`. A test names the button alone, so the
+- **An add-in's toolbar button** as `addin/<add-in>/<id>`, or `addin//<id>` when the IDE cannot tell whose it is (SPEC.md section 4), with role `button`. A test names the button alone, so the
   helper looks under each add-in of `compiler.get`.
 - **The focus in the code editor** after `editor.setCursor` and `editor.setSelection` (SPEC.md section 5.8). The helpers throw when
   `focused` is false.
@@ -156,7 +156,7 @@ taken for a box with one button (`alerts`), its text without the word `alert`. A
 
 ## What the other tests wait for
 
-Eight tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+Nine tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -164,29 +164,25 @@ Eight tests, with their edits in `lane/page-edits.mjs`, written and run on no ID
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
 | `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
-| `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp`, `project.files` with the packages' sources |
+| `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources |
+| `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
 | `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
-| `addin:integration-toggle` | `editor.open`, `editor.command`, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
+| `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 
 **What these edits take for granted**, read from SPEC.md and seen on no IDE:
 
 - a completion row's `kind` is `variable` and its `detail` the type, `""` where the list shows none;
-- `language.completion` with `lazy: true` gives each item the `detail` that the list asks for row by row;
-- `editor.command` of an id the editor does not have is an error, whose code SPEC.md does not name;
+- a console line is one run of `capture.text`, or its text is the end of one; the pane is titled `DEBUG CONSOLE`, and floated 700 pixels high it draws them all;
 - an export that fails is `refused`, and `project.setSettings` takes the settings whole;
 - an add-in's toolbar button has its caption as `name`;
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
 
-**Two cases of `symbols` fail by design**, and `PAGE_LEFT` names their lines: `language.signatureHelp` gives a signature's label without its
-documentation, and `language.completion` does not say where an item is declared. `hover.mjs` keeps two lines for the page as well: the link in a hover, which `integration` and
-`help` click, and an add-in's widgets, which `widgets` reads. Both come with those tests: `element.click` finds a link by its text where the IDE gives it an element of its own.
+**`hover.mjs`**, which `integration`, `widgets` and `help` share, is edited whole: a link in a hover, or in an add-in's widget, is an element of role `link` (1.10).
 
 **Checks that went with the page's own state**: the add-ins' shortcuts by name in `reload`, where the key is pressed beside each; the ids of the commands that
-the page keeps, in `integration-toggle`; and in `completion-row-zero` a row's lazy index and whether it was asked for, so the row is known as the one with no type.
-
-**Not ported, for want of something in the protocol**: `addin:console-colour`, which is about the colour a console line is drawn in (a `ConsoleLine` has a `kind`
-and no colour).
+the page keeps, in `integration-toggle`; and in `completion-row-zero` a row's lazy index and whether it was asked for, so the row is known as the one with no type. In `console-colour` a line's `kind`, `ide`, stands for the
+class the page gives it.
 
 **`addin:toolwindow-layouts` can be ported, and is not yet.** It makes its panel layouts in the page's variables. Over the protocol a layout is made with `layout.float` or
 `layout.dock` and saved with the command `tbPanels_SaveCurrentPanelLayoutAs`, whose box asks for the name. Its control that writes `floatingToolWindowsData` has no counterpart.
