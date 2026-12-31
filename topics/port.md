@@ -179,7 +179,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Twenty-two tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+Twenty-two tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -193,7 +193,7 @@ Twenty-two tests, with their edits in `lane/page-edits.mjs`, written and run on 
 | `ide:console-space` | `console.input`, `language.pending`, `options.set`, `editor.open`, `editor.setCursor`, `editor.get`, `layout.get`, `element.find` and `element.click` on the console's input, `input.key`, `input.text`, `debugger.get` |
 | `ide:hover-values` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.revealLine`, `editor.decorations`, `editor.widgets`, `input.pointer`, `input.key`, `debugger.get` |
 | `ide:language` | `editor.open`, `editor.setCursor`, `editor.get`, `editor.decorations`, `input.key`, `input.text`, `menu.bar`, `menu.open`, `menu.invoke`, `options.get`, `problems.get`, and the language packs of its environment's APPDATA read beside the install's |
-| `ide:packages` | for its first scenario, the import and Cancel: `dialog.queueAnswer` with the picker `openPackage`, `compiler.tap` with `compiler.tapDetail`, `element.*` with the References page's ticks, `project.files`, `project.get`. tblaunch 82.0 lists all of these. For the second, which replaces an embedded package, also `editor.open` and `editor.setText` |
+| `ide:packages` | for its first scenario, the import and Cancel: `dialog.queueAnswer` with the picker `openPackage`, `compiler.tap` with `compiler.tapDetail`, `element.*` with the References page's ticks, `project.files`, `project.get`. Those two cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `packages` of `jobs/port-lanes.job.json`, about a minute, with `--cases`). For the second, never run, which replaces an embedded package, also `editor.open` and `editor.setText` |
 | `ide:quick-find-keys` | `editor.*` with `selections` (1.11), `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
 | `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
@@ -239,8 +239,6 @@ Twenty-two tests, with their edits in `lane/page-edits.mjs`, written and run on 
 - a box of the FIND / REPLACE panel comes after its label (`Find What:`, `Replace With:`) in the element tree. It is read while the panel shows, where the page's test reads it once closed;
 - `ide.get`'s `zoom` is the IDE Font Size divided by 13; the menu bar's text is drawn at the IDE Font Size, in pixels at 1x, and its first item is one run of `capture.text`; and the
   options are saved as the value `GENERAL`, one `registry.changed` for each save;
-- a `.twinpack` chosen in the picker `openPackage` is imported as the page's own handler imports it, with one request `importPackage` to the compiler, whose answer's `body` is `{packageSymbol}`;
-- `project.files` has the copy that the import puts under Packages before Project Settings is applied;
 - a click on a package's tick changes that row's `checked` alone, and neither the other rows nor their order. The page's working copy of the references, which `packages` compares over CDP after each click, has no
   counterpart, so `toggleReference` compares the rows shown;
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.

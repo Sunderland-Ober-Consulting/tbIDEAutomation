@@ -128,6 +128,27 @@
       ]
     },
     {
+      "name": "packages",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:packages",
+        "--out",
+        "out\\port\\lanes-packages.json",
+        "--cases",
+        "the imported package is listed|the import puts a copy"
+      ]
+    },
+    {
       "name": "assert",
       "plain": true,
       "cwd": "..",
