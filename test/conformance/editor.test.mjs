@@ -181,6 +181,27 @@ test("the language requests answer in their shapes", async (t) => {
   assert.ok(Number.isInteger(p.result?.count) && p.result.count >= 0, JSON.stringify(p));
 });
 
+test("a completion says where its name is declared, and a signature has its documentation", async (t) => {
+  if (skipUnless(t, "language.completion", "language.signatureHelp")) return;
+  if (skipsBefore(t, run.hello, 10, "declaredAt and documentation")) return;
+  const { c } = run;
+  const at = { file: main, line: 3, column: 9 };
+  const co = await c.request("language.completion", { ...at, lazy: true }, { timeout: 30000 });
+  for (const { declaredAt: p, label } of co.result.items) {
+    assert.ok(p === null || (typeof p.file === "string" && p.line >= 1 && p.column >= 1), `${label}: ${JSON.stringify(p)}`);
+  }
+  const { signatures, documentation } = (await c.request("language.signatureHelp", at, { timeout: 30000 })).result;
+  assert.equal(documentation.length, signatures.length);
+  assert.ok(documentation.every((d) => d === null || typeof d === "string"), JSON.stringify(documentation));
+});
+
+test("an editor command that the editor does not have is unknownCommand", async (t) => {
+  if (skipUnless(t, "editor.command") || skipsBefore(t, run.hello, 10, "the code of an unknown editor command")) return;
+  const r = await run.c.request("editor.command", { id: "tbia.noSuchCommand" }, { timeout: 30000 });
+  assert.equal(r.error?.code, "unknownCommand", JSON.stringify(r));
+  assert.deepEqual(r.error.data, { id: "tbia.noSuchCommand" });
+});
+
 test("editor.closeTab closes the tab and lists its file among the recently closed", async (t) => {
   if (skipUnless(t, "editor.closeTab", "editor.tabs")) return;
   const { c } = run;

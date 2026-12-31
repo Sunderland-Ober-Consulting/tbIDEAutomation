@@ -67,7 +67,8 @@ End Class
 [COMCreatable(False)]
 Class IaNode
     Public Handle As Long
-    ' The automation id: given by the IDE, or <parent-id>/<role>[<n>]; addin/<add-in>/<id> for a button
+    ' The automation id: given by the IDE, or <parent-id>/<role>[<n>]; addin/<add-in>/<id>, or
+    ' addin//<id> when the backend cannot tell the add-in, for a button
     ' an add-in put on the toolbar.
     Public Id As String
     ' One of SPEC.md section 4's roles.
@@ -1027,7 +1028,7 @@ Module IaModel
         Dim r As Variant
         For Each r In Split("window panel toolbar button menuBar menu menuItem tab tabStrip list listItem tree " & _
                 "treeItem editor textBox checkBox comboBox dialog statusBar statusField splitter scrollBar " & _
-                "tooltip toolWindow designer designerControl webContent image label caret custom", " ")
+                "tooltip toolWindow designer designerControl webContent image label link caret custom", " ")
             If StrComp(r, name, vbBinaryCompare) = 0 Then Return True
         Next
         Return False

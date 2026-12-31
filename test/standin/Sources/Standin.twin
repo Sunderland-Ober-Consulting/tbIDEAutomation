@@ -892,9 +892,8 @@ Class StandinBackend
     End Sub
 
     Private Sub IaEditorModel_Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
-        Dim d As IaValue = IaJson.NewObject()
-        d.SetMember "id", IaJson.NewString(commandId)
-        op.Fail IaWire.ErrUnknownCommand, "the stand-in's editor has no commands", d
+        ' the stand-in's editor has no commands
+        op.NotFound
     End Sub
 
     Private Sub IaEditorModel_Hover(ByVal place As IaPlace, ByVal op As IaOperation)

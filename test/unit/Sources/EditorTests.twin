@@ -209,6 +209,15 @@ Module EditorTests
     End Sub
 
     [TestCase]
+    Public Sub Command_TheEditorDoesNotHaveIsUnknown()
+        Kit.BeginProject
+        Request "editor.command", "{""id"":""tbaddin.gone.1""}"
+        Kit.ProjectFake.Op("editor.command").NotFound
+        Assert.Strict.AreEqual """unknownCommand""", Kit.Field(Kit.Sink.LastLine, "error.code")
+        Assert.Strict.AreEqual "{""id"":""tbaddin.gone.1""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
     Public Sub Range_BadParams()
         Kit.BeginProject
         Request "editor.setSelection", "{}"
@@ -243,10 +252,16 @@ Module EditorTests
         it.Detail = "Module Main"
         it.InsertText = "Main"
         op.Items.Add it
+        Dim declared As New IaCompletionItem
+        declared.Label = "Go"
+        Set declared.DeclaredAt = New IaPlace
+        declared.DeclaredAt.SetTo "/Demo/Sources/Main.twin", 4, 1
+        op.Items.Add declared
         op.Incomplete = True
         op.Complete
         Assert.Strict.AreEqual "{""id"":2,""result"":{""items"":[{""label"":""Main"",""kind"":""module"",""detail"":""Module Main""," & _
-            """insertText"":""Main""}],""incomplete"":true}}", Kit.Sink.LastLine
+            """insertText"":""Main"",""declaredAt"":null},{""label"":""Go"",""kind"":"""",""detail"":"""",""insertText"":""""," & _
+            """declaredAt"":{""file"":""/Demo/Sources/Main.twin"",""line"":4,""column"":1}}],""incomplete"":true}}", Kit.Sink.LastLine
         Kit.ProjectFake.Op("language.hover").Complete
         Assert.Strict.AreEqual "{""id"":1,""result"":{""markdown"":null}}", Kit.Sink.LastLine
         Set op = Kit.ProjectFake.Op("language.definition")
@@ -259,9 +274,15 @@ Module EditorTests
         Set op = Kit.ProjectFake.Op("language.signatureHelp")
         Set op.Strings = New Collection
         op.Strings.Add "Sub Main(a As Long)"
+        op.Strings.Add "Sub Main(b As String)"
+        op.Strings.Add "Sub Main()"
+        Set op.Documentation = New Collection
+        op.Documentation.Add ""
+        op.Documentation.Add "**Main**"
         op.Parameter = 0
         op.Complete
-        Assert.Strict.AreEqual "{""id"":4,""result"":{""signatures"":[""Sub Main(a As Long)""],""active"":0,""parameter"":0}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "{""id"":4,""result"":{""signatures"":[""Sub Main(a As Long)"",""Sub Main(b As String)"",""Sub Main()""]," & _
+            """documentation"":[null,""**Main**"",null],""active"":0,""parameter"":0}}", Kit.Sink.LastLine
         Assert.Strict.AreEqual "completion {""file"":""/Demo/Sources/Main.twin"",""line"":2,""column"":1} True", _
             Split(Kit.ProjectFake.TakeLog(), vbLf)(1)
     End Sub

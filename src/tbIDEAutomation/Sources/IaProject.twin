@@ -53,6 +53,9 @@ Class IaOperation
     Public HasText As Boolean
     ' project.export: the files written; language.signatureHelp: the signatures. As strings.
     Public Strings As Collection
+    ' language.signatureHelp: the documentation of each of Strings, in their order, as markdown strings;
+    ' "", or none at all, for a signature without.
+    Public Documentation As Collection
     ' language.definition, editor.find: IaPlace.
     Public Places As Collection
     ' language.completion: IaCompletionItem, and whether the list is incomplete. editor.decorations:
@@ -164,7 +167,8 @@ Class IaOperation
 
     ' There is no such thing as the request names: noSuchElement, invalidParams for a place, or
     ' unknownCommand for a command, which the library writes. Only for an operation whose model's method
-    ' says so (project.readFile, editor.text, editor.positionRect, command.get, command.execute).
+    ' says so (project.readFile, editor.text, editor.positionRect, editor.command, command.get,
+    ' command.execute).
     Public Sub NotFound()
         If Len(mNamesKey) = 0 Then Err.Raise 5, "IaOperation", mCall.Method & " names nothing that NotFound can answer for"
         Ends

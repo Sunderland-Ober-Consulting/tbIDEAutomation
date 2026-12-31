@@ -33,8 +33,12 @@ Class StandinCapture
     Private Function RunsIn(ByVal area As IaRect, ByVal job As IaCaptureJob) As Collection
         Dim r As New Collection
         Dim run As IaTextRun
+        Dim back() As Byte
+        Dim fore() As Byte
+        Colours job.Theme, back, fore
         For Each run In WindowRuns()
             If Meets(run.Bounds, area) Then
+                run.Colour = LCase$(Hex6(fore))
                 run.Clipped = Not area.Holds(run.Bounds)
                 run.Text = job.Substitute(run.Text)
                 r.Add run

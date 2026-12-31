@@ -1,7 +1,7 @@
 // Capture (SPEC.md sections 5.16 and 8), over the fixture project opened on the command line:
 // capture.raster's PNG is 8-bit RGBA at the bounds times the scale, opaque on the theme's
 // background, with its bounds snapped outward to whole pixels; two captures of a still state are
-// identical (section 11, determinism); capture.text's runs; capture.vector's SVG is the bounds'
+// identical (section 11, determinism); capture.text's runs and their colours; capture.vector's SVG is the bounds'
 // size, has no script, foreignObject or external reference, and holds capture.text's runs as text
 // (section 11, capture); the SVG at scale 1, drawn at scale 2, and the PNG at scale 2 agree to a
 // loose bar (section 11, capture: a rough check until there is a judge, through the documentation
@@ -11,7 +11,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject } from "./lib/project.mjs";
 import { readPng } from "./lib/png.mjs";
 import { existsSync } from "node:fs";
@@ -129,6 +129,13 @@ test("capture.text gives runs with their bounds, font, clip and node", async (t)
     assert.equal(typeof run_.clipped, "boolean");
     assert.equal(typeof run_.node, "number");
   }
+});
+
+test("capture.text gives the colour each run is drawn in", async (t) => {
+  if (skipUnless(t, "capture.text") || skipsBefore(t, run.hello, 10, "a run's colour")) return;
+  const { runs } = await capture(run.c, "capture.text", WINDOW);
+  for (const r of runs) assert.ok(r.colour === null || /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/.test(r.colour), JSON.stringify(r));
+  assert.ok(runs.length === 0 || runs.some((r) => r.colour !== null), "no run has a colour");
 });
 
 test("capture.vector is an SVG of the bounds, self-contained, with capture.text's runs as text", async (t) => {

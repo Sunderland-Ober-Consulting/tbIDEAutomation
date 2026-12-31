@@ -56,6 +56,14 @@ Module ElementTests
     End Sub
 
     [TestCase]
+    Public Sub Find_ALinkByItsLabel()
+        Build
+        Kit.TreeFake.AddNode 1, "hover/link[0]", "link", "Run probe", True, 40, 40, 60, 14
+        Find "{""role"":""link"",""text"":""Run probe""}"
+        Assert.Strict.AreEqual "10", Handles()
+    End Sub
+
+    [TestCase]
     Public Sub Find_ById()
         Build
         Find "{""id"":""toolbar.build""}"

@@ -24,6 +24,7 @@ Module CaptureTests
         r.Family = "Segoe UI"
         r.Size = 12
         r.Node = 7
+        r.Colour = "#d4d4d4"
         Return r
     End Function
 
@@ -244,10 +245,14 @@ Module CaptureTests
         Kit.BeginCapture
         Request "capture.text", "{""target"":{""rect"":{""x"":0,""y"":0,""w"":100,""h"":20}}}"
         Dim job As IaCaptureJob = Kit.CaptureFake.LastJob()
-        Set job.Runs = Runs("Build")
+        Set job.Runs = Runs("Build", "Two colours")
+        Dim two As IaTextRun = job.Runs(2)
+        two.Colour = ""
         job.Complete
-        Assert.Strict.AreEqual "{""id"":1,""result"":{""runs"":[{""text"":""Build"",""bounds"":{""x"":1,""y"":2,""w"":30,""h"":12}," & _
-            """font"":{""family"":""Segoe UI"",""size"":12,""weight"":400,""style"":""normal""},""clipped"":false,""node"":7}]}}", Kit.Sink.LastLine
+        Assert.Strict.AreEqual "{""text"":""Build"",""bounds"":{""x"":1,""y"":2,""w"":30,""h"":12}," & _
+            """font"":{""family"":""Segoe UI"",""size"":12,""weight"":400,""style"":""normal""},""colour"":""#d4d4d4"",""clipped"":false,""node"":7}", _
+            IaJson.Serialize(IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("runs").ItemAt(0))
+        Assert.Strict.AreEqual "null", IaJson.Serialize(IaJson.Parse(Kit.Sink.LastLine).Member("result").Member("runs").ItemAt(1).Member("colour"))
     End Sub
 
     [TestCase]

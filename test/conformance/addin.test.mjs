@@ -12,7 +12,7 @@
 // Debug Console.
 //
 // An add-in's toolbar button (SPEC.md section 4, and section 11's input item): the element
-// addin/<add-in>/<id>, by the add-in's name in compiler.get and the id it gave the button, is a
+// addin/<add-in>/<id>, by the add-in's name in compiler.get and the id it gave the button (or addin//<id>), is a
 // button, and element.click on it prints "[ConformanceAddin] clicked ConformanceAddinButton". An IDE
 // that serves no elements is still held to loading the add-in, which prints its first line once
 // it has added the button.
@@ -158,8 +158,14 @@ test("an add-in's toolbar button is addin/<add-in>/<id>, and a click on it reach
     t.skip(`the IDE speaks protocol 1.${run.hello.params.protocol.minor}; an add-in's button id is 1.5's`);
     return;
   }
-  const selector = { id: `addin/${addin.name}/${BUTTON}` };
-  const w = await c.request("element.wait", { selector, state: "visible", timeout: 10000 }, { timeout: 15000 });
+  const wait = (selector) => c.request("element.wait", { selector, state: "visible", timeout: 10000 }, { timeout: 15000 });
+  let selector = { id: `addin/${addin.name}/${BUTTON}` };
+  let w = await wait(selector);
+  if (!w.result?.node && run.hello.params.protocol.minor >= 10) {
+    // an IDE that cannot tell whose the button is leaves the name out
+    selector = { id: `addin//${BUTTON}` };
+    w = await wait(selector);
+  }
   assert.ok(w.result?.node, `no ${selector.id}: ${JSON.stringify(w)}`);
   assert.equal(w.result.node.id, selector.id);
   assert.equal(w.result.node.role, "button", JSON.stringify(w.result.node));

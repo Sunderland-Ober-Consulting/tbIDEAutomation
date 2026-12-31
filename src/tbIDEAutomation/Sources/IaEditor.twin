@@ -196,14 +196,20 @@ Class IaCompletionItem
     Public Detail As String
     ' language.completion's only.
     Public InsertText As String
+    ' language.completion's only: where the name is declared, column 1 when the compiler gives the line alone;
+    ' Nothing (null) when it has no declaration in a file, or was not asked.
+    Public DeclaredAt As IaPlace
 
-    ' The item, with insertText when withInsert.
-    Public Function ToJson(ByVal withInsert As Boolean) As IaValue
+    ' The item, with insertText and declaredAt when ofLanguage.
+    Public Function ToJson(ByVal ofLanguage As Boolean) As IaValue
         Dim v As IaValue = IaJson.NewObject()
         v.SetMember "label", IaJson.NewString(Label)
         v.SetMember "kind", IaJson.NewString(Kind)
         v.SetMember "detail", IaJson.NewString(Detail)
-        If withInsert Then v.SetMember "insertText", IaJson.NewString(InsertText)
+        If ofLanguage Then
+            v.SetMember "insertText", IaJson.NewString(InsertText)
+            If DeclaredAt Is Nothing Then v.SetMember "declaredAt", IaJson.NewNull() Else v.SetMember "declaredAt", DeclaredAt.ToJson()
+        End If
         Return v
     End Function
 End Class
@@ -382,7 +388,8 @@ Class IaEditorModel
     Public Sub SetHiddenRanges(ByVal ranges As Collection, ByVal op As IaOperation)
     End Sub
 
-    ' An editor command by its own id; args Nothing when the request gave none.
+    ' An editor command by its own id; args Nothing when the request gave none. Calls op.NotFound for an id
+    ' the editor does not have.
     Public Sub Command(ByVal commandId As String, ByVal args As IaValue, ByVal op As IaOperation)
     End Sub
 
@@ -396,11 +403,12 @@ Class IaEditorModel
     Public Sub Definition(ByVal place As IaPlace, ByVal op As IaOperation)
     End Sub
 
-    ' Completes op with op.Items and op.Incomplete.
+    ' Completes op with op.Items and op.Incomplete. With lazy, once each item has the Detail and the
+    ' DeclaredAt that the IDE asks the compiler for as it shows the item's row.
     Public Sub Completion(ByVal place As IaPlace, ByVal lazy As Boolean, ByVal op As IaOperation)
     End Sub
 
-    ' Completes op with op.Strings, the signatures, op.Active and op.Parameter.
+    ' Completes op with op.Strings, the signatures, op.Documentation, op.Active and op.Parameter.
     Public Sub SignatureHelp(ByVal place As IaPlace, ByVal op As IaOperation)
     End Sub
 End Class
@@ -583,7 +591,9 @@ Class IaEditors
                 mModel.SetHiddenRanges spans, NewOp(c)
             Case "editor.command"
                 If Not IaParams.ReadString(c, pr, "id", "id", True, True, s) Then Exit Sub
-                mModel.Command s, pr.Member("args"), NewOp(c)
+                Dim commandOp As IaOperation = NewOp(c)
+                commandOp.Names "id", s, "the editor has no command " & s, IaWire.ErrUnknownCommand
+                mModel.Command s, pr.Member("args"), commandOp
             Case "language.hover", "language.definition", "language.completion", "language.signatureHelp"
                 Set place = New IaPlace
                 If Not IaParams.ReadString(c, pr, "file", "file", True, True, s) Then Exit Sub
@@ -673,11 +683,28 @@ Class IaEditors
                 r.SetMember "incomplete", IaJson.NewBool(op.Incomplete)
             Case "language.signatureHelp"
                 r.SetMember "signatures", IaParams.StringsJson(op.Strings)
+                r.SetMember "documentation", DocumentationJson(op)
                 r.SetMember "active", IaJson.NewInt(op.Active)
                 r.SetMember "parameter", IaJson.NewInt(op.Parameter)
         End Select
         c.Respond r
     End Sub
+
+    ' language.signatureHelp's documentation: one entry for each signature, null for one with none.
+    Private Function DocumentationJson(ByVal op As IaOperation) As IaValue
+        Dim r As IaValue = IaJson.NewArray()
+        If op.Strings Is Nothing Then Return r
+        Dim i As Long
+        Dim s As String
+        For i = 1 To op.Strings.Count
+            s = ""
+            If Not op.Documentation Is Nothing Then
+                If i <= op.Documentation.Count Then s = op.Documentation(i)
+            End If
+            r.AddItem IaParams.StringOrNull(s)
+        Next
+        Return r
+    End Function
 
     Private Function HasTab(ByVal handle As Long) As Boolean
         Dim t As IaTab

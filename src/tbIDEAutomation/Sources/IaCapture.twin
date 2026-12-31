@@ -43,6 +43,8 @@ Class IaTextRun
     Public Weight As Long
     ' "normal", "italic" or "oblique".
     Public Style As String
+    ' The colour the text is drawn in, "#rrggbb" or "#rrggbbaa" in lower case; "" (null) when it is not one.
+    Public Colour As String
     ' Whether the target's edge cuts the run.
     Public Clipped As Boolean
     ' The element that drew it.
@@ -64,6 +66,7 @@ Class IaTextRun
         v.SetMember "text", IaJson.NewString(Text)
         v.SetMember "bounds", Bounds.ToJson()
         v.SetMember "font", f
+        v.SetMember "colour", IaParams.StringOrNull(Colour)
         v.SetMember "clipped", IaJson.NewBool(Clipped)
         v.SetMember "node", IaJson.NewInt(Node)
         Return v
