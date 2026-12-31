@@ -771,3 +771,30 @@ test("page: the console's input: the focus, the list, a key waited for until the
   it.asked = 10; // no answer comes from here on
   assert.equal(await kit.typeInConsole(c, "t", { timeout: 200 }), false);
 });
+
+test("page: the console's list after a text: typed so that no space accepts an entry, asked for, and none when none opens", async () => {
+  // a console whose list opens at a letter or a dot, and takes its entry for the word at a space
+  const console_ = (offers) => {
+    const it = { text: "", open: false, escapes: 0 };
+    const c = fake({
+      "layout.get": { panels: [{ title: "DEBUG CONSOLE", bounds: R(0, 100, 400, 200) }] },
+      "element.find": { nodes: [{ handle: 4, visible: true, bounds: R(10, 280, 200, 16), focused: true }] },
+      "language.pending": { count: 0 },
+      "console.input": () => ({ text: it.text, completion: it.open ? { rows: ["total"], selected: 0 } : null }),
+      "input.text": ({ text }) => {
+        it.text = text === " " && it.open ? "WRONG" : it.text + text;
+        it.open = /[a-z.]/i.test(text);
+      },
+      "input.key": ({ key, modifiers }) => {
+        if (key === "Escape") it.open = false;
+        if (key === "Delete") it.text = "";
+        if (key === " " && modifiers.ctrl) it.open = offers;
+      },
+    });
+    return Object.assign(c, { it });
+  };
+  const c = console_(true);
+  c.it.text = "left over";
+  assert.deepEqual(await kit.completeInConsole(c, "Touch tot", { late: 0 }), { answered: true, text: "Touch tot", names: ["total"], focused: true });
+  assert.deepEqual(await kit.completeInConsole(console_(false), "? tot", { late: 0 }), { answered: true, text: "? tot", names: null, focused: true });
+});

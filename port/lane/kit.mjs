@@ -1019,6 +1019,29 @@ export async function typeInConsole(c, ch, { timeout = 5000 } = {}) {
   return languageAnswered(c, count, timeout);
 }
 
+/**
+ * Asks for the console's list with Ctrl+Space after `text`, with no list open before it. `names` is what the list
+ * offers, null when none opens, `answered` whether the compiler answered, and `focused` as consoleInput has it. The
+ * text is typed, with Escape before each space and at the end, since a space accepts the first entry of an open list.
+ */
+export async function completeInConsole(c, text, { timeout = 5000, late = 500 } = {}) {
+  await emptyConsole(c, { timeout });
+  let answered = true;
+  for (const ch of text) {
+    if (ch === " ") await pressKey(c, "Escape");
+    answered &&= await typeInConsole(c, ch, { timeout });
+  }
+  await pressKey(c, "Escape");
+  const typed = (await ask(c, "console.input")).text;
+  if (typed !== text) throw new Error(`the console's input holds ${JSON.stringify(typed)}, where ${JSON.stringify(text)} was typed`);
+  const count = await languageCount(c);
+  await pressKey(c, " ", { ctrl: true });
+  answered &&= await languageAnswered(c, count, timeout);
+  // nothing says that the key asked, so no list means none within `late` ms more
+  await until(async () => (await ask(c, "console.input")).completion, late);
+  return { answered, ...(await consoleInput(c)) };
+}
+
 // ------------------------------------------------------------------ the console's colours
 
 /**

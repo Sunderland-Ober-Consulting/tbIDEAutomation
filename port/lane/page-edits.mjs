@@ -5,6 +5,23 @@
 const KIT = 'import * as port from "port:kit.mjs";';
 const after = (line) => [line, `${line}\n${KIT}`];
 
+// What console-space and console-completion share: a run stopped at a breakpoint, and the focus in the console.
+const AT_A_BREAKPOINT = [
+  [{ from: "const STATE_JS = ", until: "const sleep = " }, ""],
+  [
+    `    await c.evaluate("debugConsoleEntry.focus()");
+    assert.ok(
+      await waitFor(c, () => c.evaluate("!context.focusedTextEditorInput.value")),
+      "the code editor kept the focus",
+    );
+`,
+    `    assert.ok(await port.focusConsole(c), "the code editor kept the focus");
+`,
+  ],
+  ["await c.evaluate(STATE_JS);\n        return s.paused && s.line === BREAK;", 'await c.ask("debugger.get");\n        return s.paused && s.place?.line === BREAK;'],
+  ['!(await c.evaluate("context.codeExecuting.value"))', '!(await c.ask("debugger.get")).running'],
+];
+
 export const PAGE_EDITS = {
   // hover.mjs is shared by integration-toggle, integration, widgets and help
   "test/addin/hover.mjs": [
@@ -357,19 +374,21 @@ async function standIn(c, method, value) {
     ],
   ],
 
-  "test/ide/console-space.test.mjs": [
+  "test/ide/console-completion.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
-    [{ from: "const STATE_JS = ", until: "const sleep = " }, ""],
+    ...AT_A_BREAKPOINT,
     [
-      `    await c.evaluate("debugConsoleEntry.focus()");
-    assert.ok(
-      await waitFor(c, () => c.evaluate("!context.focusedTextEditorInput.value")),
-      "the code editor kept the focus",
-    );
-`,
-      `    assert.ok(await port.focusConsole(c), "the code editor kept the focus");
+      { from: '    assert.ok(await c.evaluate(FOCUSED_JS), "the console', until: "    assert.ok(focused, `the console's input lost the focus" },
+      `    assert.ok((await port.consoleInput(c)).focused, "the console's input does not have the focus");
+    const { answered, focused, names } = await port.completeInConsole(c, text);
+    assert.ok(answered, \`the console had no answer for \${JSON.stringify(text)}\`);
 `,
     ],
+  ],
+
+  "test/ide/console-space.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    ...AT_A_BREAKPOINT,
     // the requests that wait for an answer are counted, where the page numbers the console's own
     [
       `await c.evaluate(FOCUSED_JS), "the console's input does not have the focus");
@@ -388,8 +407,6 @@ async function standIn(c, method, value) {
     ["const { focused, value } = await c.evaluate(`({ focused: ${FOCUSED_JS}, value: debugConsoleEntry.value })`);", "const { focused, text: value } = await port.consoleInput(c);"],
     ['await c.evaluate(`liveIDEOptions.intellisenseMode = "MODERN"; changedIdeOptions();`);', 'await c.ask("options.set", { values: { intellisenseMode: "MODERN" } });'],
     ['await c.evaluate(`liveIDEOptions["intellisenseMode"]`)', '(await c.ask("options.get")).options.find((o) => o.name === "intellisenseMode").value'],
-    ["await c.evaluate(STATE_JS);\n        return s.paused && s.line === BREAK;", 'await c.ask("debugger.get");\n        return s.paused && s.place?.line === BREAK;'],
-    ['!(await c.evaluate("context.codeExecuting.value"))', '!(await c.ask("debugger.get")).running'],
   ],
 
   "test/ide/quick-find-keys.test.mjs": [
