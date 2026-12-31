@@ -267,7 +267,7 @@ layout, hides the window and applies the default layout, which has the add-in ma
 protocol. The first checks the IDE's own hover before it fails. The three cases P16, on the widgets that an add-in adds through its API, are whole.
 
 **In `object-browser`**, whether a row is in italics has no counterpart: the base class's name beside it, which is checked, says the same. By tblaunch's sources, 83.0 gives the rows and the parts of the Object Browser as elements, but not its lists,
-a row's `selected`, a button's `pressed`, or an editor's `readOnly`. Its session has not been told.
+a row's `selected`, a button's `pressed`, or an editor's `readOnly`. Its session was sent word of these on 2027-01-01.
 
 **In `addin:keys`**, the check that the IDE keeps the names of the add-ins' shortcuts in lower case went with the page's table of them.
 
