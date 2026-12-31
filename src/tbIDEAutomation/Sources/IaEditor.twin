@@ -271,6 +271,8 @@ Class IaEditorWidgets
     Public Signatures As Collection
     Public ActiveSignature As Long
     Public ActiveParameter As Long
+    ' Whether the whole documentation is shown, and not folded.
+    Public SignatureExpanded As Boolean
 
     Public CompletionOpen As Boolean
     ' The rows, as IaCompletionItem.
@@ -296,6 +298,7 @@ Class IaEditorWidgets
             w.SetMember "signatures", IaParams.StringsJson(Signatures)
             w.SetMember "active", IaJson.NewInt(ActiveSignature)
             w.SetMember "parameter", IaJson.NewInt(ActiveParameter)
+            w.SetMember "expanded", IaJson.NewBool(SignatureExpanded)
             v.SetMember "signatureHelp", w
         End If
         If CompletionOpen Then

@@ -201,7 +201,7 @@ Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run o
 | `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources |
 | `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
 | `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
-| `addin:keys` | for the add-in's load, the plain, Shift and function keys, and a Ctrl or Alt key just after the same key alone: `element.tree` with the status bar and its fields, `input.pointer`, `input.key`. Those three cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `keys` of `jobs/port-lanes.job.json`, about half a minute). For the case in which Ctrl and Alt do not fire also `menu.items`; for the two of P2 `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets`. The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
+| `addin:keys` | for the add-in's load, the plain, Shift and function keys, and a Ctrl or Alt key just after the same key alone: `element.tree` with the status bar and its fields, `input.pointer`, `input.key`. Those three cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `keys` of `jobs/port-lanes.job.json`, about half a minute). For the case in which Ctrl and Alt do not fire also `menu.items`; for the two of P2 `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets` with `expanded` (1.12). The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
 | `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 | `addin:ico-cur` | `editor.open` of a file that an add-in's designer opens, `editor.tabs`, `editor.get`, `designer.get`, `element.find`, `element.tree` |
@@ -258,8 +258,7 @@ class the page gives it.
 floating window (`LEFT` in `edits.mjs`). The checks that no such place was written went with it. The test makes its layouts as a user does: it shows the window, floats or docks it, saves the
 layout, hides the window and applies the default layout, which has the add-in make the window again. The docked layout has the window at the right of the DEBUG CONSOLE.
 
-**One case of `addin:keys` fails by design** too: "F1 while signature help shows toggles it". `editor.widgets` gives the signature help's signatures, and not whether it is expanded, which SPEC.md has no
-member for. The case asks that last, so all else in it is checked. With the page's table of the add-ins' shortcuts went the check that the IDE keeps their names in lower case.
+**In `addin:keys`**, the check that the IDE keeps the names of the add-ins' shortcuts in lower case went with the page's table of them.
 
 **`addin:datasheet-copyevent` and `addin:datasheet` cannot be ported while their probe add-in stays as it is.** The tests give the add-in each command in a property that they
 write on an element of its tool window (`probeCmd`, `probeInfo`, `probeRows`), and then click a button that is not displayed. The protocol writes no property, and clicks

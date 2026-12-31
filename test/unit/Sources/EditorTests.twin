@@ -122,6 +122,23 @@ Module EditorTests
     End Sub
 
     [TestCase]
+    Public Sub Reads_SignatureHelpSaysWhetherItIsExpanded()
+        Kit.BeginProject
+        Dim w As IaEditorWidgets = Kit.ProjectFake.Wid
+        w.HoverOpen = False
+        w.SignatureOpen = True
+        Set w.Signatures = New Collection
+        w.Signatures.Add "Sub Main()"
+        w.ActiveParameter = 1
+        Request "editor.widgets", "{}"
+        Assert.Strict.AreEqual "{""id"":1,""result"":{""signatureHelp"":{""signatures"":[""Sub Main()""],""active"":0,""parameter"":1," & _
+            """expanded"":false},""addin"":[]}}", Kit.Sink.LastLine
+        w.SignatureExpanded = True
+        Request "editor.widgets", "{}", 2
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.signatureHelp.expanded")
+    End Sub
+
+    [TestCase]
     Public Sub Reads_FindOfNothingAndNoWidgetsAnswerEmpty()
         Kit.BeginProject
         Request "editor.find", "{""text"":""Nowhere""}"

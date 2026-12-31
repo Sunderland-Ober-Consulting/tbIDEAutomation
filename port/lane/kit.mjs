@@ -467,6 +467,14 @@ async function tooltip(c) {
   if (shown.text.trim()) return shown.text.trim();
   return (await elementsOf(c, shown.handle)).map((n) => n.text).filter((t) => t.trim()).join("\n").trim() || null;
 }
+/** Whether the editor's signature help is expanded; throws when none shows. */
+export async function signatureExpanded(c) {
+  const { signatureHelp } = await ask(c, "editor.widgets");
+  if (!signatureHelp) throw new Error("no signature help shows");
+  if (signatureHelp.expanded === undefined) throw new Error("the IDE does not say whether signature help is expanded, which is protocol 1.12's");
+  return signatureHelp.expanded;
+}
+
 /** The mouse off the tree, and no tooltip left that would cover the row clicked next. */
 export async function mouseAway(c) {
   await ask(c, "input.pointer", { action: "move", x: 5, y: 500 });

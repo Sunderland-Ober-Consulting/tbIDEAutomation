@@ -32,6 +32,9 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
+**What protocol 1.12 (0.54.0) asks of it**, once it serves `editor.widgets`: `IaEditorWidgets.SignatureExpanded`, whether signature help shows the whole documentation (the page's
+`sigHelpIsExpanded`). Left out, it says `false`. Its session has not been told.
+
 **What protocol 1.11 (0.52.0) asks of it**, once it serves `editor.get`: `IaEditorState.OtherSelections`, the ranges of the cursors after the main one, Nothing with one cursor. The library makes the
 main one's range itself, so an editor served without it is right for one cursor. `ide:quick-find-keys` also needs Quick Find's boxes and buttons in the element tree, inside the code editor.
 Its session was sent word of both, and that the tag is on `origin`, on 2026-12-31.

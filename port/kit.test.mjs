@@ -733,6 +733,13 @@ test("the References page: a package's tick by its state, alone in changing, and
   ]);
 });
 
+test("whether signature help is expanded, and an IDE that does not say", async () => {
+  const at = (signatureHelp) => fake({ "editor.widgets": { signatureHelp, addin: [] } });
+  assert.equal(await kit.signatureExpanded(at({ signatures: ["f(n)"], expanded: false })), false);
+  await assert.rejects(kit.signatureExpanded(at({ signatures: ["f(n)"] })), /protocol 1\.12/);
+  await assert.rejects(kit.signatureExpanded(at(undefined)), /no signature help shows/);
+});
+
 test("the focus on nothing: left alone when nothing has it, else a press in the status bar's widest gap", async () => {
   const node = (role, bounds, focused = false, visible = true) => ({ role, bounds, focused, visible });
   let inEditor = false;

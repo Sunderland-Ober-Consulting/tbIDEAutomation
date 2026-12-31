@@ -142,18 +142,7 @@ const paletteOpen = async (c) => !(await editorState(c))?.focused;
     ],
     ["await c.evaluate(`editor.getModel().setValue(${JSON.stringify(text)})`)", 'await c.ask("editor.setText", { text })'],
     ['(c) => c.evaluate("context.activeSignatureHelp.value === true")', 'async () => !!(await c.ask("editor.widgets")).signatureHelp'],
-    // whether it is expanded the protocol does not say: asked last, so that the rest of the case is checked
-    ['    const expanded = await c.evaluate("sigHelpIsExpanded");\n', ""],
-    ['    assert.equal(await c.evaluate("sigHelpIsExpanded"), !expanded, "F1 did not toggle signature help");\n', ""],
-    [
-      `    await pressKey(c, "Escape");
-  });
-`,
-      `    await pressKey(c, "Escape");
-    assert.ok(await c.evaluate("whether F1 expanded or folded the signature help"));
-  });
-`,
-    ],
+    [/c\.evaluate\("sigHelpIsExpanded"\)/g, "port.signatureExpanded(c)"],
   ],
 
   "test/ide/packages.test.mjs": [

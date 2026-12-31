@@ -1423,6 +1423,10 @@ ones marked **asks the launcher session** need that session's work and so the ow
     version only adds. A cursor with nothing selected has an empty range and not `null`, so that a client counts the
     cursors and knows where each is. The library makes the first range itself, and a backend gives the others alone.
     Protocol 1.11.
+53. **`editor.widgets` says whether signature help is `expanded`** (`SPEC.md` section 5.8). **Taken (owner,
+    2026-12-31).** F1 expands and folds it, and the documentation's test of an add-in's F1 shortcut checks that it still
+    does. The alternative weighed: the texts drawn, which do not change when a signature has no documentation, as in
+    that test. Protocol 1.12.
 
 ## 14. Open questions, for the lead and for Wayne
 

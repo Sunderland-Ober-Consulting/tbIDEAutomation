@@ -1,7 +1,8 @@
 // The editor and the language service (SPEC.md section 5.8), over the fixture project opened on the
 // command line: editor.open, get and tabs; the text and its versions through replace, undoTo and
 // editor.changed; the cursor and the selection; find, positionRect and decorations; the params'
-// errors; the focus, which what is typed next needs; the language requests' shapes; and closing a tab. An IDE that does not list what a case
+// errors; the focus, which what is typed next needs; the language requests' shapes; signature help,
+// folded and expanded; and closing a tab. An IDE that does not list what a case
 // needs skips it.
 
 import { test, before, after } from "node:test";
@@ -225,6 +226,46 @@ test("a completion says where its name is declared, and a signature has its docu
   const { signatures, documentation } = (await c.request("language.signatureHelp", at, { timeout: 30000 })).result;
   assert.equal(documentation.length, signatures.length);
   assert.ok(documentation.every((d) => d === null || typeof d === "string"), JSON.stringify(documentation));
+});
+
+// The IDE's own command folds and expands it, where the IDE has that command.
+const TOGGLE = "tbHelp_ToggleExpandSignatureHelp";
+
+test("signature help says whether it is expanded", async (t) => {
+  if (skipUnless(t, "editor.widgets", "editor.text", "editor.setText", "editor.undoTo", "editor.setCursor", "input.key", "language.signatureHelp")) return;
+  if (skipsBefore(t, run.hello, 12, "expanded")) return;
+  const { c } = run;
+  const ask = async (method, params = {}) => {
+    const r = await c.request(method, params, { timeout: 30000 });
+    assert.ok(r.result, `${method}: ${JSON.stringify(r)}`);
+    return r.result;
+  };
+  const press = (key, code, modifiers = {}) => ask("input.key", { action: "press", key, code, modifiers });
+  const shown = async (fits) => {
+    for (const end = Date.now() + 5000; ; await new Promise((r) => setTimeout(r, 100))) {
+      const s = (await ask("editor.widgets")).signatureHelp;
+      if ((s && fits(s)) || Date.now() >= end) return s;
+    }
+  };
+  const { version } = await ask("editor.text", { file: main });
+  const call = '        MsgBox("x")';
+  try {
+    await ask("editor.setText", { text: lf(stage.main).replace(line(3), call) });
+    const at = { line: 3, column: call.indexOf("(") + 2 };
+    if (!(await ask("language.signatureHelp", { file: main, ...at })).signatures.length) return t.skip("the compiler gives no signature for a call");
+    await ask("editor.setCursor", at);
+    await press(" ", "Space", { ctrl: true });
+    const first = await shown(() => true);
+    assert.equal(typeof first?.expanded, "boolean", `signature help: ${JSON.stringify(first)}`);
+    if (lacks(run.hello, "command.get", "command.execute").length || !(await c.request("command.get", { id: TOGGLE })).result) return;
+    for (const expanded of [!first.expanded, first.expanded]) {
+      await ask("command.execute", { id: TOGGLE });
+      assert.equal((await shown((s) => s.expanded === expanded))?.expanded, expanded, "the command did not fold or expand it");
+    }
+  } finally {
+    await press("Escape", "Escape");
+    await ask("editor.undoTo", { version });
+  }
 });
 
 test("an editor command that the editor does not have is unknownCommand", async (t) => {

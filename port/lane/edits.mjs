@@ -328,10 +328,6 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
-  "test/addin/keys.test.mjs": [
-    // editor.widgets gives the signature help's signatures, and not whether it is expanded
-    '    assert.ok(await c.evaluate("whether F1 expanded or folded the signature help"));',
-  ],
   "test/addin/toolwindow-layouts.test.mjs": [
     // the place that the page keeps for a floating window, in floatingToolWindowsData
     "    await c.evaluate(`(() => {",

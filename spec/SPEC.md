@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.11; every owner decision taken.** A member
+**Status: draft 4, 2026-12-31, protocol version 1.12; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -706,7 +706,7 @@ Tab = { handle, name, file, selected, dirty, loading, bounds, closeBounds: Rect 
 | `editor.positionRect {line, column}` | `{ rect: Rect, visible: boolean }` |
 | `editor.find {text, nth?: int}` | `{ places: Place[] }` |
 | `editor.decorations {firstLine?, lastLine?}` | `{ lines: {line, breakpoint: boolean, marker?: {severity, message}, excluded: boolean, folded: boolean, bookmark: boolean, classes: string[]}[] }` |
-| `editor.widgets {}` | `{ hover?: {text, links: string[], bounds}, signatureHelp?: {signatures: string[], active: int, parameter: int}, completion?: {rows: {label, kind, detail}[], selected: int, bounds}, addin: {id, bounds, root: Handle}[] }` |
+| `editor.widgets {}` | `{ hover?: {text, links: string[], bounds}, signatureHelp?: {signatures: string[], active: int, parameter: int, expanded: boolean}, completion?: {rows: {label, kind, detail}[], selected: int, bounds}, addin: {id, bounds, root: Handle}[] }` |
 | `editor.command {id, args?}` **A** | `{}`: an editor command by its own id |
 | `language.hover {file, line, column}` | `{ markdown: string | null }` |
 | `language.definition {file, line, column}` | `{ places: Place[] }` |
@@ -731,6 +731,11 @@ so its length is the number of cursors. The range of a cursor with nothing selec
 `lineText` are the main cursor's, and `selection` is `null` when that one selects nothing. `selections`
 is `[]` when no code editor is active. `editor.setCursor` and `editor.setSelection` leave one cursor.
 `selections` is protocol 1.11's: an IDE of 1.10 has no such member.
+
+**Signature help** shows the documentation of its signatures folded or expanded. `expanded` of
+`editor.widgets`' `signatureHelp` is true while the IDE shows the whole of it, and false while it is
+folded, whether or not a signature has any documentation. `expanded` is protocol 1.12's: an IDE of 1.11
+has no such member.
 
 **An editor command** that the editor does not have is `unknownCommand` with `{id}` (protocol 1.10; an
 IDE of 1.9 answers an error of its own choice).
