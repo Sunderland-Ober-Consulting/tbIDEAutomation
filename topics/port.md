@@ -35,7 +35,7 @@ documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASI
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and eight over the shared kits: "What the eight kit tests wait for" |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; and eleven over the shared kits: "What the kit tests wait for" |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -100,21 +100,26 @@ BETA 1067: `console.execute` answers at once, with `paused: false`, `reason: nul
 an empty call stack, and one line marked, whichever it is. That the mark, the package's file and an enabled Stop stay, as in the page, has been seen on
 no IDE over the protocol. `compiler.restart` puts the IDE right for the next run.
 
-## What the eight kit tests wait for
+## What the kit tests wait for
 
 `ide:starting`, `ide:building`, `ide:building-hklm`, `ide:building-llvm-box`, `ide:build-path-appdata`, `ide:projects-loss`,
-`ide:projects-import-crash` and `ide:projects-import-lf` are written and have run on no IDE. The kits' edits also serve the other tests that import
-them (`projects`, `projects-linked`, `linked-watch`, `troubleshooting`, `troubleshooting-missing`, `addin:designers`), whose own lines are not ported.
+`ide:projects-import-crash`, `ide:projects-import-lf`, `ide:projects`, `ide:projects-linked` and `ide:linked-watch` (eleven lanes, `linked-watch-import` and so on) are written and
+have run on no IDE. The kits' edits also serve `troubleshooting` and `addin:designers`, whose own lines are not ported. `troubleshooting-missing` is about the files
+that twinBASIC.exe's own host misses, which another IDE's host does not have.
 
 | Test | Needs of an IDE |
 |---|---|
-| all eight | `dialog.*` with the pickers, `network.requested`, `shell.requested`, `wait.idle` for `licence` and `unlocked`, `command.*` |
+| all | `dialog.*` with the pickers, `network.requested`, `shell.requested`, `wait.idle` for `licence` and `unlocked`, `command.*` |
 | `build-path-appdata` | nothing more. The first to try |
 | `building-hklm` | a box answered before `ready` (protocol 1.7); `project.settings` |
 | `building-llvm-box` | the Compiling... box in `dialog.list`, `dialog.closed`, `ide.get`'s `locked` |
 | `building` | `menu.*`, `input.*`, `dialog.startPage`, `project.get`, `project.settings`, a picker's `fileName` (1.7) |
 | `projects-import-crash`, `projects-import-lf`, `projects-loss` | `explorer.*`, `menu.items`, `input.*`, `editor.tabs`, `project.files`, `project.readFile`; `projects-loss` also `element.*` with the state `dropTarget` (1.7), `project.open` |
 | `starting` | `dialog.startPage` with `section` and `focused` (1.7), `element.*`, `input.*`, `clipboard.set`, `registry.changed`, `project.import`, `project.opening` with `projectOpens: "hold"`, and `configure`'s `recents` and `firstRun` |
+| `projects`, `projects-linked`, `linked-watch` | what `projects-loss` needs but `dropTarget`, which `projects` alone needs of them, and `editor.text`. `projects`: `explorer.setMode` and the object view's rows, `dialog.close`, `ide.internalError`. The other two: an element of role `tooltip`, a submenu's `checked`, and the Hex Editor add-in loaded |
+
+**Whether a file is linked, and whether it is missing on disk**, no request says: `explorer.get` has neither. `linkState` of `lane/kit.mjs` reads both from the
+tooltip of the file's row, which it shows with the mouse. The two icons of the row are not checked.
 
 **The guard** that each kit puts in the page is `guard()` of `lane/kit.mjs`: the IDE's events, and an answer to each picker as it opens. A
 fresh page of `starting-kit` is a new IDE, so `ide:starting` starts about 35 of them.
@@ -124,6 +129,10 @@ which set the page's variables; the one of `building-llvm-box` that opens a seco
 clicks the dialog's description line, and four on `--no-save-ide-settings`. The control beside those four, on the build target, means nothing in a run without that flag.
 
 **Two checks went with the page's own state**, the variables `g_UseLastMassagedSettings` and `g_IsLoadingVBP` of `starting`, whose effects its tests check beside them.
+
+**Three more went with `projects`**: the HTML that Copy of a file puts on the clipboard, since the private clipboard holds text alone; the name that an imported type library has in
+Project Settings before they are saved, whose row is still checked; and the click on Toggle file view, for which `explorer.setMode` stands. An alert of the page's is
+taken for a box with one button (`alerts`), its text without the word `alert`. All of this has been seen on no IDE.
 
 **The damaged project of `projects-loss` never finishes loading**, so its IDE starts with no project and opens it with `project.open`.
 

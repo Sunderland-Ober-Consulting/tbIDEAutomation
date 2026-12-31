@@ -311,6 +311,143 @@ export const menu = (c, root, item) => port.menu(c, root, item);
     ],
   ],
 
+  "test/ide/projects.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    RENAME_BOX,
+    [{ from: "// The open Settings editor's working copy", until: 'scenario("Project Explorer and Project Settings"' }, ""],
+    ["c.evaluate(FILE_MODE_JS)", 'c.ask("explorer.get").then((e) => e.mode === "file")'],
+    // a command stands for the click on Toggle file view
+    [
+      { from: "    const r = await c.evaluate(`(() => {\n      const b = [...document.querySelectorAll(\".sectionHeader", until: "    assert.ok(await waitFor(c, async () => (await fileMode()) === files)" },
+      `    await c.ask("explorer.setMode", { mode: files ? "file" : "object" });
+`,
+    ],
+    ['c.evaluate(OBJ_ROW_JS("Startup"))', 'port.objectRow(c, "Startup")'],
+    ["c.evaluate(OBJ_ROW_JS(name))", "port.objectRow(c, name)"],
+    // each alert holds the page until it is answered
+    [
+      { from: "    c.dialogs.length = 0;", until: "  });\n\n  test(\"control: in the object view, a double-click" },
+      `    const seen = [];
+    for (const id of ["tbProjectExplorer_ObjectList_RenameSelected", "tbProjectExplorer_ObjectList_DeleteSelected"]) {
+      await k.run(id);
+      seen.push(...(await port.alerts(c)));
+    }
+    assert.deepEqual(seen, ["tbProjectExplorer_ObjectList_RenameSelected", "tbProjectExplorer_ObjectList_DeleteSelected"]);
+`,
+    ],
+    [
+      { from: "    const s = await c.evaluate(\n      `(() => { const b = fs.searchBarEntry", until: '    await k.key("Escape");\n    await sleep(800);' },
+      `    const s = await port.focusedBox(c);
+`,
+    ],
+    [{ from: "    await c.evaluate(`(() => {\n      window.__keys = [];", until: "    const before = (await k.rows()).length;" }, ""],
+    ["await c.evaluate(`(() => { const f = fs.tree.filterText; return f ? f.innerText : null; })()`)", '(await c.ask("explorer.get")).filter'],
+    ['    t.diagnostic(J(await c.evaluate("window.__keys")));\n', ""],
+    // the Settings node is no row that shows, whether or not the IDE lists it
+    ["    const shown = (await k.rows()).length;\n", '    const shown = (await k.rows()).filter((r) => r.path !== P("Settings")).length;\n'],
+    ["    const shown = await k.rows();\n", '    const shown = (await k.rows()).filter((r) => r.path !== P("Settings"));\n'],
+    [{ from: "    const highlighted = await c.evaluate(", until: '    await k.key("Enter");\n    await sleep(1000);\n    const errors' }, ""],
+    ["t.diagnostic(J({ last, sel, highlighted, errors }));", "t.diagnostic(J({ last, sel, errors }));"],
+    ['await c.evaluate(`!!fs.tree.resolvePath("twinbasic:${P("Settings")}").domObject`)', '!!(await k.rows({ all: true })).find((r) => r.path === P("Settings"))?.shown'],
+    [
+      'await c.evaluate(`fs.tree.resolvePath("twinbasic:${P("Sources/Helpers/Thing2.twin")}").name`)',
+      '(await k.rows({ all: true })).find((r) => /\\/thing2\\.twin$/i.test(r.path))?.name',
+    ],
+    // the private clipboard holds text alone, and the copy puts HTML there
+    ["    assert.deepEqual(clip, [`text/html: twinbasic/uris;${P(\"Miscellaneous/v1.2/datafile\")}`]);\n", ""],
+    ['c.evaluate(`document.getElementById("renameInput")?.value ?? null`)', "port.focusedBox(c).then((b) => b?.value ?? null)"],
+    [/c\.evaluate\(`!!\$\{CONFIG_JS\}`\)/g, "port.settingsOpen(c)"],
+    [
+      { from: "    const r = await c.evaluate(`(() => {\n      const e = [...document.querySelectorAll(\".modalDialogContainer *\")]", until: "    await sleep(1000);\n  }\n  async function closeX()" },
+      `    await port.clickInDialog(c, text);
+`,
+    ],
+    [
+      { from: "  async function closeX() {", until: "  const settingsFile = () =>" },
+      `  const closeX = () => port.closeBox(c);
+`,
+    ],
+    [
+      { from: '    const r = await c.evaluate(`(() => {\n      const i = [...document.querySelectorAll("input")]', until: '    await k.key("End");' },
+      `    await port.clickBoxHolding(c, "test/ide/projects.test.mjs");
+`,
+    ],
+    [
+      { from: '    const tick = await c.evaluate(TICK_JS("/Scripting Runtime/"));', until: "    await sleep(1000);" },
+      `    await port.tickRow(c, /Scripting Runtime/);
+`,
+    ],
+    ['await c.evaluate(`document.getElementById("SAVEBTN").className.includes("disabled")`)', '!(await port.buttonEnabled(c, "Apply Changes"))'],
+    // the name in the settings that the box has not saved yet is the page's variable; the row is what shows
+    [
+      { from: "    const rows = await c.evaluate(\n", until: "    t.diagnostic(J({ calls" },
+      `    const rows = await port.rowTexts(c, /Data Source/);
+`,
+    ],
+    ["t.diagnostic(J({ calls: calls.map((x) => x[0]), rows, ref }));", "t.diagnostic(J({ calls: calls.map((x) => x[0]), rows }));"],
+    ['    assert.deepEqual(ref, ["[IMPORTED] Microsoft Data Source Interfaces for ActiveX Data Binding Type Library"]);\n', ""],
+  ],
+
+  // ---------------------------------------------------------------- the tests of linked files
+
+  "test/ide/projects-linked.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    RENAME_BOX,
+    [{ from: "// The Store as Linked File / Change Link dialog, as the page shows it.", until: "const MODULE = (name, line) =>" }, ""],
+    // the IDE runs nothing under shell: "intercept", a restarted compiler's included
+    [/^ *assert\.equal\(await c\.evaluate\(SHELL_STUB_JS\), .*\n/gm, ""],
+    [{ from: "    // Checked just before the click:", until: '    await k.pick("Reveal in Explorer");' }, ""],
+    ['await c.evaluate("window.__rootShell.splice(0)")', '(await k.hostCalls()).filter(([name]) => name === "Shell").map(([, [line]]) => line)'],
+    [
+      { from: '    await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 500 });', until: "  }\n  async function rightNode(p)" },
+      `    await port.mouseAway(c);
+`,
+    ],
+    ["c.evaluate(SUB_TICKS_JS)", "port.submenuTicks(c)"],
+    [/c\.evaluate\(LINK_DIALOG_JS\)/g, "port.linkDialog(c)"],
+    // the two icons of a row are the page's drawing
+    ["c.evaluate(MARKS_JS(p))", "port.linkState(c, p)"],
+    [/, linkIcon: \w+, errorIcon: \w+/g, ""],
+    ["c.evaluate(TIP_JS(p), { awaitPromise: true })", "port.rowTip(c, p)"],
+    ["c.evaluate(TAB_TEXT_JS(p))", "port.tabText(c, p)"],
+    ['assert.deepEqual(await k.hostCalls(), [["OpenFiles"', 'assert.deepEqual(await port.pickers(c), [["OpenFiles"'],
+    [
+      { from: "    assert.deepEqual(\n      c.dialogs.splice(0)", until: '  });\n\n  test("Rename of a linked file' },
+      `    assert.deepEqual(await port.alerts(c), ["Sorry, you can't link to files within an existing project."]);
+`,
+    ],
+  ],
+
+  "test/ide/linked-watch.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    ['import { switchProject } from "../../scripts/lib/tb-session.mjs";\n', ""],
+    ["await switchProject(c, lane.project);", "await port.switchProject(c, lane.project);"],
+    // the menu of a row has File storage only for a file that some editor is offered for
+    [
+      "    c = await lane.open(PROJECT, { folder });\n",
+      `    for (const arch of ["win32", "win64"]) lane.placeAddin(path.join(path.dirname(lane.ide), "addins", arch, "tbHexEditorAddin.dll"), { arch });
+    c = await lane.open(PROJECT, { folder });
+`,
+    ],
+    ['await c.evaluate("showLinkDialog(), true");', "await port.openLinkDialog(c, k, p);"],
+    [
+      { from: "  const linked = (p) =>", until: "  // The mouse off the tree" },
+      `  const linked = async (p) => !!(await port.linkState(c, p))?.isLinked;
+  const tabText = async (p) => (await port.tabText(c, p)).text;
+`,
+    ],
+    [
+      { from: '    await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 500 });', until: "  }\n  async function openTab(p)" },
+      `    await port.mouseAway(c);
+`,
+    ],
+    [
+      { from: "    await c.evaluate(\n      `(() => { fs.tree.resolvePath(\"twinbasic:/Brandnew/Sources\")", until: '    await s.cmd("tbFileSystem_LinkFile");' },
+      `    await c.ask("explorer.select", { paths: ["/Brandnew/Sources"] });
+`,
+    ],
+  ],
+
   // ---------------------------------------------------------------- the starting test
 
   "test/ide/starting.test.mjs": [

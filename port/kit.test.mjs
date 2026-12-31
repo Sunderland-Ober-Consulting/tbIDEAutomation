@@ -186,6 +186,89 @@ test("a menu's item by the start of its text, and the check box of a row", async
   assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 4 }]);
 });
 
+test("a row's tooltip says whether its file is linked, and whether it is missing", async () => {
+  const row = { index: 0, text: "U.twin", visible: true, data: { path: "/P/U.twin", type: "twin" } };
+  const at = (tip) => {
+    let over = false;
+    return fake({
+      "explorer.get": { rows: [row], selected: [] },
+      "explorer.reveal": { bounds: R(0, 20, 60, 16) },
+      "input.pointer": ({ y }) => void (over = y === 28),
+      "element.find": () => (over ? { nodes: [{ handle: 9, role: "tooltip", visible: true, text: tip }] } : { code: "noSuchElement", message: "none" }),
+    });
+  };
+  assert.deepEqual(await kit.linkState(at("/P/U.twin"), "/P/U.twin"), { isLinked: false, isError: false });
+  const linked = "/P/U.twin\n\nRelative path: \\U.twin\nAbsolute path: C:\\U.twin";
+  assert.equal(await kit.rowTip(at(linked), "/P/U.twin"), linked);
+  assert.deepEqual(await kit.linkState(at(linked), "/P/U.twin"), { isLinked: true, isError: false });
+  assert.deepEqual(await kit.linkState(at("/P/U.twin\n\nERROR: file not found or is not accessible"), "/P/U.twin"), { isLinked: true, isError: true });
+  assert.equal(await kit.linkState(at(""), "/P/None.twin"), null);
+});
+
+test("the dialog that links a file: its title, labels, box and the place it resolves to", async () => {
+  const node = (handle, role, text, more = {}) => ({ handle, role, text, visible: true, properties: {}, ...more });
+  const nodes = [
+    node(1, "dialog", ""), node(2, "label", "Change Link"), node(3, "label", "New linked file location"),
+    node(4, "textBox", "", { properties: { value: "\\Sources\\" } }), node(5, "label", "Resolved file location"), node(6, "label", "C:\\P\\Sources\\U.twin"),
+  ];
+  const buttons = ["Browse...", "Change Link", "Cancel"].map((caption) => ({ caption }));
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "", text: "", buttons }] },
+    "element.tree": { nodes, children: { 1: [2, 3, 4, 5, 6] } },
+  });
+  assert.deepEqual(await kit.linkDialog(c), {
+    title: "Change Link",
+    labels: ["New linked file location", "Resolved file location"],
+    input: "\\Sources\\",
+    preview: "C:\\P\\Sources\\U.twin",
+    buttons: ["Browse...", "Change Link", "Cancel"],
+  });
+  assert.equal(await kit.linkDialog(fake({ "dialog.list": { dialogs: [] } })), null);
+});
+
+test("alerts are answered one after the other, and a question is left", async () => {
+  const up = [
+    { handle: 1, kind: "messageBox", text: "Sure?", buttons: [{ caption: "Delete" }, { caption: "Cancel" }] },
+    { handle: 2, kind: "native", picker: "messageBox", text: "an  alert", buttons: [{ caption: "OK" }] },
+  ];
+  const c = fake({ "dialog.list": () => ({ dialogs: [...up] }), "dialog.answer": ({ handle }) => void up.splice(up.findIndex((d) => d.handle === handle), 1) });
+  assert.deepEqual(await kit.alerts(c), ["an alert"]);
+  assert.deepEqual(up.map((d) => d.handle), [1]);
+});
+
+test("Project Settings: the texts of a row, its tick box by a pattern, and whether Apply Changes can be pressed", async () => {
+  const node = (handle, text, bounds) => ({ handle, role: "label", text, bounds, visible: true });
+  const nodes = [node(2, "[LINKED-PACKAGE] Data Source", R(40, 20, 200, 16)), node(3, "Other", R(40, 40, 200, 16)), node(4, "x", R(0, 20, 10, 16))];
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "P", text: "", buttons: [{ caption: "Apply Changes", enabled: false }] }] },
+    "element.tree": { nodes, children: { 1: [2, 3, 4] } },
+    "element.find": { nodes: [{ handle: 5, visible: true, bounds: R(20, 20, 16, 16) }] },
+    "element.scrollIntoView": { bounds: R(40, 20, 200, 16) },
+  });
+  assert.deepEqual(await kit.rowTexts(c, /Data Source/), ["x [LINKED-PACKAGE] Data Source"]);
+  assert.equal(await kit.settingsOpen(c), true);
+  assert.equal(await kit.buttonEnabled(c, "Apply Changes"), false);
+  await kit.tickRow(c, /Data Source/);
+  assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 5 }]);
+});
+
+test("the object view's rows, a tab's text and its bar, the submenu's ticks and the box with the focus", async () => {
+  const row = (text, more) => ({ index: 0, text, visible: true, bounds: R(0, 0, 100, 20), data: {}, ...more });
+  const c = fake({
+    "explorer.get": { mode: "object", rows: [row("Modules", { children: [row("Startup", { bounds: R(10, 20, 80, 20) })] })] },
+    "editor.tabs": { tabs: [{ file: "/P/U.twin" }] },
+    "editor.text": { text: "' U" },
+    "element.find": ({ selector }) => ({ nodes: selector.role === "textBox" ? [{ focused: true, visible: true, properties: { value: ">u" } }] : [{ visible: true }] }),
+    "menu.items": { open: [[], [{ text: "&Embedded In Project", checked: true, bounds: R(0, 0, 9, 9) }, { separator: true }, { text: "Linked File", bounds: R(0, 9, 9, 9) }]] },
+  });
+  assert.deepEqual(await kit.objectRow(c, "Startup"), { x: 50, y: 30 });
+  assert.equal(await kit.objectRow(c, "None"), null);
+  assert.deepEqual(await kit.tabText(c, "/P/u.twin"), { text: "' U", bar: "flex" });
+  assert.equal((await kit.tabText(c, "/P/None.twin")).text, null);
+  assert.deepEqual(await kit.submenuTicks(c), [["Embedded In Project", true], ["Linked File", false]]);
+  assert.deepEqual(await kit.focusedBox(c), { value: ">u", focused: true });
+});
+
 test("what a test asks of the next IDE is taken once", () => {
   nextIde({ configure: { firstRun: true } });
   assert.deepEqual(takeNext(), { configure: { firstRun: true } });

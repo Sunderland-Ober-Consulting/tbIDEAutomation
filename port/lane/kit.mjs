@@ -100,6 +100,13 @@ export const hostCalls = async (c) =>
     }
     return event === "shell.requested" ? [["Shell", [shellText(p)], ""]] : [];
   });
+/** Each picker, as [name, [title, filter], answer]. */
+export const pickers = async (c) =>
+  recorded(c, "pickers", (event, p) => {
+    if (event !== "dialog.opened" || !isPicker(p.dialog)) return [];
+    const { title = "", filter = "" } = p.dialog.pickerArgs ?? {};
+    return [[pickerName(p.dialog.picker), [title, filter], c.guard.given.get(p.dialog.handle) ?? ""]];
+  });
 export const shells = async (c) => recorded(c, "shells", (event, p) => (event === "shell.requested" ? [shellText(p)] : []), { keep: true });
 export const requests = async (c, re) =>
   recorded(c, "requests", (event, p) => (event === "network.requested" && re.test(p.url) ? [p.url.replace(/\?.*/, "?...")] : []), { keep: true });
@@ -169,12 +176,12 @@ export async function clickInDialog(c, text) {
   await sleep(250);
 }
 
-/** Click the check box in the row of the dialog on top that shows `text`. */
+/** Click the check box in the row of the dialog on top that shows `text`, or a text that a RegExp matches. */
 export async function tickRow(c, text) {
   const within = (await topDialog(c)).handle;
   const find = async (selector, all) =>
     unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { within, ...selector }, all })).nodes);
-  const [label] = await find({ text }, false);
+  const [label] = text instanceof RegExp ? (await elementsOf(c, within)).filter((n) => text.test(n.text)) : await find({ text }, false);
   if (!label) throw new Error(`the dialog on top has no row ${text}`);
   const { bounds } = await ask(c, "element.scrollIntoView", { handle: label.handle });
   const { y } = centre(bounds);
@@ -182,6 +189,68 @@ export async function tickRow(c, text) {
   if (!box) throw new Error(`the row ${text} has no check box`);
   await ask(c, "element.click", { handle: box.handle });
   await sleep(500);
+}
+
+/** The rows of the dialog on top with a text that `re` matches: all that each shows, from left to right. */
+export async function rowTexts(c, re) {
+  const shown = (await elementsOf(c, (await topDialog(c)).handle)).filter((n) => n.visible && n.text.trim());
+  const level = ({ y, h }, n) => centre(n.bounds).y >= y && centre(n.bounds).y <= y + h;
+  return shown
+    .filter((n) => re.test(n.text))
+    .map((n) => flat(shown.filter((x) => level(n.bounds, x)).sort((a, b) => a.bounds.x - b.bounds.x).map((x) => x.text).join(" ")));
+}
+
+/** Whether Project Settings is up: the box with an Apply Changes button. */
+export const settingsOpen = async (c) => (await dialogs(c)).some((d) => d.buttons.some((b) => b.caption.trim() === "Apply Changes"));
+/** Whether the button `caption` of the dialog on top can be pressed. */
+export async function buttonEnabled(c, caption) {
+  const b = (await topDialog(c)).buttons.find((x) => x.caption.trim() === caption);
+  if (!b) throw new Error(`the dialog on top has no button ${caption}`);
+  return b.enabled;
+}
+/** Close the dialog on top as the X of its title bar does. */
+export async function closeBox(c) {
+  await ask(c, "dialog.close", { handle: (await topDialog(c)).handle });
+  await sleep(1200);
+}
+/** Click near the right end of the text box, in the dialog on top, whose text begins with `start`. */
+export async function clickBoxHolding(c, start) {
+  const within = (await topDialog(c)).handle;
+  const { nodes } = await ask(c, "element.find", { selector: { within, role: "textBox" }, all: true });
+  const box = nodes.find((n) => String(n.properties?.value ?? "").startsWith(start));
+  if (!box) throw new Error(`no text box holds ${start}`);
+  const { bounds } = await ask(c, "element.scrollIntoView", { handle: box.handle });
+  await clickAt(c, bounds.x + bounds.w - 10, centre(bounds).y);
+}
+
+/** The boxes with one button, an alert of the page's among them: the text of each, once its button is pressed. */
+export async function alerts(c) {
+  const said = [];
+  const one = async () => (await dialogs(c)).findLast((d) => !isPicker(d) && d.buttons.length === 1);
+  for (let d = await until(one, 3000); d; d = await one()) {
+    said.push(flat(d.text));
+    await ask(c, "dialog.answer", { handle: d.handle, button: d.buttons[0].caption.trim() });
+    await sleep(500);
+  }
+  return said;
+}
+
+const LINK_TITLES = ["Store as Linked File", "Change Link"];
+/** The dialog that links a file, as projects-linked.test.mjs reads it; null when it is not up. */
+export async function linkDialog(c) {
+  const d = (await dialogs(c)).findLast((x) => x.kind !== "native");
+  if (!d) return null;
+  const nodes = (await elementsOf(c, d.handle)).filter((n) => n.visible);
+  const texts = nodes.map((n) => flat(n.text)).filter(Boolean);
+  const labels = texts.filter((t) => /^(?:New linked file|File|Resolved file) location$/.test(t));
+  if (labels.length !== 2) return null;
+  return {
+    title: [flat(d.title), ...texts].find((t) => LINK_TITLES.includes(t)) ?? null,
+    labels,
+    input: nodes.find((n) => n.role === "textBox")?.properties.value ?? null,
+    preview: texts[texts.indexOf("Resolved file location") + 1] ?? null,
+    buttons: d.buttons.map((b) => b.caption.trim()).filter(Boolean),
+  };
 }
 
 // The first text field of the dialog on top: Project Name in New Project Options.
@@ -220,7 +289,10 @@ export async function clickText(c, text, { startsWith = false } = {}) {
 export const menuItems = async (c, sub = false) =>
   ((await ask(c, "menu.items")).open[sub ? 1 : 0] ?? [])
     .filter((i) => !i.separator && i.bounds)
-    .map((i) => ({ cls: i.enabled ? "" : "Disabled", text: flat(`${plain(i.text)} ${i.keys ?? ""}`), ...centre(i.bounds), w: i.bounds.w, left: i.bounds.x }));
+    .map((i) => ({ cls: i.enabled ? "" : "contextMenuItemDisabled", text: flat(`${plain(i.text)} ${i.keys ?? ""}`), ...centre(i.bounds), w: i.bounds.w, left: i.bounds.x }));
+/** The items of the open submenu, each with whether it is ticked. */
+export const submenuTicks = async (c) =>
+  ((await ask(c, "menu.items")).open[1] ?? []).filter((i) => !i.separator && i.bounds).map((i) => [plain(i.text), !!i.checked]);
 export const menuOpen = async (c) => (await ask(c, "menu.items")).open.length > 0;
 
 /** Whether a text box has the focus: the box that renames a row, after F2. */
@@ -228,6 +300,28 @@ export const textBoxFocused = async (c) =>
   unless(["noSuchElement"], false, async () =>
     (await ask(c, "element.find", { selector: { role: "textBox" }, all: true })).nodes.some((n) => n.focused && n.visible),
   );
+
+/** The text box that has the focus, as {value, focused}; null when none has. */
+export async function focusedBox(c) {
+  const nodes = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "textBox" }, all: true })).nodes);
+  const box = nodes.find((n) => n.focused && n.visible);
+  return box ? { value: box.properties.value, focused: true } : null;
+}
+
+// What the tooltip shown says, or null when there is none.
+async function tooltip(c) {
+  const nodes = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "tooltip" }, all: true })).nodes);
+  const shown = nodes.find((n) => n.visible);
+  if (!shown) return null;
+  if (shown.text.trim()) return shown.text.trim();
+  return (await elementsOf(c, shown.handle)).map((n) => n.text).filter((t) => t.trim()).join("\n").trim() || null;
+}
+/** The mouse off the tree, and no tooltip left that would cover the row clicked next. */
+export async function mouseAway(c) {
+  await ask(c, "input.pointer", { action: "move", x: 5, y: 500 });
+  await until(async () => (await tooltip(c)) === null, 3000);
+  await sleep(200);
+}
 
 /** Whether the conditions hold now, or do within `timeout`. */
 export const idle = async (c, conditions, { quietMs = 0, timeout = 1000 } = {}) => (await ask(c, "wait.idle", { for: conditions, quietMs }, timeout)).idle;
@@ -268,11 +362,54 @@ export async function nodeAt(c, p) {
   const { bounds: b } = await ask(c, "explorer.reveal", { path: p });
   return b && b.w ? { x: b.x + Math.min(b.w / 2, 30), y: b.y + b.h / 2 } : null;
 }
+/** The tooltip of a row, shown by the mouse; null when there is no such row in sight. */
+export async function rowTip(c, p) {
+  await mouseAway(c);
+  const at = await nodeAt(c, p);
+  if (!at) return null;
+  await ask(c, "input.pointer", { action: "move", ...at });
+  const said = await until(() => tooltip(c), 5000);
+  await mouseAway(c);
+  if (said === null) throw new Error(`the row ${p} showed no tooltip`);
+  return said;
+}
+/** Whether a file is linked, and whether its file on disk is missing, as its row's tooltip says; null with no such row. */
+export async function linkState(c, p) {
+  const tip = await rowTip(c, p);
+  if (tip === null) return null;
+  const isError = /ERROR: file not found/.test(tip);
+  return { isLinked: isError || /^Absolute path: /m.test(tip), isError };
+}
+/** Opens the dialog that links the file `p`, by File storage > Linked File of its row's menu. `k` is the projects kit. */
+export async function openLinkDialog(c, k, p) {
+  const item = (await k.rightNode(p)).find((i) => i.text === "File storage");
+  if (!item) throw new Error(`no File storage in the menu on ${p}`);
+  await ask(c, "input.pointer", { action: "move", x: item.left + 8, y: item.y });
+  await ask(c, "input.pointer", { action: "move", x: item.x, y: item.y });
+  if (!(await until(async () => (await menuItems(c, true)).length > 0, 4000))) throw new Error("the File storage submenu did not open");
+  await k.pick("Linked File", { sub: true });
+}
+
+/** Where a row of the object view is; null when it shows none of that name. */
+export async function objectRow(c, name) {
+  const { rows: top, mode } = await ask(c, "explorer.get");
+  if (mode !== "object") throw new Error("the Project Explorer does not show the object view");
+  const all = (items) => items.flatMap((i) => [i, ...all(i.children ?? [])]);
+  const row = all(top).find((i) => i.visible && i.bounds && flat(i.text) === name);
+  return row ? centre(row.bounds) : null;
+}
+
 export async function expand(c, p) {
   await ask(c, "explorer.expand", { path: p });
   await sleep(300);
 }
 export const tabs = async (c) => (await ask(c, "editor.tabs")).tabs.map(({ name, selected, dirty }) => ({ name, selected, dirty }));
+/** The text in the tab of a file, null when it has none, and whether the bar "File unavailable" shows, as its CSS display. */
+export async function tabText(c, p) {
+  const open = (await ask(c, "editor.tabs")).tabs.some((t) => t.file?.toLowerCase() === p.toLowerCase());
+  const bars = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { textStartsWith: "File unavailable" }, all: true })).nodes);
+  return { text: open ? (await ask(c, "editor.text", { file: p })).text : null, bar: bars.some((n) => n.visible) ? "flex" : "none" };
+}
 export async function clip(c) {
   const { text } = await ask(c, "clipboard.get");
   return text === null ? [] : [`text/plain: ${text}`];
@@ -402,6 +539,12 @@ async function below(c, folder) {
 }
 export const sources = async (c) => (await below(c, "Sources")).filter((p) => p.length === 1).map(([name]) => name);
 export const resources = async (c) => (await below(c, "Resources")).filter((p) => p.length === 2).map(([type, name]) => [type, name, name]);
+
+/** Another project in the same IDE, the open one's changes discarded. */
+export async function switchProject(c, path) {
+  await ask(c, "project.close", { discard: true }, 60000);
+  await ask(c, "project.open", { path }, 60000);
+}
 
 /** Opens a file with project.open; a message when it does not open within `ms`. */
 export async function openWithin(c, path, ms) {
