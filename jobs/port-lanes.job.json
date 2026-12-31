@@ -149,6 +149,27 @@
       ]
     },
     {
+      "name": "keys",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:keys",
+        "--out",
+        "out\\port\\lanes-keys.json",
+        "--cases",
+        "the add-in loads and registers|plain, Shift and function keys fire$|pressed alone just before"
+      ]
+    },
+    {
       "name": "assert",
       "plain": true,
       "cwd": "..",

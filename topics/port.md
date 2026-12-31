@@ -179,7 +179,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages`:
+Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and three cases of `addin:keys`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -201,7 +201,7 @@ Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run o
 | `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources |
 | `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
 | `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
-| `addin:keys` | `element.tree` with the status bar and its fields, `input.pointer`, `input.key`; for the cases on Ctrl and Alt also `menu.items`; for the two of P2 `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets`. The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
+| `addin:keys` | for the add-in's load, the plain, Shift and function keys, and a Ctrl or Alt key just after the same key alone: `element.tree` with the status bar and its fields, `input.pointer`, `input.key`. Those three cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `keys` of `jobs/port-lanes.job.json`, about half a minute). For the case in which Ctrl and Alt do not fire also `menu.items`; for the two of P2 `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets`. The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
 | `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 | `addin:ico-cur` | `editor.open` of a file that an add-in's designer opens, `editor.tabs`, `editor.get`, `designer.get`, `element.find`, `element.tree` |
