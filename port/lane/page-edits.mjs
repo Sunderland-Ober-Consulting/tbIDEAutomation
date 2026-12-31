@@ -269,6 +269,41 @@ async function standIn(c, method, value) {
     ],
   ],
 
+  // editor.get gives one selection, so a check of several is left to the page
+  "test/ide/quick-find-keys.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],
+    ["c.evaluate(STATE_JS)", "port.findState(c)"],
+    ["await c.evaluate(`${QUICK}.closeFindWidget()`)", 'await c.ask("editor.command", { id: "closeFindWidget" })'],
+    ["await c.evaluate(`editor.getModel().setValue(${JSON.stringify(SOURCE)})`)", 'await c.ask("editor.setText", { text: SOURCE })'],
+    ["    await c.evaluate(GUARD_JS);\n", ""],
+    // the panel's boxes are read while it shows: a closed one may have no elements
+    [
+      `    await sleep(400);
+    await pressKey(c, "Escape");
+    await until((s) => !s.panelShown, "Esc did not close the panel");
+    const s = await state();
+`,
+      `    await sleep(400);
+    const s = await state();
+    await pressKey(c, "Escape");
+    await until((s) => !s.panelShown, "Esc did not close the panel");
+`,
+    ],
+    [/JSON\.stringify\(s\.selections\)/g, "JSON.stringify(s.selected)"],
+    [/JSON\.stringify\(first\.selections\)/g, "JSON.stringify(first.selected)"],
+    [/assert\.deepEqual\(first\.selections, \["banana"\]\)/g, 'assert.equal(first.selected, "banana")'],
+    [/assert\.deepEqual\(s\.selections, /g, 'assert.deepEqual(await c.evaluate("every selection\'s text"), '],
+    ["assert.equal(s.selections.length, 1,", 'assert.equal((await c.evaluate("every selection\'s text")).length, 1,'],
+    [
+      "const height = `${WIDGET}.querySelector(\".replace-part .input\").getBoundingClientRect().height`;",
+      "const height = async () => (await port.quickFind(c)).replace.bounds.h;",
+    ],
+    ["const before = await c.evaluate(height);", "const before = await height();"],
+    ["const grown = await c.evaluate(height);", "const grown = await height();"],
+    ['await c.evaluate(centreOf(`${WIDGET}.querySelector(".codicon-find-replace-all")`))', "(await port.quickFind(c)).replaceAll"],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],

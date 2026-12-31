@@ -707,6 +707,52 @@ export async function editorCommand(c, id, ...args) {
   }
 }
 
+// ------------------------------------------------------------------ finding
+
+const shownBox = (nodes, name) => nodes.find((n) => n.role === "textBox" && n.visible && name.test(n.name)) ?? null;
+/** Quick Find, the widget in the code editor: its two boxes and its Replace All button, each null while it does not show. */
+export async function quickFind(c) {
+  const editors = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { role: "editor" }, all: true })).nodes);
+  const editor = editors.find((n) => n.visible);
+  const nodes = editor ? await elementsOf(c, editor.handle) : [];
+  const all = nodes.find((n) => n.role === "button" && n.visible && /^Replace All\b/.test(n.name));
+  return { find: shownBox(nodes, /^Find\b/), replace: shownBox(nodes, /^Replace\b/), replaceAll: all ? centre(all.bounds) : null };
+}
+
+// What the FIND / REPLACE panel holds in the box after a label; null while it does not show.
+async function panelBoxes(c, labels) {
+  const shown = (await ask(c, "layout.get")).panels.some((p) => p.shown && p.title.trim() === "FIND / REPLACE");
+  if (!shown) return { shown, values: labels.map(() => null) };
+  const { nodes, children } = await ask(c, "element.tree");
+  const inside = new Set(Object.values(children).flat());
+  const byHandle = new Map(nodes.map((n) => [n.handle, n]));
+  const walk = (h) => [...(byHandle.has(h) ? [byHandle.get(h)] : []), ...(children[h] ?? []).flatMap(walk)];
+  const inOrder = nodes.filter((n) => !inside.has(n.handle)).flatMap((n) => walk(n.handle));
+  const values = labels.map((label) => {
+    const at = inOrder.findIndex((n) => n.visible && n.text.trim() === label);
+    const box = at < 0 ? null : inOrder.slice(at + 1).find((n) => n.role === "textBox" && n.visible);
+    if (!box) throw new Error(`the FIND / REPLACE panel shows no box after ${JSON.stringify(label)}`);
+    return box.properties.value;
+  });
+  return { shown, values };
+}
+
+/** The Find / Replace panel, Quick Find and the editor's one selection, as quick-find-keys.test.mjs reads them. */
+export async function findState(c) {
+  const { shown, values } = await panelBoxes(c, ["Find What:", "Replace With:"]);
+  const { find, replace } = await quickFind(c);
+  return {
+    panelShown: shown,
+    panelFind: values[0],
+    panelReplace: values[1],
+    quickOpen: !!find,
+    quickFocus: find?.focused ? "find" : replace?.focused ? "replace" : "elsewhere",
+    search: find?.properties.value ?? null,
+    replace: replace?.properties.value ?? null,
+    selected: (await ask(c, "editor.get")).selectedText,
+  };
+}
+
 // ------------------------------------------------------------------ the compiler's language service
 
 // The tests give a place as LSP counts it, { line, character } from 0, and a file as a URI.

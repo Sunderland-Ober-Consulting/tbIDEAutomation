@@ -598,3 +598,24 @@ test("the guard gives the answers of a list one each, then Cancel", async () => 
   c.raise("dialog.opened", native(3, "saveProjectAs"));
   assert.deepEqual(c.asked.slice(1), [["dialog.answer", { handle: 1 }], ["dialog.answer", { handle: 2, path: "C:\\a.twinproj" }], ["dialog.answer", { handle: 3 }]]);
 });
+
+test("page: the Find / Replace panel's boxes by their labels, and Quick Find's by their names in the editor", async () => {
+  const node = (handle, role, more = {}) => ({ handle, role, name: "", text: "", visible: true, focused: false, properties: {}, bounds: R(0, 0, 10, 10), ...more });
+  const box = (handle, name, value, more = {}) => node(handle, "textBox", { name, properties: { value }, ...more });
+  const editor = [node(5, "editor"), box(6, "Editor content", ""), box(7, "Find", "apple"), box(8, "Replace", "pear", { focused: true }), node(9, "button", { name: "Replace (Enter)" }), node(10, "button", { name: "Replace All (Ctrl+Alt+Enter)", bounds: R(20, 0, 10, 10) })];
+  const panel = [node(2, "label", { text: "Find What:" }), box(3, "", "banana"), node(4, "label", { text: "Replace With:" }), box(11, "", "")];
+  const answers = (shown, quick) => ({
+    "layout.get": { panels: [{ title: "FIND / REPLACE", shown }] },
+    "element.find": { nodes: [node(5, "editor")] },
+    "element.tree": ({ root }) =>
+      root === 5
+        ? { nodes: editor.map((n) => ({ ...n, visible: n.handle < 7 || quick })), children: { 5: [6, 7, 8, 9, 10] } }
+        : { nodes: [node(1, "window"), ...editor, ...panel], children: { 1: [5, 2, 3, 4, 11], 5: [6, 7, 8, 9, 10] } },
+    "editor.get": { selectedText: "banana" },
+  });
+  const quick = { quickOpen: true, quickFocus: "replace", search: "apple", replace: "pear" };
+  assert.deepEqual(await kit.findState(fake(answers(true, true))), { panelShown: true, panelFind: "banana", panelReplace: "", ...quick, selected: "banana" });
+  const none = { quickOpen: false, quickFocus: "elsewhere", search: null, replace: null };
+  assert.deepEqual(await kit.findState(fake(answers(false, false))), { panelShown: false, panelFind: null, panelReplace: null, ...none, selected: "banana" });
+  assert.deepEqual((await kit.quickFind(fake(answers(true, true)))).replaceAll, { x: 25, y: 5 });
+});
