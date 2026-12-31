@@ -5,6 +5,13 @@
 const KIT = 'import * as port from "port:kit.mjs";';
 const after = (line) => [line, `${line}\n${KIT}`];
 
+// What completion-before-edit and folding-before-breakpoint share: a client of the compiler's, beside the IDE.
+const OWN_CLIENT = [
+  after('import { connect, frame } from "./compiler-client.mjs";'),
+  ['c.evaluate("lspSocket.webSocket?.url")', "port.languageUrl(c)"],
+  ['await c.evaluate("editor.getModel().getValue()")', '(await c.ask("editor.text", { file: FILE })).text'],
+];
+
 // What console-space and console-completion share: a run stopped at a breakpoint, and the focus in the console.
 const AT_A_BREAKPOINT = [
   [{ from: "const STATE_JS = ", until: "const sleep = " }, ""],
@@ -521,9 +528,16 @@ const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter
     ],
   ],
 
-  "test/ide/completion-before-edit.test.mjs": [
-    after('import { connect, frame } from "./compiler-client.mjs";'),
-    ['c.evaluate("lspSocket.webSocket?.url")', "port.languageUrl(c)"],
-    ['await c.evaluate("editor.getModel().getValue()")', '(await c.ask("editor.text", { file: FILE })).text'],
+  "test/ide/completion-before-edit.test.mjs": OWN_CLIENT,
+
+  "test/ide/folding-before-breakpoint.test.mjs": [
+    ...OWN_CLIENT,
+    // the page's messages to the compiler are the tap's events
+    [{ from: "// Records in __sent each message", until: 'scenario("a folding request' }, ""],
+    ["await c.evaluate(RECORD_JS);", "await port.recordLanguage(c);"],
+    ['(cc) => cc.evaluate(ANSWERED_JS("textDocument/foldingRange", 1))', '() => port.languageRequests(c, "textDocument/foldingRange", 1)'],
+    ["JSON.parse(asked)[0]", "asked[0]"],
+    ['(cc) => cc.evaluate(ANSWERED_JS("textDocument/didChangeV2", n))', '() => port.languageRequests(c, "textDocument/didChangeV2", n)'],
+    ["JSON.parse(changes)[0]", "changes[0]"],
   ],
 };

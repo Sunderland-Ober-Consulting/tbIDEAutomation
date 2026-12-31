@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and nineteen that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -178,12 +178,13 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Nineteen tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+Twenty tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
 
 | Test | Needs of an IDE |
 |---|---|
 | `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
+| `ide:folding-before-breakpoint` | what `completion-before-edit` needs, and `editor.setCursor`, `input.key`, and `compiler.tap` with `compiler.tapDetail` |
 | `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
 | `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
 | `ide:code-find` | what `quick-find-keys` needs but `editor.setText` and `editor.command`, and `editor.revealLine`, `editor.positionRect`, `element.hitTest`, `dialog.opened` for the page's alerts, the panel's options with `checked` and `enabled`, and Quick Find's toggles and the count of its matches |
@@ -220,6 +221,7 @@ Nineteen tests, with their edits in `lane/page-edits.mjs`, written and run on no
   tblaunch 80.0 gives no element inside the code editor but the caret and the error panel, so it has to add these;
 - the console's input is the lowest `textBox` in the pane titled `DEBUG CONSOLE`, and a click gives it the focus;
 - `language.pending` counts the requests that the console makes for its list, each made within 50 ms of its key. An IDE that leaves them out would have the test type on before the list has come;
+- the tap gives a `textDocument/didChangeV2` its header alone as `params`: `contentChanges` is `null` for a change with no text, and `""` for one whose text follows the header;
 - the debugger's hover over a value is `editor.widgets`' `hover`, its `text` with the three spaces that the page shows after a name (`b:   255  (&HFF)`);
 - Ctrl+Space asks for the console's list. `console-completion` cannot see that it asked, as the page's test does: a list that has not opened within 500 ms of the last answer counts as none. Its text is
   typed, where the page's test sets it, with Escape before each space, which leaves the list closed;

@@ -953,6 +953,32 @@ export async function languageUrl(c) {
   return channel?.url;
 }
 
+/** Keeps, from now on, what the IDE sends the compiler on the language connection, and each answer (compiler.tap). */
+export async function recordLanguage(c) {
+  await ask(c, "compiler.tapDetail", { on: true });
+  await ask(c, "subscribe", { events: ["compiler.request", "compiler.response"] });
+  c.languageFrom = c.ide.c.log.length;
+}
+/**
+ * The requests of one method that have been answered since recordLanguage, in the order they were sent, or null while
+ * there are fewer than `n`: the version each names, whether it carries text (undefined for a request that cannot),
+ * and its breakpoints.
+ */
+export function languageRequests(c, method, n) {
+  const seen = c.ide.c.log.slice(c.languageFrom).filter((m) => m.params?.channel === "language");
+  const answered = new Set(seen.filter((m) => m.event === "compiler.response").map((m) => m.params.id));
+  const rows = seen
+    .filter((m) => m.event === "compiler.request" && m.params.method === method && answered.has(m.params.id))
+    .map(({ params: { params: p } }) => ({
+      method,
+      version: p?.textDocument?.version ?? p?.docVersion,
+      text: p && "contentChanges" in p ? (p.contentChanges === null ? "none" : "whole") : undefined,
+      breakpoints: p?.simpleBreakpoints,
+      answered: true,
+    }));
+  return rows.length >= n ? rows : null;
+}
+
 // ------------------------------------------------------------------ export
 
 /**

@@ -834,3 +834,27 @@ test("a lane's IDE has a temp folder of its slot, empty at each start and gone a
   assert.equal(makeTemp(null), null);
   removeTemp(null);
 });
+
+test("page: what the IDE sends the compiler: the answered requests of a method, their versions, text and breakpoints", async () => {
+  const c = fake();
+  const sent = (id, method, params, channel = "language") => c.raise("compiler.request", { channel, id, method, ms: 0, params });
+  const answer = (id, channel = "language") => c.raise("compiler.response", { channel, id, ok: true, ms: 1 });
+  sent(1, "textDocument/foldingRange", { docVersion: 0 });
+  answer(1);
+  await kit.recordLanguage(c);
+  assert.deepEqual(c.asked, [["compiler.tapDetail", { on: true }], ["subscribe", { events: ["compiler.request", "compiler.response"] }]]);
+  const asks = () => kit.languageRequests(c, "textDocument/foldingRange", 1);
+  assert.equal(asks(), null, "from before the recording");
+  sent(2, "textDocument/foldingRange", { docVersion: 0 });
+  answer(2, "root"); // another channel's answer of the same id
+  assert.equal(asks(), null, "not answered yet");
+  answer(2);
+  assert.deepEqual(asks(), [{ method: "textDocument/foldingRange", version: 0, text: undefined, breakpoints: undefined, answered: true }]);
+  sent(3, "textDocument/didChangeV2", { textDocument: { version: 2 }, contentChanges: null, simpleBreakpoints: [4] });
+  sent(4, "textDocument/didChangeV2", { textDocument: { version: 4 }, contentChanges: "", simpleBreakpoints: [] });
+  answer(4);
+  answer(3);
+  const changes = kit.languageRequests(c, "textDocument/didChangeV2", 2);
+  assert.deepEqual(changes.map((r) => [r.version, r.text, r.breakpoints]), [[2, "none", [4]], [4, "whole", []]]);
+  assert.equal(kit.languageRequests(c, "textDocument/didChangeV2", 3), null);
+});
