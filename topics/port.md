@@ -96,8 +96,9 @@ Read from SPEC.md, and seen on no IDE:
 **An evaluation that ends the program with an access violation** (`? 1` at a stop inside `DoEvents`, as in `break-into`), on tblaunch 79.0, 32-bit, and
 BETA 1067: `console.execute` answers at once, with `paused: false`, `reason: null` and the `runtime error ... NATIVE EXCEPTION: ACCESS_VIOLATION` line in
 `lines`. The exception's own report, the second such line, comes after the answer as `console.line`. `debugger.get` then gives `paused: false`,
-`running: false` and an empty call stack, where the page stays in break mode. So `crashed()` of `break-into`, which asserts `paused` true and the stopped
-line still marked, does not hold over the protocol as it is written, and needs lines in `edits.mjs`. `compiler.restart` puts the IDE right for the next run.
+`running: false` and an empty call stack, where the page stays in break mode. So `edits.mjs` has `crashed()` of `break-into` assert `paused` false and
+an empty call stack, and one line marked, whichever it is. That the mark, the package's file and an enabled Stop stay, as in the page, has been seen on
+no IDE over the protocol. `compiler.restart` puts the IDE right for the next run.
 
 ## What the eight kit tests wait for
 

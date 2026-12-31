@@ -122,6 +122,10 @@ const TWO_FRAMES_JS = "new Promise((r) => requestAnimationFrame(() => requestAni
     ],
     ["c.evaluate(STATE_JS)", "readState(c)"],
     ENTER,
+    // The page keeps break mode after the crash; debugger.get says that the program has ended, so it has no line
+    // to compare the mark with.
+    ["    assert.equal(s.paused, true);\n    assert.equal(await file(), PACKAGE_FILE);", "    assert.equal(s.paused, false);\n    assert.deepEqual(s.stack ?? [], []);\n    assert.equal(await file(), PACKAGE_FILE);"],
+    ["assert.deepEqual(s.marked, [s.line]);", "assert.equal(s.marked.length, 1);"],
   ],
 
   "test/ide/watches.test.mjs": [
