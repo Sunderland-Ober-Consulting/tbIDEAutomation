@@ -12,7 +12,7 @@
 // 1.7's. Read from SPEC.md, and seen on no IDE: the window's title begins with the project's file name, as
 // the title drawn in the page does.
 
-import { answerMessageBox, ask, clickAt, listViewItems, notifications, pressKey } from "../protocol-operate.mjs";
+import { answerMessageBox, ask, clickAt, command, listViewItems, notifications, pressKey } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
 export { nextIde };
@@ -811,6 +811,71 @@ function searchResult(text) {
   const m = /^\s*(.*?\.twin)\s*(\d+\+? match(?:es)?)(.*)$/s.exec(text);
   if (!m) throw new Error(`not a file's results: ${JSON.stringify(text)}`);
   return { path: m[1], count: m[2], matches: [...m[3].matchAll(/\s*(.*?)\s*(\[\d+,\d+\])/gs)].map(([, line, label]) => [line, label]) };
+}
+
+// ------------------------------------------------------------------ an add-in's tool window and the panel layouts
+
+const layoutOf = (c) => ask(c, "layout.get");
+const windowOf = async (c, id) => (await ask(c, "toolWindow.list")).windows.find((w) => w.id === id) ?? null;
+// The panel a tool window is in, which layout.get names by an id of its own: the one with the window's title.
+async function panelOf(c, id) {
+  const w = await windowOf(c, id);
+  if (!w) throw new Error(`there is no tool window ${id}`);
+  const found = (await layoutOf(c)).panels.filter((p) => p.title.trim() === w.title.trim());
+  if (found.length !== 1) throw new Error(`${found.length} panels have the title ${JSON.stringify(w.title)} of the tool window ${id}`);
+  return found[0];
+}
+
+/**
+ * A tool window as toolwindow-layouts.test.mjs reads it, null when the IDE has none of that id: `id`, another one
+ * once the window was made again; whether its elements are in the IDE's window; whether it floats and shows; and,
+ * while it does both, its floating panel's place and size.
+ */
+export async function toolWindowState(c, id) {
+  const w = await windowOf(c, id);
+  if (!w) return null;
+  const inPage = (await ask(c, "element.tree")).nodes.some((n) => n.handle === w.root);
+  const [floating, shown] = [!w.docked, inPage && w.visible];
+  let box = null;
+  if (floating && shown) {
+    const r = (await panelOf(c, id)).bounds;
+    box = { left: Math.round(r.x), top: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) };
+  }
+  return { id: w.root, inPage, floating, shown, box };
+}
+
+export const floatToolWindow = async (c, id, { left, top, width, height }) =>
+  ask(c, "layout.float", { panel: (await panelOf(c, id)).id, rect: { x: left, y: top, w: width, h: height } });
+/** Docks a tool window at the right of the DEBUG CONSOLE. */
+export async function dockToolWindow(c, id) {
+  const target = (await layoutOf(c)).panels.find((p) => /^debug console/i.test(p.title.trim()));
+  if (!target) throw new Error("the IDE has no DEBUG CONSOLE pane");
+  await ask(c, "layout.dock", { panel: (await panelOf(c, id)).id, target: target.id, side: "right" });
+}
+
+/** Window > Panel Layouts > Save Current Panel Layout As, whose box asks for the name and takes it with Enter. */
+export async function saveLayout(c, name, { timeout = 5000 } = {}) {
+  await command(c, "tbPanels_SaveCurrentPanelLayoutAs");
+  const asksName = (d) => d.kind !== "native" && d.fields.some((f) => f.kind === "text");
+  const box = await until(async () => (await dialogs(c)).findLast(asksName), timeout);
+  if (!box) throw new Error("no box asks for the layout's name");
+  await ask(c, "dialog.setField", { handle: box.handle, field: box.fields.find((f) => f.kind === "text").id, value: name });
+  await pressKey(c, "Enter");
+  const saved = await until(async () => {
+    const l = await layoutOf(c);
+    return l.saved.includes(name) && l.active === name;
+  }, timeout);
+  if (!saved) throw new Error(`the layout ${name} was not saved`);
+}
+/** Applies a layout as Window > Panel Layouts does. */
+export const applyLayout = (c, name) => (name === "<DEFAULT>" ? ask(c, "layout.reset") : ask(c, "layout.set", { name }));
+
+/** The middle of the right or the bottom edge of a floating tool window's panel, where the mouse resizes it; null when it does not float. */
+export async function resizeEdge(c, id, edge) {
+  const { floating, shown, box } = await toolWindowState(c, id);
+  if (!floating || !shown) return null;
+  const { left, top, width, height } = box;
+  return edge === "right" ? { x: left + width - 1, y: top + height / 2 } : { x: left + width / 2, y: top + height - 1 };
 }
 
 export { notifications, until };

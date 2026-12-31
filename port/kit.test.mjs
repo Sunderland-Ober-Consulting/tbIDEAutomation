@@ -476,3 +476,58 @@ test("page: sample 15's options and results, whatever stands between the parts o
     assert.deepEqual(await kit.checkBoxes(c, "G"), { matchCase: true, words: false });
   }
 });
+
+// An IDE with one add-in's tool window, which layout.* moves, and the box that asks for a layout's name.
+function layoutIde({ inTree = true, saves = true } = {}) {
+  const s = { root: 40, visible: true, docked: false, bounds: R(100.4, 80, 320, 240), active: "", saved: [], field: null, up: false };
+  const c = fake({
+    "toolWindow.list": () => ({ windows: [{ id: "W", title: "PROBE", addin: "P", visible: s.visible, docked: s.docked, bounds: s.bounds, root: s.root }] }),
+    "layout.get": () => ({
+      panels: [{ id: "DC", title: "DEBUG CONSOLE", shown: true, docked: true }, { id: "ADDIN_W", title: "PROBE", shown: s.visible, docked: s.docked, bounds: s.bounds }],
+      active: s.active,
+      saved: s.saved,
+    }),
+    "element.tree": () => ({ nodes: [{ handle: 1 }, ...(inTree ? [{ handle: s.root }] : [])], children: {} }),
+    "command.execute": () => void (s.up = true),
+    "dialog.list": () => ({ dialogs: s.up ? [{ handle: 9, kind: "dialog", buttons: [], fields: [{ id: "name", kind: "text", value: "" }] }] : [] }),
+    "dialog.setField": ({ value }) => void (s.field = value),
+    "input.key": () => {
+      s.up = false;
+      if (saves) [s.active, s.saved] = [s.field, [s.field]];
+    },
+  });
+  return { c, s };
+}
+
+test("page: a tool window that floats, is hidden, is docked, or is lost from the IDE's window", async () => {
+  const { c, s } = layoutIde();
+  const box = { left: 100, top: 80, width: 320, height: 240 };
+  assert.deepEqual(await kit.toolWindowState(c, "W"), { id: 40, inPage: true, floating: true, shown: true, box });
+  assert.deepEqual(await kit.resizeEdge(c, "W", "right"), { x: 419, y: 200 });
+  assert.deepEqual(await kit.resizeEdge(c, "W", "bottom"), { x: 260, y: 319 });
+  s.docked = true;
+  assert.deepEqual(await kit.toolWindowState(c, "W"), { id: 40, inPage: true, floating: false, shown: true, box: null });
+  assert.equal(await kit.resizeEdge(c, "W", "right"), null);
+  [s.docked, s.visible, s.bounds] = [false, false, null];
+  assert.deepEqual(await kit.toolWindowState(c, "W"), { id: 40, inPage: true, floating: true, shown: false, box: null });
+  assert.equal(await kit.toolWindowState(c, "none"), null);
+  const lost = await kit.toolWindowState(layoutIde({ inTree: false }).c, "W");
+  assert.deepEqual([lost.id, lost.inPage, lost.shown], [40, false, false]);
+});
+
+test("page: a layout is made by placing the window's panel and saving under a name, and applied by it", async () => {
+  const { c } = layoutIde();
+  const sent = (method) => c.asked.filter(([m]) => m === method).map(([, p]) => p);
+  await kit.floatToolWindow(c, "W", { left: 1, top: 2, width: 3, height: 4 });
+  assert.deepEqual(sent("layout.float"), [{ panel: "ADDIN_W", rect: R(1, 2, 3, 4) }]);
+  await kit.dockToolWindow(c, "W");
+  assert.deepEqual(sent("layout.dock"), [{ panel: "ADDIN_W", target: "DC", side: "right" }]);
+  await kit.saveLayout(c, "Mine");
+  assert.deepEqual(sent("command.execute"), [{ id: "tbPanels_SaveCurrentPanelLayoutAs" }]);
+  assert.deepEqual(sent("dialog.setField"), [{ handle: 9, field: "name", value: "Mine" }]);
+  assert.equal(sent("input.key")[0].key, "Enter");
+  await kit.applyLayout(c, "Mine");
+  await kit.applyLayout(c, "<DEFAULT>");
+  assert.deepEqual(c.asked.slice(-2), [["layout.set", { name: "Mine" }], ["layout.reset", {}]]);
+  await assert.rejects(kit.saveLayout(layoutIde({ saves: false }).c, "Mine", { timeout: 200 }), /was not saved/);
+});

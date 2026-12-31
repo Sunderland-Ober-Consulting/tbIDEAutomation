@@ -117,6 +117,42 @@ const definition = (c, text, word) => port.languageDefinition(c, doc.uri, at(tex
     [/await c\.evaluate\("g_TraceMode"\)/g, '(await c.ask("project.get")).traceMode'],
   ],
 
+  // A layout is made as a user makes one: the window put in its place, the layout saved by its command, and the
+  // window left as the test had it, hidden and floating, by the default layout, which has it made again. The place
+  // that the page keeps for a window has no counterpart, and the control that writes it is in LEFT.
+  "test/addin/toolwindow-layouts.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "const win = (c) =>", until: "// A custom layout: the default's docked panels" },
+      `const win = (c) => port.toolWindowState(c, ID);
+
+`,
+    ],
+    [
+      { from: "const addLayout = (c, name,", until: "// Drags one of the window's floating panel's" },
+      `async function addLayout(c, name, { floating: [place] = [], dockWindow = false } = {}) {
+  await pressButton(c, "Show", "shown");
+  if (dockWindow) await port.dockToolWindow(c, ID);
+  else await port.floatToolWindow(c, ID, place);
+  await port.saveLayout(c, name);
+  if (dockWindow) await port.floatToolWindow(c, ID, FLOATED);
+  await pressButton(c, "Hide", "hidden");
+  const mark = await consoleMark(c);
+  await port.applyLayout(c, "<DEFAULT>");
+  await waitLine(c, mark, "made again");
+}
+const applyLayout = (c, name) => port.applyLayout(c, name);
+
+`,
+    ],
+    [
+      { from: "  const r = await c.evaluate(`(() => {\n    const p = toolWindowsById", until: "  assert.ok(r, `the window's panel has no" },
+      `  const r = await port.resizeEdge(c, ID, bar === "toolWindowResizeRight" ? "right" : "bottom");
+`,
+    ],
+    [/^ *assert\.equal\((?:w|resized)\.place, .*\n/gm, ""],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],
