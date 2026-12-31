@@ -26,6 +26,14 @@ sections named here are `spec/SPEC.md`'s.
 documentation's checkout. `operate.test.mjs` also takes `PORT_IDE`, the twinBASIC.exe that a tblaunch runs, and
 `PORT_ADDINS`, a folder with `NotifyAddin` built.
 
+## What goes to the documentation repository with the port
+
+Changes to that repository's own files, which the port needs and nothing there needs before it. They are kept in `port/handover/` until the port is handed over (owner, 2026-12-31).
+
+| File | What it changes |
+|---|---|
+| `datasheet-probe.patch` | `test/addin/probes/datasheet`: a second toolbar button, `DatasheetProbeCommands`, opens a tool window with a text box and a Run button, which give the probe its commands. The window is one of its own because `datasheet.test.mjs` counts the fields of the datasheet's. It compiles clean on both arches, and has run in no IDE |
+
 ## What is ported
 
 | Tool | State |
@@ -194,8 +202,8 @@ layout, hides the window and applies the default layout, which has the add-in ma
 
 **`addin:datasheet-copyevent` and `addin:datasheet` cannot be ported while their probe add-in stays as it is.** The tests give the add-in each command in a property that they
 write on an element of its tool window (`probeCmd`, `probeInfo`, `probeRows`), and then click a button that is not displayed. The protocol writes no property, and clicks
-only what shows. With a text box and a button in the probe's window, `input.text` and `element.click` would give the same commands, and the probe's `state` command
-already prints the datasheet's state and its last error. The probe is the documentation repository's (`test/addin/probes/datasheet`). The control of `datasheet-copyevent`, which
+only what shows. `port/handover/datasheet-probe.patch` gives the probe a text box and a button, so that `input.text` and `element.click` give the same commands. A click there takes the
+focus from the grid. The probe's `state` command already prints the datasheet's state and its last error. The probe is the documentation repository's (`test/addin/probes/datasheet`). The control of `datasheet-copyevent`, which
 reads the source of the page's `copyEvent`, has no counterpart.
 
 ## Differences that stay

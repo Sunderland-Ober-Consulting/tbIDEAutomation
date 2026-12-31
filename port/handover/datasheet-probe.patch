@@ -1,0 +1,100 @@
+diff --git a/test/addin/probes/datasheet/Sources/MainModule.twin b/test/addin/probes/datasheet/Sources/MainModule.twin
+index b6dd288..925da75 100644
+--- a/test/addin/probes/datasheet/Sources/MainModule.twin
++++ b/test/addin/probes/datasheet/Sources/MainModule.twin
+@@ -9,6 +9,13 @@
+ '   #dscmd clicked; the add-in runs it through the controller from
+ '   twinBASIC and prints what came back (see RunCommand).
+ '
++' A tool that cannot write a property of the page gives the same commands as a
++' user does. A second toolbar button opens another tool window, with a text box
++' (dsCommandText) and a button (dsCommandRun) that runs the box's text and
++' empties the box. "info|<reply>" and "rows|<reply>" there set probeInfo and
++' probeRows. It is a window of its own because datasheet.test.mjs counts the
++' fields of the datasheet's window.
++'
+ ' Every line it prints starts "[DatasheetProbe]", and the scenario reads them.
+ Module MainModule
+     [DllExport]
+@@ -21,10 +28,13 @@ Private Class DatasheetProbeAddin
+     Implements AddIn
+     Private WithEvents Host As Host
+     Private WithEvents ShowButton As Button
++    Private WithEvents CommandsButton As Button
+     Private WithEvents Later As AddinTimer
+     Private Pane As ToolWindow
+     Private Root As HtmlElement
+     Private Sheet As HtmlElement
++    Private CommandPane As ToolWindow
++    Private CommandBox As HtmlElement
+     ' Resolvers kept for the timer, each with its reply.
+     Private Pending As New Collection
+     Private PendingReply As New Collection
+@@ -44,6 +54,7 @@ Private Class DatasheetProbeAddin
+ 
+     Private Sub Host_OnProjectLoaded()
+         Set ShowButton = Host.Toolbars(0).AddButton("DatasheetProbeShow", "Datasheet probe")
++        Set CommandsButton = Host.Toolbars(0).AddButton("DatasheetProbeCommands", "Datasheet probe: commands")
+         Say "loaded"
+     End Sub
+ 
+@@ -73,6 +84,23 @@ Private Class DatasheetProbeAddin
+         Say "shown"
+     End Sub
+ 
++    Private Sub CommandsButton_OnClick()
++        Set CommandPane = Host.ToolWindows.Add("Datasheet probe commands", "DatasheetProbeCommands")
++        CommandPane.Title = "DATASHEET PROBE COMMANDS"
++        With CommandPane.RootDomElement
++            .Properties.suggestedWidth = "400px"
++            .Properties.suggestedHeight = "80px"
++            Set CommandBox = .ChildDomElements.Add("dsCommandText", "input")
++            CommandBox.Properties.type = "text"
++            With .ChildDomElements.Add("dsCommandRun", "button")
++                .Properties.innerText = "Run"
++                .AddEventListener("click", AddressOf RunClick)
++            End With
++        End With
++        CommandPane.Visible = True
++        Say "commands shown"
++    End Sub
++
+     ' A property of the root the scenario set, as a string; "" when it is not set.
+     Private Function Mode(ByVal Name As String) As String
+         On Error Resume Next
+@@ -192,7 +220,16 @@ Private Class DatasheetProbeAddin
+     End Sub
+ 
+     Private Sub CmdClick(ByVal e As HtmlEventProperties)
+-        Dim c As String = Mode("probeCmd")
++        Run Mode("probeCmd")
++    End Sub
++
++    Private Sub RunClick(ByVal e As HtmlEventProperties)
++        Dim c As String = CStr(CommandBox.Properties.value)
++        CommandBox.Properties.value = ""
++        Run c
++    End Sub
++
++    Private Sub Run(ByVal c As String)
+         Dim result As String
+         On Error GoTo Failed
+         result = RunCommand(c)
+@@ -209,8 +246,16 @@ Private Class DatasheetProbeAddin
+         Return TypeName(v) & " " & CStr(v)
+     End Function
+ 
+-    ' A command is a name and up to two arguments, separated by "|".
++    ' A command is a name and up to two arguments, separated by "|"; info and
++    ' rows take all that follows the first "|", as probeInfo and probeRows.
+     Private Function RunCommand(ByVal c As String) As String
++        If Left$(c, 5) = "info|" Then
++            Root.Properties.probeInfo = Mid$(c, 6)
++            Return "done"
++        ElseIf Left$(c, 5) = "rows|" Then
++            Root.Properties.probeRows = Mid$(c, 6)
++            Return "done"
++        End If
+         Dim p() As String = Split(c & "||", "|")
+         Dim v As Variant
+         With Root.Properties
