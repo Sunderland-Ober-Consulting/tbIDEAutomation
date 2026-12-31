@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty-three that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty-four that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -179,7 +179,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and three cases of `addin:keys`:
+Twenty-four tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and three cases of `addin:keys`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -205,6 +205,7 @@ Twenty-three tests, with their edits in `lane/page-edits.mjs`, written and run o
 | `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 | `addin:ico-cur` | `editor.open` of a file that an add-in's designer opens, `editor.tabs`, `editor.get`, `designer.get`, `element.find`, `element.tree` |
+| `addin:widgets` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.widgets` with the add-ins' widgets, `element.tree` under a widget's `root`, `input.key`, `input.pointer` |
 | `addin:toolwindow-layouts` | `layout.*`, `toolWindow.list`, `element.tree`, `element.click`, `input.pointer`, `input.key`, `dialog.list`, `dialog.setField`, and the command `tbPanels_SaveCurrentPanelLayoutAs` |
 
 **What these edits take for granted**, read from SPEC.md and seen on no IDE:
@@ -257,6 +258,9 @@ class the page gives it.
 **One case of `toolwindow-layouts` fails by design**, with `not ported to the protocol: ...`: the control that writes `floatingToolWindowsData`, the place the page keeps for a
 floating window (`LEFT` in `edits.mjs`). The checks that no such place was written went with it. The test makes its layouts as a user does: it shows the window, floats or docks it, saves the
 layout, hides the window and applies the default layout, which has the add-in make the window again. The docked layout has the window at the right of the DEBUG CONSOLE.
+
+**The three cases P17 of `addin:widgets` fail by design**, with `not ported to the protocol: ...`: they register a hover provider in the page by JavaScript, as an add-in could, and nothing runs in the IDE through the
+protocol. The first checks the IDE's own hover before it fails. The three cases P16, on the widgets that an add-in adds through its API, are whole.
 
 **In `addin:keys`**, the check that the IDE keeps the names of the add-ins' shortcuts in lower case went with the page's table of them.
 

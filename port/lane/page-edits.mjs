@@ -145,6 +145,19 @@ const paletteOpen = async (c) => !(await editorState(c))?.focused;
     [/c\.evaluate\("sigHelpIsExpanded"\)/g, "port.signatureExpanded(c)"],
   ],
 
+  // P17 puts JavaScript in the page: Monaco's hover provider, and a listener for the click. Its three cases end where they
+  // register the first one; what the first of them checks before, the IDE's own hover, is checked.
+  "test/addin/widgets.test.mjs": [
+    [
+      { from: "// A selector of \"*\" matches every language", until: 'scenario("P16 and P17' },
+      `const register = (c) => c.evaluate("a hover provider registered in the page");
+
+`,
+    ],
+    [/^    await c\.evaluate\("window\.p17Provider\.dispose\(\), true"\);\n/gm, ""],
+    [{ from: "    // Record what is opened, and take the click", until: "  });\n});" }, ""],
+  ],
+
   "test/ide/packages.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     // the page's working copy of the settings, its wait for the lists, and its stand-ins for the picker and the file

@@ -332,6 +332,10 @@ export const LEFT = {
     // the place that the page keeps for a floating window, in floatingToolWindowsData
     "    await c.evaluate(`(() => {",
   ],
+  "test/addin/widgets.test.mjs": [
+    // nothing runs in the page through the protocol, so no hover provider is registered there
+    'const register = (c) => c.evaluate("a hover provider registered in the page");',
+  ],
   "test/ide/breakpoints.test.mjs": [
     // two commands in one task of the page, so that the timer between them cannot fire
     "    await c.evaluate(`(() => {",
