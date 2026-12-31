@@ -409,6 +409,25 @@ async function standIn(c, method, value) {
     ['await c.evaluate(`liveIDEOptions["intellisenseMode"]`)', '(await c.ask("options.get")).options.find((o) => o.name === "intellisenseMode").value'],
   ],
 
+  "test/ide/hover-values.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [
+      { from: "const STATE_JS = `", until: 'scenario("debug hover values"' },
+      `const readState = async (c) => {
+  const { paused, running, place } = await c.ask("debugger.get");
+  return { paused, running, line: place?.line };
+};
+const readHover = async (c) => (await port.hoverText(c))?.replace(/\\xa0/g, " ").replace(/\\n{2,}/g, "\\n").trim() ?? null;
+const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter((l) => l.breakpoint).map((l) => l.line);
+
+`,
+    ],
+    ["c.evaluate(STATE_JS)", "readState(c)"],
+    [{ from: "    const p = await c.evaluate(`(() => {", until: "    assert.ok(p, `line" }, "    const p = await port.pointInView(c, line, column);\n"],
+    ["c.evaluate(HOVER_JS)", "readHover(c)"],
+    [/c\.evaluate\(GLYPHS_JS\)/g, "readGlyphs(c)"],
+  ],
+
   "test/ide/quick-find-keys.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "// Blocks every call the flags do not guard", until: 'scenario("keys of the Find' }, ""],

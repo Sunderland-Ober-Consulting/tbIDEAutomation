@@ -724,6 +724,14 @@ export async function pointOf(c, line, column) {
   return visible ? { x: r.x + 2, y: r.y + r.h / 2, top: r.y, height: r.h } : null;
 }
 
+/** The same, with the line brought to the middle first when it is not in view. */
+export async function pointInView(c, line, column) {
+  const at = await pointOf(c, line, column);
+  if (at) return at;
+  await ask(c, "editor.revealLine", { line, at: "center" });
+  return pointOf(c, line, column);
+}
+
 /** The rows of the completion list that is open, each with its kind and its type; [] when none is. */
 export const completionRows = async (c) =>
   ((await ask(c, "editor.widgets")).completion?.rows ?? []).map(({ label, kind, detail }) => ({ name: label, kind, type: detail }));

@@ -798,3 +798,19 @@ test("page: the console's list after a text: typed so that no space accepts an e
   assert.deepEqual(await kit.completeInConsole(c, "Touch tot", { late: 0 }), { answered: true, text: "Touch tot", names: ["total"], focused: true });
   assert.deepEqual(await kit.completeInConsole(console_(false), "? tot", { late: 0 }), { answered: true, text: "? tot", names: null, focused: true });
 });
+
+test("page: a place in the code editor is brought into view only when it is out of it", async () => {
+  const editor = (visible) => {
+    const it = { visible };
+    return fake({
+      "editor.positionRect": () => ({ rect: R(100, 300, 8, 20), visible: it.visible }),
+      "editor.revealLine": () => void (it.visible = true),
+    });
+  };
+  const at = { x: 102, y: 310, top: 300, height: 20 };
+  const [seen, hidden] = [editor(true), editor(false)];
+  assert.deepEqual(await kit.pointInView(seen, 9, 4), at);
+  assert.deepEqual(seen.asked, [["editor.positionRect", { line: 9, column: 4 }]]);
+  assert.deepEqual(await kit.pointInView(hidden, 9, 4), at);
+  assert.deepEqual(hidden.asked[1], ["editor.revealLine", { line: 9, at: "center" }]);
+});
