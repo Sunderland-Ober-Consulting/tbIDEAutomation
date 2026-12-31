@@ -236,6 +236,9 @@ documentation repository's `ide-automation` branch, where the design was done.
   unit's builds), the unit cases (the unit job's `cases`) and the suite files (the conformance
   job's `suite`), prints the commands, and runs them with `--run` (`--docs`, or `TB_DOCS`). A
   path its table does not know picks everything. `--all` runs the jobs whole.
+- **When a change only adds tests, run the new ones alone** (owner, 2026-12-31), not the suite they join: `node --test
+  --test-name-pattern=<pattern>` for the port's checks, the unit job's `cases` and the conformance job's `suite`. A tag
+  still needs everything since the last one.
 - **`jobs/unit.job.json`** builds tblaunch, compiles the package on win32 and win64
   (`tblaunch compile src\tbIDEAutomation`), and runs the unit tests on both
   (`tblaunch run test\unit --tests`), and the pipe's tests on both (`tblaunch run test\pipe --exe`),
