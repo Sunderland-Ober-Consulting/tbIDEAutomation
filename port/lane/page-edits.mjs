@@ -223,6 +223,52 @@ const STATUS = /Imported ICO|Unsupported\\/corrupt ICO|New blank icon|Imported n
     ],
   ],
 
+  "test/ide/vb6-import.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [
+      { from: "const modals = (c) =>", until: "// Wait for a dialog whose title contains" },
+      `const modals = async (c) => (await port.boxes(c)).map((b) => b.title);
+
+`,
+    ],
+    [
+      { from: "// The answer a native dialog would give, stood in for once", until: "// The code of a .frm, .ctl or .pag" },
+      `// The answer the next native dialog of a kind gets, once: the page's word for it, OpenProjectVBP or SaveProjectAs.
+async function standIn(c, method, value) {
+  await port.guard(c);
+  await port.setAnswer(c, method, [value]);
+}
+
+`,
+    ],
+    [
+      { from: '      () =>\n        c.evaluate(\n          `[...document.querySelectorAll("#fp2root .fp2-cardName")]', until: "      { timeout: 30 * 1000 }" },
+      `      async () => (await port.startItems(c)).some(([drawn]) => drawn.includes("Import from VBP...")),
+`,
+    ],
+    ['click(c, "OKBTN")', 'port.answer(c, "Continue")'],
+    [
+      { from: '        () =>\n          c.evaluate(`[...document.querySelectorAll(".modalDialogContainer")].some((m) =>', until: "        { timeout: 60 * 1000 }" },
+      `        async () => (await port.boxes(c)).some((b) => /HKEY_LOCAL_MACHINE/.test(b.text)),
+`,
+    ],
+    [
+      { from: "        (await c.evaluate(`/OPERATIONAL/", until: "      { timeout: 60 * 1000 }" },
+      `        /OPERATIONAL/.test((await port.services(c)).badge) &&
+        (await port.exists(c, \`/\${NAME}/Sources/clsAttrs.cls\`)),
+`,
+    ],
+    [
+      { from: "      async () =>\n        existsSync(saved) && (await c.evaluate(", until: "      { timeout: 60 * 1000 }" },
+      `      async () => {
+        if (!existsSync(saved)) return false;
+        const { path: at, dirty } = await c.ask("project.get");
+        return at === saved && !dirty;
+      },
+`,
+    ],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],

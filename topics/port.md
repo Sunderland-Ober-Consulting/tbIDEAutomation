@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later |
 | `addin:references` | its first 13 cases as they are. The two of Q4 tick a package on the References page, which needs `element.*` and `input.*`, and lines in `edits.mjs`; until then they fail with `not ported to the protocol`, and so the unit `references` of `jobs/port-lanes.job.json` ends with 1 and "3 difference(s)": the two, and the suite that holds them |
-| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
+| lane tests written, never run | five of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and fourteen that read a few things by themselves: "What the other tests wait for". `addin:detach` and `addin:sample10` hold no line for the page, so they need no edit, and have run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -72,7 +72,7 @@ those cases. The notification comes from `port/addin/NotifyAddin`, which the job
 A tool window's text is put together from its innermost elements, since an element's `text` is its own alone.
 
 **Refused by name**, since only the page can say what they are: the dialogs' `#SAVEBTN` and `#OKBTN`, and `.modalTitleBarCloseBtn`. The
-tests that click them need a line each: `samples` has its own, and `packages`, `vb6-import` and `references` do not yet.
+tests that click them need a line each: `samples` and `vb6-import` have theirs, and `packages` and `references` do not yet.
 
 **A test's own `Input.dispatchMouseEvent`** goes to `input.pointer`, one event for one. A key event a test sends itself is refused.
 
@@ -164,7 +164,7 @@ taken for a box with one button (`alerts`), its text without the word `alert`. A
 
 ## What the other tests wait for
 
-Thirteen tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
+Fourteen tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -173,6 +173,7 @@ Thirteen tests, with their edits in `lane/page-edits.mjs`, written and run on no
 | `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
 | `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
+| `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
 | `ide:zoom` | `options.get`, `ide.get`'s `zoom`, `capture.text`, `menu.bar`, `element.find` by `command`, `input.key` with the keypad's codes, `registry.changed`, `dialog.*` |
 | `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources |
 | `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
@@ -194,6 +195,8 @@ Thirteen tests, with their edits in `lane/page-edits.mjs`, written and run on no
 - `editor.open` of an `.ico` or a `.cur` file opens the add-in's designer that registered itself for it, as a double-click does, and its status line is in the text of the element of role `designer`;
 - a row of Project Settings is a field of its dialog whose `label` begins with the row's caption, drawn or scrolled out of view; that of Startup Object is a `combo` whose `value` is
   `Default: (none)` when the project names none, and takes `(none)`;
+- the card Import from VBP... shows its name as a text of its own, and a double-click on it opens the picker `openProjectVBP`; `#OKBTN` of New Project Options is its button Continue; and
+  `project.get`'s `path` is the file the picker `saveProjectAs` was given, as it was written;
 - `ide.get`'s `zoom` is the IDE Font Size divided by 13; the menu bar's text is drawn at the IDE Font Size, in pixels at 1x, and its first item is one run of `capture.text`; and the
   options are saved as the value `GENERAL`, one `registry.changed` for each save;
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.

@@ -588,3 +588,13 @@ test("the compile of a project is waited for again in the same IDE, and is then 
   assert.equal(again.code, undefined, again.message);
   assert.equal(again.counts[0], 3);
 });
+
+test("the guard gives the answers of a list one each, then Cancel", async () => {
+  const c = fake();
+  await kit.guard(c);
+  await kit.setAnswer(c, "SaveProjectAs", ["C:\\a.twinproj"]);
+  c.raise("dialog.opened", native(1, "openProjectVBP"));
+  c.raise("dialog.opened", native(2, "saveProjectAs"));
+  c.raise("dialog.opened", native(3, "saveProjectAs"));
+  assert.deepEqual(c.asked.slice(1), [["dialog.answer", { handle: 1 }], ["dialog.answer", { handle: 2, path: "C:\\a.twinproj" }], ["dialog.answer", { handle: 3 }]]);
+});
