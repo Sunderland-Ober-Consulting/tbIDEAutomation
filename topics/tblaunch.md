@@ -27,7 +27,7 @@ or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` f
 **What 0.50.0 (protocol 1.9) gives it**: `IaElementSource` (`IaElement.twin`) in place of `IaElementTree`, for a page that is asked for its
 tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that no longer changes, with the hit test at `r.X`, `r.Y` when
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
-landed on. `element.click` with `clickCount` n sends n presses. Its session has not been told.
+landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
 **The rest of the user interface follows** (SPEC.md 5.2 to 5.5), in an order that is the owner's: the private clipboard, the
 network and `shell.requested`; elements and input; menus. 60 of the 68 tools of the
