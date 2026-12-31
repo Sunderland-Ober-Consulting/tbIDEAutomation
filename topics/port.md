@@ -211,6 +211,8 @@ reads the source of the page's `copyEvent`, has no counterpart.
 ## Differences that stay
 
 - **`ide:build-and-exit-silent`** has nothing to port. It runs twinBASIC.exe's own `--buildAndExit32`, with no IDE to operate.
+- **`addin:ideserver`** has nothing to port. It asks how the web server of the IDE's page serves the files under the install's `ide` folder, and what a frame on that page's
+  origin can reach. That server is part of an IDE drawn as a web page, no call of the protocol names it, and `test.compilerEndpoints` lists the main compiler's channels alone.
 - **`ide:typing-after-open`** has nothing to port. It types within 700 ms of an open, while the page still puts the cursor back, and
   `editor.open` answers only once that has ended.
 - **The error panel's label `DESCRIPTION:`** is the page's drawing. `debugger.get` gives the header and the text, so `ide:debugger` checks those.
