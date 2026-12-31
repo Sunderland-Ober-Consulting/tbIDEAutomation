@@ -3,7 +3,7 @@
 // project.close without discard shows for a project with changes), ide.get, dialog.list and
 // wait.idle {for: ["unlocked"]} answer within their limits, and dialog.answer closes the box. With
 // the same prompt shown from File > Close Project, so that no action of the client's runs, a click
-// on an element beneath it is covered. With a native picker pending on the UI thread (File > Open
+// on an element beneath it is covered. The handle of a dialog of the IDE's own is that of its element. With a native picker pending on the UI thread (File > Open
 // Project...), the reads answer, a
 // request that needs the UI is answered timeout, and the picker's caller gets the answer given:
 // the project opens from the menu, from a packed file where run.mjs --picker-file gives one. A box shown
@@ -185,6 +185,73 @@ test("with the save prompt shown from the menu, a click on an element beneath it
   assert.equal(closed.params.handle, d.handle, JSON.stringify(closed));
   await unlocked(c);
   assert.equal((await c.request("project.get", {})).result.loaded, true, "a cancelled save prompt closes the project");
+});
+
+// Shows a dialog of the IDE's own: the save prompt, or Project Settings on its references where the IDE serves no
+// editor to change the project with. {d, closing}, `closing` the project.close that waits for the prompt; null after t.skip.
+const REFERENCES = "tbProject_ShowReferences";
+async function showDialog(t, c) {
+  if (!lacks(run.hello, "project.close", "editor.open", "editor.replace", "project.files").length) {
+    await makeDirty(c);
+    const closing = c.request("project.close", { timeout: 60000 }, { timeout: 65000 });
+    const d = await ownDialog(t, c);
+    return d && { d, closing };
+  }
+  if (skipUnless(t, "command.get", "command.execute")) return null;
+  const known = await c.request("command.get", { id: REFERENCES });
+  if (!known.result) {
+    t.skip(`the IDE has neither an editor nor the command ${REFERENCES}: ${JSON.stringify(known)}`);
+    return null;
+  }
+  const r = await c.request("command.execute", { id: REFERENCES }, { timeout: 30000 });
+  assert.ok(r.result, `command.execute ${REFERENCES}: ${JSON.stringify(r)}`);
+  // a progress box can come first
+  const w = await c.request("dialog.wait", { kind: "dialog", timeout: 30000 }, { timeout: 35000 });
+  assert.ok(w.result?.dialog, `Project Settings did not come: ${JSON.stringify(w)}`);
+  return { d: w.result.dialog, closing: null };
+}
+
+test("a dialog's handle is its element's: element.describe gives the role dialog, where dialog.list says the dialog is", { timeout: 180000 }, async (t) => {
+  if (skipUnless(t, "dialog.close", "element.describe", "element.tree")) return;
+  const { c } = run;
+  const shown = await showDialog(t, c);
+  if (!shown) return;
+  let handle = shown.d.handle;
+  let failure = null;
+  try {
+    const near = (a, b) => ["x", "y", "w", "h"].every((k) => Math.abs(a[k] - b[k]) <= 1);
+    // An IDE can put up one box before the dialog itself, and draw the dialog for a while yet: so the topmost
+    // dialog is read until its handle and its element have agreed for a second.
+    let agreed = null;
+    for (const end = Date.now() + 10000; ; await sleep(200)) {
+      const top = (await quickRead(c, "dialog.list")).dialogs.findLast((x) => x.kind === "dialog" || x.kind === "messageBox");
+      const r = top && (await c.request("element.describe", { handle: top.handle }, { timeout: 15000 }));
+      const n = r?.result?.node;
+      const same = n?.role === "dialog" && n.visible && near(n.bounds, top.bounds);
+      if (top) handle = top.handle;
+      if (!same || agreed?.handle !== handle) agreed = same ? { handle, since: Date.now() } : null;
+      if (agreed && Date.now() - agreed.since >= 1000) break;
+      const { title, bounds } = top ?? {};
+      assert.ok(Date.now() < end, `dialog.list gives ${JSON.stringify(top ? { handle, title, bounds } : null)}, and element.describe of its handle ${JSON.stringify(r)}`);
+    }
+    // so what the dialog holds is found under its handle
+    const tree = await c.request("element.tree", { root: handle }, { timeout: 30000 });
+    assert.ok(tree.result?.nodes.length > 1, `element.tree of the dialog holds nothing: ${JSON.stringify(tree).slice(0, 500)}`);
+  } catch (e) {
+    failure = e;
+  }
+  // The dialog closed, whatever was found, and its events and those of a box before it taken, so that a later
+  // case reads only its own.
+  const x = await c.request("dialog.close", { handle }, { timeout: 30000 });
+  if (failure) throw failure;
+  assert.deepEqual(x.result, {}, `dialog.close: ${JSON.stringify(x)}`);
+  for (const name of ["dialog.opened", "dialog.closed"]) {
+    let e;
+    do e = (await c.event(name)).params;
+    while ((e.dialog?.handle ?? e.handle) !== handle);
+  }
+  await shown.closing;
+  await unlocked(c);
 });
 
 test("with a native picker pending, the reads answer, a request that needs the UI times out, and the caller gets the answer", { timeout: 180000 }, async (t) => {

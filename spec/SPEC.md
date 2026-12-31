@@ -535,6 +535,11 @@ answered; the thread takes the queue while it waits (section 7, rule 2), so `dia
 raised for it, `dialog.answer` answers it and waits get their own results. An unanswered native call is cancelled after its
 `timeout` (the IDE's default 60 s) and `dialog.closed {answer: ""}` says so.
 
+**A dialog's `handle` is its element's.** The element of a dialog of the IDE's own has the role `dialog` and the
+dialog's `bounds`, and the two have one `handle`, whatever the dialog's `kind`. So a client reads what the dialog shows with
+`element.tree {root: handle}` and finds an element in it with a selector's `within`. A native call has no element, and
+its handle names none.
+
 `dialog.list` lists the IDE's own dialogs bottom to top, and above them the native calls
 waiting, oldest first. A native call has `kind: "native"` and its `picker`; it is not drawn, so
 its `bounds` and each button's are null. A message box's `text` and `buttons` are the box's; a
