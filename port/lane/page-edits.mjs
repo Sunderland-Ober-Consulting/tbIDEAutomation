@@ -153,6 +153,33 @@ const applyLayout = (c, name) => port.applyLayout(c, name);
     [/^ *assert\.equal\((?:w|resized)\.place, .*\n/gm, ""],
   ],
 
+  // the status line is the active tab's designer's, where the page's test counts those of every tab
+  "test/addin/ico-cur.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "// The status line each designer tab's shadow root shows", until: 'scenario("ICO Designer' },
+      `// The status line a designer shows.
+const STATUS = /Imported ICO|Unsupported\\/corrupt ICO|New blank icon|Imported non-square/;
+
+`,
+    ],
+    [
+      { from: "    const before = (await c.evaluate(STATUSES_JS)).length;", until: "  }\n\n  before(async" },
+      `    await c.ask("editor.open", { file: \`/AddinHost/Sources/\${name}\` });
+    const status = await waitFor(
+      c,
+      async () => {
+        const tab = await port.selectedTab(c);
+        return tab?.name.endsWith(name) && tab.body ? (STATUS.exec(tab.body)?.[0] ?? null) : null;
+      },
+      { timeout: 20 * 1000, interval: 250 },
+    );
+    assert.ok(status, \`no status line from a designer for \${name}\`);
+    return status;
+`,
+    ],
+  ],
+
   "test/ide/export.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     ["c.evaluate(`exportProjectTo(${JSON.stringify(folder)}, ${verbose}), null`)", "port.exportProject(c, folder, verbose)"],
