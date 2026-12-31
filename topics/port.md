@@ -192,6 +192,12 @@ class the page gives it.
 floating window (`LEFT` in `edits.mjs`). The checks that no such place was written went with it. The test makes its layouts as a user does: it shows the window, floats or docks it, saves the
 layout, hides the window and applies the default layout, which has the add-in make the window again. The docked layout has the window at the right of the DEBUG CONSOLE.
 
+**`addin:datasheet-copyevent` and `addin:datasheet` cannot be ported while their probe add-in stays as it is.** The tests give the add-in each command in a property that they
+write on an element of its tool window (`probeCmd`, `probeInfo`, `probeRows`), and then click a button that is not displayed. The protocol writes no property, and clicks
+only what shows. With a text box and a button in the probe's window, `input.text` and `element.click` would give the same commands, and the probe's `state` command
+already prints the datasheet's state and its last error. The probe is the documentation repository's (`test/addin/probes/datasheet`). The control of `datasheet-copyevent`, which
+reads the source of the page's `copyEvent`, has no counterpart.
+
 ## Differences that stay
 
 - **`ide:build-and-exit-silent`** has nothing to port. It runs twinBASIC.exe's own `--buildAndExit32`, with no IDE to operate.
