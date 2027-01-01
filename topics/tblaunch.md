@@ -9,16 +9,17 @@ pipe. That is why the `WebViewBackend` lives there (owner, 2026-12-25).
 
 ## What it serves, and what comes next
 
-tblaunch 83.0 (contract 83, installed, on the library's 0.53.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
+tblaunch 85.0 (contract 85, installed, on the library's 0.56.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
 console (but `console.input`), the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), `command.*`,
 `dialog.*` for the page's boxes and the nine file pickers, `notification.*`, `element.*`, `input.*`, `menu.*`, and of the debugger `debugger.get`, its stops, the error
-panel, the breakpoints, `debugger.evaluate` in the `test` context, and `wait.idle` for `debugger` and `editor`. It withholds every other
+panel, the breakpoints, `debugger.evaluate` in the `test` context, `wait.idle` for `debugger` and `editor`, and `editor.*`. It withholds every other
 name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details. It withholds `dialog.setField`, and a box's `fields`
 are empty, since the page's fields have no id or label to go by. A command's `caption` comes from the page's menus, for
 those that the menus have. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 A reading of 269 elements takes about 46 ms, and the first of a page of thousands about 0.5 s.
 
-The suite of 0.53.1 has no failure on it: 157 cases, 84 pass, 73 are skipped (tbLauncher-10's run, 2026-12-31). The editor comes next (owner, 2026-12-31): its session has begun, and nothing is built.
+The suite of 0.56.0 has no failure on it: 162 cases, 106 pass, 56 are skipped (tbLauncher-10's run, 2027-01-01, BETA 1067, 32-bit). Among the passes is the click on an add-in's CodeLens entry. The case of `expanded` is skipped, since
+`language.signatureHelp` is not served. 0.57.0 is not taken: `network` is not served yet.
 
 **What protocol 1.7 (0.48.0) asks of it**: its page's boxes in `IaDialogModel.Dialogs` while the project loads, before `SignalReady`, with input
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
@@ -32,13 +33,22 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
-**What contract 84 answers where SPEC.md leaves it open** (its session, 2027-01-01, BETA 1067; built, not committed or installed then):
+**What contract 84 answers where SPEC.md leaves it open** (its session, 2027-01-01, BETA 1067):
 
 - `editor.open` of `Settings`, and of a form in a read-only package, is `refused` and opens nothing. A form of the project opens in its designer, though `designer.*` is not served.
 - The compiler formats a line that the cursor has left, and does so again after an undo to the text before it. So `editor.undoTo` answers the version asked for, and an `editor.changed` with a newer one can follow at once.
 - `wait.idle`'s `editor` can hang on 79.0 to 83.0 after fast typing in a file of thousands of lines. 84 mends it.
 - The box that a tree's row is edited in is a `textBox` with `value` and `focused`, under the `treeItem`, and a read-only editor has the state `readOnly`.
-- Planned for 85, with `editor.decorations`: `folded` is true of each line that a fold hides, not of the line that stands for them, and `excluded` is false of the `#If` line itself. No test here takes either otherwise.
+
+**What contract 85 adds to that** (its session, 2027-01-01). No test here takes any of it otherwise:
+
+- An add-in's CodeLens entries are drawn anew when they are asked for again, as other elements, so a handle kept from before is `stale`: press one by its selector. The IDE's own entry names its module, `▶   run Module1.Main`.
+- A completion's `kind` is the IDE's name with a small first letter (`variable`, `enumMember`, `info`), and the hint after `=`, `[datatype: Long]`, is a row of kind `info`. `selected` is -1 until an arrow key. `detail` is `""` for a row
+  not drawn yet; the answer waits up to 1 s for the types on their way.
+- The DEBUG CONSOLE's list and signature help are not in `editor.widgets`.
+- `editor.decorations`: `folded` is true of each line that a fold hides, not of the line that stands for them; `excluded` is false of the `#If` and `#End If` lines and of blank lines between them; `marker` is the worst that begins on the line.
+- `editor.command`: an add-in's command gets the members of `args` one by one, one of the editor's own only the first. One that fails is `refused`. It is answered after 5 s at most.
+- Not checked there: an add-in's widget in a real editor, several signatures at once, and an entry of the IDE's with no command.
 
 **What protocol 1.15 (0.57.0) asks of it**, where it applies `network`: `IaServer.Config.LetsThrough(url)` before it fails a request, and no `network.requested` for one that it lets through. That covers what an
 add-in and a page in a frame ask for, and each request of a redirect. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
