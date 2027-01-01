@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2027-01-01, protocol version 1.13; every owner decision taken.** A member
+**Status: draft 4, 2027-01-01, protocol version 1.14; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -335,6 +335,14 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   descendant of the hover or of the widget's `root`, with the link's label as its `text`. So a client
   finds it by its label and presses it with `element.click`, which scrolls a long hover to it. The role
   is protocol 1.10's: an IDE of 1.9 answers a selector that names it `invalidParams`.
+- **A CodeLens entry**, a text that the IDE or an add-in puts above a line of code to run a command, is
+  an element of role `link` too, a descendant of its editor, with the entry's title as its `text`.
+  `element.click` on it runs its command with its arguments. Entries that stand side by side above one
+  line are an element each, and an entry with no command is a `label`. An entry whose line is out of
+  the editor's view may have no element, so a client brings the line into view first
+  (`editor.revealLine`). The entries come after the file has opened, and again after an edit, so a
+  client waits for one with `element.wait`. This is protocol 1.14's: an IDE of 1.13 gives the entries as
+  it chooses, or not at all.
 - **`states`** holds what applies of `selected`, `checked`, `expanded`, `collapsed`, `dirty`,
   `loading`, `active`, `pressed`, `hovered`, `readOnly`, `modal`, `dropTarget`. `pressed` is
   the state of a button that stays on until it is clicked again, or until another of its group is clicked,
@@ -621,7 +629,7 @@ IDE does not have fails `noSuchElement` with the member and the name given (`{pa
 `{target}`, `{id}`). `layout.set` of a name that is not in `saved` fails `noSuchElement` with
 `{name}`. `layout.float`'s `rect` is in client pixels at 1x, with `w` and `h` above 0.
 `layout.dock` docks `panel` at `side` of `target`, another panel; `"tab"` puts it in `target`'s
-tab group.
+tab group. Of two floating panels, the one with the higher `z` is in front.
 
 Each action is answered once its change shows, in `layout.get` or `toolWindow.list` (the panel
 shown or hidden, floating or docked, the layout `active`, the tool window visible or not), and
@@ -1458,7 +1466,8 @@ and asserts, among the rest:
   rows;
 - input: a click on a covered element is `covered`; `element.click` on the Build button starts a
   build; a key pair fires an add-in shortcut, and a click on an add-in's toolbar button, found by its
-  id, reaches the add-in; a right click opens a context menu read by
+  id, reaches the add-in; a click on an add-in's CodeLens entry, found by its title, runs the entry's
+  command; a right click opens a context menu read by
   `menu.items`;
 - console: `console.execute` of a Sub that ends answers `paused: false`, and of one that raises an
   error answers `paused: true` with `reason: "error"` and the lines it printed first;

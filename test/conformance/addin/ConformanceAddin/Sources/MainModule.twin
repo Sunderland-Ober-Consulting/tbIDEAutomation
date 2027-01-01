@@ -2,7 +2,8 @@
 ' keyboard shortcut, Shift+F1, puts one button on the IDE's toolbar, with the id
 ' ConformanceAddinButton, and prints "[ConformanceAddin] registered" to the Debug Console;
 ' the shortcut prints "[ConformanceAddin] fired {shift}f1", and the button "[ConformanceAddin]
-' clicked ConformanceAddinButton". Shift+F1 is a key string that fires
+' clicked ConformanceAddinButton". It gives each code file one CodeLens entry, "Conformance lens", whose
+' command prints "[ConformanceAddin] executed" and its arguments. Shift+F1 is a key string that fires
 ' (an add-in's shortcut with {CTRL} or {ALT} does not: twinbasic/twinbasic#2445).
 Module MainModule
     [DllExport]
@@ -16,6 +17,8 @@ Private Class ShortcutAddin
     Implements AddIn
     Private WithEvents Host As Host
     Private WithEvents ToolbarButton As Button
+    Private WithEvents LensCommand As SourceCommand
+    Private WithEvents Lens As SourceCodeLensProvider
 
     Public Sub New(ByVal Host As Host)
         Set Me.Host = Host
@@ -28,6 +31,8 @@ Private Class ShortcutAddin
     Private Sub Host_OnProjectLoaded()
         Host.KeyboardShortcuts.Add "{shift}f1", AddressOf ShiftF1
         Set ToolbarButton = Host.Toolbars(0).AddButton("ConformanceAddinButton", "Conformance")
+        Set LensCommand = Host.Integration.AddSourceCommand("conformanceCommand")
+        Set Lens = Host.Integration.AddSourceCodeLensProvider("conformanceLens", "twinbasic")
         Host.DebugConsole.PrintText "[ConformanceAddin] registered"
     End Sub
 
@@ -37,5 +42,14 @@ Private Class ShortcutAddin
 
     Private Sub ToolbarButton_OnClick()
         Host.DebugConsole.PrintText "[ConformanceAddin] clicked " & ToolbarButton.ID
+    End Sub
+
+    Private Sub Lens_GetResults(ByVal Uri As String, ByVal ResultResolver As AsyncResultResolver)
+        ResultResolver.Resolve "{""lenses"":[{""range"":{""startLineNumber"":1,""startColumn"":1,""endLineNumber"":1,""endColumn"":1},""command"":{""id"":""" & _
+            LensCommand.CommandID & """,""title"":""Conformance lens"",""arguments"":[""lens"",7]}}]}"
+    End Sub
+
+    Private Sub LensCommand_Execute(ByVal JsonArgs As String)
+        Host.DebugConsole.PrintText "[ConformanceAddin] executed <" & JsonArgs & ">"
     End Sub
 End Class

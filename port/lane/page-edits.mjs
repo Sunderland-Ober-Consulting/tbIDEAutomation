@@ -74,11 +74,10 @@ export const PAGE_EDITS = {
     ],
   ],
 
-  // The CodeLens entries have no counterpart yet: SPEC.md names none (LEFT in edits.mjs).
   "test/addin/integration.test.mjs": [
     after('import { scenario } from "./scenario.mjs";'),
     [{ from: "// The CodeLens items Monaco draws in the code editor", until: "// ------------------------------------------------------------------ the tests\n" }, ""],
-    ["c.evaluate(LENSES_JS)", 'c.evaluate("the CodeLens entries that the code editor shows")'],
+    ["c.evaluate(LENSES_JS)", "port.lenses(c)"],
     // an alert of the page's is a native message box, which the guard records
     ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n"],
     ["const takeDialogs = () => c.dialogs.splice(0).map((d) => `${d.type}: ${d.message}`);", "const takeDialogs = async () => (await port.pageAlerts(c)).map((d) => `alert: ${d.message}`);"],

@@ -10,6 +10,7 @@
 '       toolbar.build   4,22 60x20, Build, properties.command tbBuild_Start: a click starts a build
 '     editor            200,80 600x480, shown while a file is open: a right click opens its
 '                       context menu (Cut, Copy, Paste), which runs nothing
+'       editor.lens     640,84 150x16, a CodeLens entry, a link, while the file shown is code: it runs nothing
 '     modal             0,0 800x600, while the save prompt is up, above everything else
 '       dialog.saveChanges   250,220 300x140, a message box: Save (default), Don't Save, Cancel
 '
@@ -35,6 +36,7 @@ Class StandinScreen
     Private Const HToolbar As Long = 4
     Private Const HBuild As Long = 5
     Private Const HEditor As Long = 6
+    Private Const HLens As Long = 7
 
     Private mClock As IaClock
     ' The save prompt's handles, 0 when it is not up; the next handle to give.
@@ -252,6 +254,10 @@ Class StandinScreen
         Return Len(Work.EditorState().File) > 0
     End Function
 
+    Private Function LensShown() As Boolean
+        Return EditorShown() And Work.EditorState().Kind = "code"
+    End Function
+
     Public Function Root() As Long
         Return HWindow
     End Function
@@ -295,6 +301,12 @@ Class StandinScreen
                 n.Role = "editor"
                 n.Name = Work.EditorState().File
                 n.Bounds.SetTo 200, 80, 600, 480
+            Case HLens
+                If Not LensShown() Then Return Nothing
+                n.Id = "editor.lens"
+                n.Role = "link"
+                n.Text = "Stand-in lens"
+                n.Bounds.SetTo 640, 84, 150, 16
             Case Else
                 If h = 0 Then Return Nothing
                 If h = mModal Then
@@ -339,6 +351,8 @@ Class StandinScreen
                 r.Add HFile
             Case HToolbar
                 r.Add HBuild
+            Case HEditor
+                If LensShown() Then r.Add HLens
             Case Else
                 If h = 0 Then Return r
                 If h = mModal Then
@@ -359,6 +373,9 @@ Class StandinScreen
                 Return HWindow
             Case HEditor
                 If EditorShown() Then Return HWindow
+                Return 0
+            Case HLens
+                If LensShown() Then Return HEditor
                 Return 0
             Case HFile
                 Return HMenuBar

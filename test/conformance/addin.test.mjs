@@ -17,14 +17,18 @@
 // that serves no elements is still held to loading the add-in, which prints its first line once
 // it has added the button.
 //
-// Both cases skip without TBIA_ADDINS, and when the IDE lists no add-in in
+// An add-in's CodeLens entry (SPEC.md section 4, and section 11's input item): the add-in gives each code file
+// one entry, "Conformance lens", a link inside the editor, and element.click on it runs the add-in's command,
+// which prints "[ConformanceAddin] executed" and the entry's arguments.
+//
+// The cases skip without TBIA_ADDINS, and when the IDE lists no add-in in
 // compiler.get once its compiler is idle (the stand-in loads none: an add-in needs the IDE's host).
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
-import { stageProject, loadedProject } from "./lib/project.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
+import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
 const ADDINS = process.env.TBIA_ADDINS;
 const NAME = "ConformanceAddin";
@@ -174,4 +178,30 @@ test("an add-in's toolbar button is addin/<add-in>/<id>, and a click on it reach
   const r = await c.request("element.click", { selector }, { timeout: 15000 });
   assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
   await consoleLine(c, last, `[${NAME}] clicked ${BUTTON}`, 15000);
+});
+
+test("an add-in's CodeLens entry is a link in the editor, and a click on it runs its command", { timeout: 300000 }, async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  const needs = ["project.get", "project.files", "compiler.get", "console.lines", "console.wait", "editor.open", "element.wait", "element.click"];
+  if (skipsFor(t, run?.hello, failed, ...needs)) return;
+  if (skipsBefore(t, run.hello, 14, "a CodeLens entry's element")) return;
+  const { c } = run;
+  const addin = await listedAddin(c);
+  if (!addin) {
+    t.skip("the IDE loaded no add-in from --addins");
+    return;
+  }
+  await consoleLine(c, 0, `[${NAME}] registered`, COMPILE_MS);
+  const o = await c.request("editor.open", { file: await mainPath(c) }, { timeout: 30000 });
+  assert.ok(o.result, `editor.open: ${JSON.stringify(o)}`);
+  const selector = { role: "link", text: "Conformance lens" };
+  const w = await c.request("element.wait", { selector, state: "visible", timeout: 15000 }, { timeout: 20000 });
+  assert.ok(w.result?.node, `no CodeLens entry: ${JSON.stringify(w)}`);
+  const last = (await c.request("console.lines", {})).result.last;
+  const r = await c.request("element.click", { selector }, { timeout: 15000 });
+  assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
+  await consoleLine(c, last, `[${NAME}] executed <["lens",7]>`, 15000);
 });

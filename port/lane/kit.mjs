@@ -865,6 +865,16 @@ export async function editorCommand(c, id, ...args) {
 }
 
 /**
+ * The CodeLens entries of the code editor (protocol 1.14): each one's title, its middle, and whether it shows. The links
+ * of an open hover lie in the editor too, so those inside the hover's bounds are left out.
+ */
+export async function lenses(c) {
+  const { hover } = await ask(c, "editor.widgets");
+  const links = (await editorNodes(c)).filter((n) => n.role === "link" && !(hover && holds(hover.bounds, centre(n.bounds))));
+  return links.map((n) => ({ text: flat(n.text), ...centre(n.bounds), shown: n.visible && n.bounds.w > 0 }));
+}
+
+/**
  * The texts that the hover draws, in the order drawn, each bold or not. They are found by their place, since a
  * run's node need not be inside an element of the hover's own; [] when no hover shows.
  */

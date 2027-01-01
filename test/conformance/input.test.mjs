@@ -1,6 +1,7 @@
 // Input (SPEC.md sections 5.2 to 5.4, and section 11's input item), over the fixture project opened
 // on the command line: element.click on the Build button (found by its command) starts a build, as
-// command.execute of that command does; no container's text is its children's; and a right
+// command.execute of that command does; no container's text is its children's; a CodeLens entry is a
+// link inside its editor, read and not pressed, since an IDE's own can run anything; and a right
 // click on the editor opens a context menu that menu.items reads and menu.close closes. A click on a
 // covered element is in modal.test.mjs, beneath the IDE's own message box. A key pair that fires an
 // add-in's shortcut waits for an add-in the suite can load. An IDE that does not list what a case
@@ -98,6 +99,27 @@ test("no container's text is its children's", async (t) => {
     // one child alone can show what its parent says too, as a dialog's label does
     if (under.length > 1) assert.ok(!under.every((x) => n.text.includes(x)), `${n.id} has the text of its children: ${JSON.stringify(n.text.slice(0, 200))}`);
   }
+});
+
+test("a CodeLens entry is a link inside its editor, with its title as text, and a press at its centre reaches it", { timeout: 60000 }, async (t) => {
+  if (skipUnless(t, "project.files", "editor.open", "element.wait", "element.hitTest")) return;
+  if (skipsBefore(t, run.hello, 14, "a CodeLens entry's element")) return;
+  const { c } = run;
+  const o = await c.request("editor.open", { file: await mainPath(c) }, { timeout: 30000 });
+  assert.ok(o.result, `editor.open: ${JSON.stringify(o)}`);
+  const ed = await element(t, c, { role: "editor" });
+  if (!ed) return;
+  const w = await c.request("element.wait", { selector: { role: "link", within: ed.handle }, state: "visible", timeout: 5000 }, { timeout: 10000 });
+  const lens = w.result?.node;
+  if (!lens) {
+    t.skip("the editor shows no CodeLens entry");
+    return;
+  }
+  assert.ok(lens.text.trim(), JSON.stringify(lens));
+  const { x, y, w: width, h } = lens.bounds;
+  const hit = (await c.request("element.hitTest", { x: x + width / 2, y: y + h / 2 })).result;
+  assert.ok(hit?.node.handle === lens.handle || hit?.path.includes(lens.handle), JSON.stringify({ lens, hit }));
+  assert.ok(hit.path.includes(ed.handle), `the entry is not inside the editor: ${JSON.stringify(hit)}`);
 });
 
 test("a right click on the editor opens a context menu, which menu.items reads and menu.close closes", { timeout: 120000 }, async (t) => {

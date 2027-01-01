@@ -419,6 +419,20 @@ test("page: the texts a hover draws, bold or not, and none of what lies outside 
   assert.deepEqual(await kit.hoverRuns(fake({ "editor.widgets": { addin: [] } })), []);
 });
 
+test("page: the CodeLens entries of the editor, without the links of an open hover", async () => {
+  const link = (handle, text, y, visible = true) => ({ handle, role: "link", text, visible, bounds: R(20, y, 80, 10) });
+  const editor = { handle: 2, role: "editor", text: "", visible: true, bounds: R(0, 0, 500, 500) };
+  const at = (hover) =>
+    fake({
+      "editor.widgets": { hover, addin: [] },
+      "element.find": { nodes: [editor] },
+      "element.tree": { nodes: [editor, link(3, " ProbeLens 1 ", 40), link(4, "Run probe", 200), link(5, "Gone", 60, false)], children: { 2: [3, 4, 5] } },
+    });
+  const own = [{ text: "ProbeLens 1", x: 60, y: 45, shown: true }, { text: "Gone", x: 60, y: 65, shown: false }];
+  assert.deepEqual(await kit.lenses(at({ text: "x", links: [], bounds: R(10, 190, 300, 60) })), own);
+  assert.equal((await kit.lenses(at(undefined))).length, 3);
+});
+
 test("page: two tool windows, one in front of the other, and the focus in the first", async () => {
   const win = (id, title, root) => ({ id, title, root });
   const panel = (title, z, more = {}) => ({ id: title, title, z, shown: true, docked: false, ...more });

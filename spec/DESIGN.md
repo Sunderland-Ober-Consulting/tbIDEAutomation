@@ -1443,6 +1443,11 @@ ones marked **asks the launcher session** need that session's work and so the ow
     2027-01-01).** The controls of an array share one `Name`, so that `designer.select` and `designer.setProperty`
     could not tell them apart. The alternative, a member `index` beside `name`, would change the params of both.
     Protocol 1.13.
+58. **A CodeLens entry is an element of role `link` inside its editor** (`SPEC.md` section 4), beside decision 49.
+    **Taken (owner, 2027-01-01).** `REQUIREMENTS.md` has CodeLens as a real need, and no call gave the entries. An entry
+    is pressed as a link is, so `element.find` and `element.click` serve it with no new call. The alternative, a list in
+    `editor.widgets`, could give each entry's line as well, which no tool needs. Protocol 1.14. With it, `SPEC.md`
+    section 5.6 says what `z` of `layout.get` means: the panel with the higher one is in front.
 
 ## 14. Open questions, for the lead and for Wayne
 
