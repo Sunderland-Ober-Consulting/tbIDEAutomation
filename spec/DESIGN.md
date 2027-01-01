@@ -1468,6 +1468,12 @@ ones marked **asks the launcher session** need that session's work and so the ow
     `element.find` gives; the add-in's controls in `dialog.list`'s `fields`, whose five kinds have no row and no toggle;
     and a mark on what an add-in added, which an IDE cannot always tell. `tooltip` is a property and not a member of
     `Node`, since most elements have none, and so the library needs no change. Protocol 1.16.
+62. **A change of breakpoints is an edit to `wait.idle`'s `editor` condition** (`SPEC.md` section 6). **Taken (owner,
+    2027-01-01).** The twinBASIC IDE sends such a change from a timer, and a save that goes before it saves the breakpoints
+    as they were. A client that presses F9, waits for `editor` and saves is now safe, where the condition could hold before
+    the change was sent. So the condition is broken from the key on, not from the sending. `editor.changed` and
+    `editor.editAcknowledged` stay about the text and its versions. The alternative, to leave it out and have the client count
+    `language.pending`, needs a pause of a guessed length first. The protocol stays at 1.16.
 
 ## 14. Open questions, for the lead and for Wayne
 

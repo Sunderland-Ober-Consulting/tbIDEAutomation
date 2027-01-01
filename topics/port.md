@@ -105,7 +105,7 @@ tests that click them need a line each: `samples`, `vb6-import` and `references`
 Ctrl+S before its change is sent. They run two commands in one task of the page, so that the page's timer cannot fire between them. `LEFT` in
 `edits.mjs` names the line.
 
-**`wait.idle`'s `editor` does not wait for F9 in tblaunch**: a change that holds breakpoints alone is no edit to it (`wrapLanguage` of its `DebugHook.twin`), and SPEC.md section 6 does not say which it is. A save right after that wait
+**`wait.idle`'s `editor` does not wait for F9 in tblaunch**: up to 88.0 a change that holds breakpoints alone is no edit to it (`wrapLanguage` of its `DebugHook.twin`), where SPEC.md section 6 has it as one (DESIGN.md decision 62). A save right after that wait
 can overtake the change, and the breakpoint is back after a restart. So the port waits after F9 until `language.pending` counts no request but a held one, after a pause, since the page sends the change from a timer.
 
 Read from SPEC.md, and seen on no IDE:

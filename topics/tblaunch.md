@@ -22,6 +22,8 @@ The suite of 0.59.2 has no failure on it: 165 cases, 111 pass, 54 are skipped (t
 
 **What comes next there is the owner's to pick**: no contract is begun after 88 (2027-01-01). 88 also mended a greyed button, and the ticks of an add-in's menu entries and of Enabled Libraries.
 
+**What DESIGN.md decision 62 asks of it**: `wait.idle`'s `editor` does not hold from F9, `tbDebug_ToggleBreakpoint` or another change of breakpoints until the compiler has answered it, the time before the page's timer sends it included. 88.0 leaves such a change out (`contentChanges` is null). Its session has not been told.
+
 **What 0.59.1 mends for it** (found by its session, 2027-01-01): on the `language` channel the IDE sends a request's id as a number and the compiler answers with a string. `IaCompilerLink` matches the two from 0.59.1, so that
 `test.holdResponse` holds a language answer, and `compiler.response` has its request's id and `ms`. The suite's case of `expanded` calls a procedure of its own, where `MsgBox` was no name in the fixture.
 

@@ -1359,7 +1359,7 @@ IDE makes as its own, whatever else the IDE requests or opens.
 | `compiler` | the compiler is running (not `down`, not `safeMode`: either ends the wait at once with `idle: false` and `pending: ["compiler"]`, and `compiler.get` says which); no compile is in flight; the last `compile.ended` is at least 300 ms old; no restart is in progress |
 | `debugger` | not between a run, continue, step or break request and its stop or end; the call stack and variables are populated when paused |
 | `io` | no project load, save, import or export in progress; the file tree is complete |
-| `editor` | no reveal or decoration work from an open is pending; every edit has been acknowledged |
+| `editor` | no reveal or decoration work from an open is pending; every edit has been acknowledged. A breakpoint set or cleared is an edit here, though the text stays as it was: the condition does not hold from the key, command or request that made the change until the compiler has acknowledged it, the time before the change is sent included |
 | `licence` | the licence has been validated |
 | `unlocked` | no modal dialog, native call or progress box holds the UI |
 | `all` | every one of the above |
