@@ -41,7 +41,7 @@ landed on. `element.click` with `clickCount` n sends n presses. Its session was 
 - Planned for 85, with `editor.decorations`: `folded` is true of each line that a fold hides, not of the line that stands for them, and `excluded` is false of the `#If` line itself. No test here takes either otherwise.
 
 **What protocol 1.14 (0.56.0) asks of it**, with the editor's elements: each CodeLens entry that the editor draws, the IDE's own and an add-in's, as an element of role `link` inside the editor, its title
-as `text`, and an entry with no command as a `label`. Its `z` in `layout.get` is higher for the panel in front. Its session has not been told.
+as `text`, and an entry with no command as a `label`. Its `z` in `layout.get` is higher for the panel in front. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 
 **What protocol 1.13 (0.55.0) asks of it**, once it serves the designer: `IaControl.Locked` (the page's `lockedControls`), and `IaControl.Name` with the index of a control of an
 array, `Command2(0)`, which `SelectControls` and `SetProperty` are then given. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
