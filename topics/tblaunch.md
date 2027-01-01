@@ -41,7 +41,7 @@ landed on. `element.click` with `clickCount` n sends n presses. Its session was 
 - Planned for 85, with `editor.decorations`: `folded` is true of each line that a fold hides, not of the line that stands for them, and `excluded` is false of the `#If` line itself. No test here takes either otherwise.
 
 **What protocol 1.15 (0.57.0) asks of it**, where it applies `network`: `IaServer.Config.LetsThrough(url)` before it fails a request, and no `network.requested` for one that it lets through. That covers what an
-add-in and a page in a frame ask for, and each request of a redirect. Its session has not been told.
+add-in and a page in a frame ask for, and each request of a redirect. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 
 **What protocol 1.14 (0.56.0) asks of it**, with the editor's elements: each CodeLens entry that the editor draws, the IDE's own and an add-in's, as an element of role `link` inside the editor, its title
 as `text`, and an entry with no command as a `label`. Its `z` in `layout.get` is higher for the panel in front. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
