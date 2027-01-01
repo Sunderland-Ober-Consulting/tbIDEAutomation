@@ -8,12 +8,13 @@
 //
 // An edit is [what is there, what replaces it]. What is there is a text, or { from, until }: from the one text
 // up to the next of the other, which stays; or a RegExp, for every place it fits, at least one.
-// port/lane/help-edits.mjs has those of help.test.mjs, port/lane/menus-edits.mjs those of menus.test.mjs, port/lane/kit-edits.mjs those of the shared kits and of the tests that use them, and port/lane/page-edits.mjs
+// port/lane/help-edits.mjs has those of help.test.mjs, port/lane/menus-edits.mjs those of menus.test.mjs, port/lane/customising-edits.mjs those of customising.test.mjs, port/lane/kit-edits.mjs those of the shared kits and of the tests that use them, and port/lane/page-edits.mjs
 // those of the tests that read a few things from the page by themselves.
 //
 // In a test, `c.ask(method, params)` is a request's result, or a throw that names the error, and
 // `c.command(id)` runs an IDE command once it is enabled (port/protocol-lane.mjs).
 
+import { CUSTOMISING_EDITS } from "./customising-edits.mjs";
 import { HELP_EDITS, HELP_LEFT } from "./help-edits.mjs";
 import { KIT_EDITS, KIT_LEFT } from "./kit-edits.mjs";
 import { MENUS_EDITS } from "./menus-edits.mjs";
@@ -39,6 +40,7 @@ export const EDITS = {
   ...PAGE_EDITS,
   ...HELP_EDITS,
   ...MENUS_EDITS,
+  ...CUSTOMISING_EDITS,
 
   "test/ide/restart-file-order.test.mjs": [
     [`await c.evaluate("buildConfigSelector.value")`, `(await c.request("project.get", {})).result.target`],

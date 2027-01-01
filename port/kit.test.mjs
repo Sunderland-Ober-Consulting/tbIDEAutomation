@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
+import * as customising from "./lane/customising.mjs";
 import * as help from "./lane/help.mjs";
 import * as kit from "./lane/kit.mjs";
 import * as menus from "./lane/menus.mjs";
@@ -41,7 +42,7 @@ const native = (handle, picker) => ({ dialog: { handle, kind: "native", picker, 
 const R = (x, y, w, h) => ({ x, y, w, h });
 
 test("every request the kits make is one of the protocol's", () => {
-  const source = ["kit", "help", "menus"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const source = ["kit", "help", "menus", "customising"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const asked = [...source.matchAll(/\b(?:ask\(c, |act\(|c\.request\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(asked.length > 20);
   assert.deepEqual(asked.filter((m) => !methods.has(m)), []);
@@ -495,7 +496,7 @@ test("page: the page in a tool window's frame: its title, an element's middle, i
   // every method is one that SPEC.md's allow-list has
   const spec = readFileSync(new URL("../spec/SPEC.md", import.meta.url), "utf8");
   const list = spec.slice(spec.indexOf("  The methods allowed, one by one:"), spec.indexOf("  Everything else is `webRefused`"));
-  const source = ["kit", "help", "menus"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const source = ["kit", "help", "menus", "customising"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const used = [...source.matchAll(/(?:devtools\(c, origin, |onFrame\(c, f, |\btools\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(used.length > 12);
   assert.deepEqual(used.filter((m) => !list.includes(`\`${m}\``)), []);
@@ -1676,6 +1677,72 @@ test("menus: the names in a folder of the project, and whether a row is selected
   assert.equal(await menus.folder(c, "/P/None"), null);
   assert.equal(await menus.anySelected(c), false);
   assert.equal(await menus.anySelected(fake({ "explorer.get": { rows: [], selected: ["/P"] } })), true);
+});
+
+// ------------------------------------------------------------------ themes and the Manage dialogs (lane/customising.mjs)
+
+test("customising: the theme applied, and the shortcut groups that are the user's own", async () => {
+  const c = fake({
+    "theme.get": { name: "AtStart", group: "light", colours: { MenuBackColor: "#008000" } },
+    "keymap.get": { groups: [{ name: "Default", active: true, custom: false }, { name: "B", active: true, custom: true }, { name: "C", active: false, custom: true }] },
+  });
+  assert.deepEqual(await customising.themeState(c), { name: "AtStart", darkMode: false, menu: "rgb(0, 128, 0)" });
+  assert.deepEqual(await customising.keyGroups(c), { groups: ["B", "C"], active: ["B"] });
+});
+
+// Manage Keyboard Shortcuts as an IDE gives it. `press` is what Add New... does to its text boxes.
+function manageDialog(press, { focusOnClick = true } = {}) {
+  const box = (handle, value, focused = false) => ({ handle, role: "textBox", text: "", visible: true, focused, enabled: true, bounds: R(20 * handle, 50, 10, 10), properties: { value } });
+  const state = { boxes: [box(2, '{"a": 1}', true)] };
+  const part = (handle, text, enabled) => ({ handle, role: "button", text, visible: true, enabled, focused: false, bounds: R(0, 0, 9, 9), properties: {} });
+  const parts = [part(8, "Add New...", true), part(9, "Save Changes", false)];
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "Manage Keyboard Shortcuts", text: "", buttons: [{ caption: "Save Changes", enabled: true }], fields: [], bounds: null }] },
+    "element.tree": () => ({ nodes: [...state.boxes, ...parts], children: { 1: [...state.boxes, ...parts].map((n) => n.handle) } }),
+    "element.find": ({ selector }) => {
+      const nodes = parts.filter((n) => n.text === selector.text);
+      return nodes.length ? { nodes } : { code: "noSuchElement" };
+    },
+    "element.click": () => void press(state, box),
+    "input.pointer": ({ x }) => void (focusOnClick && state.boxes.forEach((b) => (b.focused = x === b.bounds.x + 5))),
+  });
+  return c;
+}
+
+test("customising: a greyed button is known by its element, and Add New... by the name box that comes, stays or takes the focus", async () => {
+  const comes = manageDialog((s, box) => void (s.boxes.length === 1 && s.boxes.push(box(3, ""))));
+  assert.equal(await customising.isGreyed(comes, "Save Changes"), true, "the dialog lists it as enabled");
+  assert.equal(await customising.addNew(comes), true);
+  assert.deepEqual(comes.asked.find(([m]) => m === "element.click"), ["element.click", { selector: { within: 1, text: "Add New..." } }]);
+  assert.equal(comes.asked.find(([m]) => m === "input.pointer")[1].x, 65);
+  // the box of a name that was refused is still there, with the focus
+  assert.equal(await customising.addNew(comes), true);
+  const pressed = comes.asked.filter(([m]) => m === "input.pointer").length;
+  assert.equal(pressed, 1, "a box that has the focus is left alone");
+  // the text of the groups is no name box, though it has the focus
+  assert.equal(await customising.addNew(manageDialog(() => {}), { timeout: 200 }), false);
+  assert.equal(await customising.addNew(manageDialog((s, box) => s.boxes.push(box(3, "")), { focusOnClick: false }), { timeout: 200 }), false);
+});
+
+test("customising: the longest time the IDE did not answer, one that timed out included, and an error that is no delay", async () => {
+  let beats = 0;
+  const stalls = fake();
+  const real = stalls.request;
+  stalls.request = async (...a) => {
+    if (++beats === 2) {
+      await new Promise((r) => setTimeout(r, 300));
+      return { error: { code: "timeout", message: "" } };
+    }
+    return real(...a);
+  };
+  const longest = customising.heartbeat(stalls);
+  await new Promise((r) => setTimeout(r, 500));
+  const ms = await longest();
+  assert.ok(ms >= 290 && ms < 2000, `${ms} ms`);
+  const after = beats;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(beats, after, "it has ended");
+  await assert.rejects(customising.heartbeat(fake({ "element.hitTest": { code: "unsupported", message: "no" } }))(), /element\.hitTest: unsupported/);
 });
 
 test("the size of the page that a lane test gives is the size of the IDE's window, asked for when it differs", async () => {

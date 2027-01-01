@@ -16,6 +16,7 @@ sections named here are `spec/SPEC.md`'s.
 | `lane/page-edits.mjs` | the edits of the tests that read a few things from the page by themselves, and of `test/addin/hover.mjs`, which four tests share. What stands for them is in `lane/kit.mjs` too |
 | `lane/help-edits.mjs`, `lane/help.mjs` | the edits of `addin:help`, and what stands for its page code, imported as `port:help.mjs`. It reads colours from a capture with the suite's PNG reader, `test/conformance/lib/png.mjs`, which has to go with the port |
 | `lane/menus-edits.mjs`, `lane/menus.mjs` | the edits of `addin:menus`, and what stands for its page code, imported as `port:menus.mjs`: the open menus, the bar, and the theme's colours as a tool window draws them |
+| `lane/customising-edits.mjs`, `lane/customising.mjs` | the edits of `ide:customising`, and what stands for its page code, imported as `port:customising.mjs`: the theme applied, the Manage Keyboard Shortcuts and Manage Panel Layouts dialogs, and how long the IDE stood still |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
@@ -47,7 +48,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067, with tblaunch 85.0 too |
 | `ide:packages`, `ide:hover-values`, `addin:keys`, `addin:integration-toggle` | whole, on tblaunch 85.0, 32-bit, and BETA 1067; and the P16 cases of `addin:widgets` (`lane/page-edits.mjs`) |
-| lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-two that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -182,12 +183,13 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Thirty-two tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `lane/help-edits.mjs` and `addin:menus`' in `lane/menus-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle` and the P16 cases of `addin:widgets`:
+Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `lane/help-edits.mjs`, `addin:menus`' in `lane/menus-edits.mjs` and `ide:customising`'s in `lane/customising-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle` and the P16 cases of `addin:widgets`:
 
 | Test | Needs of an IDE |
 |---|---|
 | `ide:debugging` | `editor.*` with `editor.replace`, `editor.decorations` and `editor.widgets`, `debugger.get`, `debugger.variables`, `debugger.errorPanel.press`, `console.execute`, `layout.get`, `element.*` with the rows of the VARIABLES panel and the box that edits a value there, `input.*`, `shell.requested` |
 | `ide:forms` | `designer.get` with `locked` (1.13), `designer.properties`, `designer.toolbox`, `editor.open` of a designer's file, `editor.tabs` with a tab's `closeBounds`, `project.readFile`, `project.files`, `explorer.*`, `menu.*`, `input.*`, `dialog.*`, `layout.get`, `notification.list`, `element.*` with the zoom box, the boxes of PROPERTIES, the rows of HISTORY and the tooltips |
+| `ide:customising` | `theme.get` with `colours`, and custom themes read from the APPDATA of its environment; `menu.items` with `checked`, `menu.close`, the commands `tbThemes_ShowList`, `tbKeyboardShortcuts_ShowManageKeyboardShortcuts` and `tbPanels_ShowManagePanelLayouts`; `dialog.list`, `dialog.answer`, `dialog.opened` for the page's alerts, `notification.shown`, `ide.internalError`, `element.*` in a dialog with a button's `enabled`, `element.hitTest`, `input.*`, `keymap.get`, `layout.get` with `saved` |
 | `ide:drag-drop-option` | `editor.open`, `element.tree` with the EDITOR panel's header, `input.pointer`, `menu.items` with `checked`, `menu.close`, `options.get` |
 | `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
@@ -283,7 +285,10 @@ Thirty-two tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`;
 - `menu.bar` and `menu.items` leave out what an add-in has hidden, or give it no `bounds`, and a separator counts as drawn, with `bounds` or without;
 - an add-in's entry with `Checked = True` has `checked: true`. By tblaunch's `plan/PLAN-menus.md` (fact 6), 83.0 does not tell an add-in's tick from another picture, so `addin:menus`' case on an entry's looks fails there until it does;
-- an open menu is an element of role `menu`, whose `bounds` begin where the menu does.
+- an open menu is an element of role `menu`, whose `bounds` begin where the menu does;
+- `theme.get` gives `MenuBackColor` by that name, and for a custom theme the `group` of the base that is applied, also where the theme list says `(undefined)`;
+- `keymap.get` has no `custom` group in an IDE whose registry tree starts empty, and a group added in the dialog is `active` once saved;
+- a custom theme chosen again is applied with the text that Reload from disk last read.
 
 **`hover.mjs`**, which `integration`, `widgets` and `help` share, is edited whole: a link in a hover, or in an add-in's widget, is an element of role `link` (1.10).
 
@@ -322,6 +327,12 @@ that do not fit stand. The status of a page is asked from the test, a link of th
 - the bounds of a tool window's panel include its header, and those of its `root` do not;
 - `window.get`'s `bounds` begin where the client area does, and every display has one scale;
 - in the offline lane the network is `on`, since the port of the add-in's server is not known before it starts.
+
+**In `ide:customising`**, whole, no case fails by design:
+
+- the page's count of the themes it expects and has loaded went, and so did the text it holds of each. That Reload from disk has read a file it does not apply is seen at the end, when the theme is chosen again and has the edit;
+- the page's heartbeat is `heartbeat` of `lane/customising.mjs`: `element.hitTest`, which the UI has to answer, over and over, and the longest time one took;
+- whether Save Changes is greyed is read from its element. By tblaunch's `BoxHook.twin`, 85.0 gives each button of the box on top as `enabled` in `dialog.list`, greyed or not.
 
 **In `addin:menus`**, whole, no case fails by design. What went with the page's own state:
 
