@@ -8,12 +8,13 @@
 //
 // An edit is [what is there, what replaces it]. What is there is a text, or { from, until }: from the one text
 // up to the next of the other, which stays; or a RegExp, for every place it fits, at least one.
-// port/lane/kit-edits.mjs has those of the shared kits and of the tests that use them, and port/lane/page-edits.mjs
+// port/lane/help-edits.mjs has those of help.test.mjs, port/lane/kit-edits.mjs those of the shared kits and of the tests that use them, and port/lane/page-edits.mjs
 // those of the tests that read a few things from the page by themselves.
 //
 // In a test, `c.ask(method, params)` is a request's result, or a throw that names the error, and
 // `c.command(id)` runs an IDE command once it is enabled (port/protocol-lane.mjs).
 
+import { HELP_EDITS, HELP_LEFT } from "./help-edits.mjs";
 import { KIT_EDITS, KIT_LEFT } from "./kit-edits.mjs";
 import { PAGE_EDITS } from "./page-edits.mjs";
 
@@ -35,6 +36,7 @@ const ENTER = [
 export const EDITS = {
   ...KIT_EDITS,
   ...PAGE_EDITS,
+  ...HELP_EDITS,
 
   "test/ide/restart-file-order.test.mjs": [
     [`await c.evaluate("buildConfigSelector.value")`, `(await c.request("project.get", {})).result.target`],
@@ -328,6 +330,7 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
+  ...HELP_LEFT,
   "test/addin/panes.test.mjs": [
     // variables that the add-in's inline handlers set in the IDE's own page, and an element's onclick there
     '    assert.equal(await waitFor(c, (c) => c.evaluate("window.__p4error")), "object");',
@@ -347,6 +350,9 @@ export const LEFT = {
     "    await c.evaluate(`(() => {",
   ],
 };
+
+/** A test's own connections to a window that an add-in opened by itself, outside the IDE: no lines for the IDE's page. */
+export const OWN_WINDOW = { "test/addin/help.test.mjs": /\b(?:win|docs|conn)\.evaluate\(/g };
 
 /** Whether `rel`, a path from the documentation's root, is a file the edits and the rules are for. */
 export const isLaneFile = (rel) => /^test\/(?:ide|addin)\/[^/]+\.mjs$/.test(rel);

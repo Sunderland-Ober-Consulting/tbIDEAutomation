@@ -25,7 +25,7 @@ const centre = ({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2 });
 const holds = (r, p) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
 // The answer of `work`, or `otherwise` when the IDE answers one of these codes.
-async function unless(codes, otherwise, work) {
+export async function unless(codes, otherwise, work) {
   try {
     return await work();
   } catch (e) {
@@ -190,7 +190,7 @@ async function rootOfDialog(c, d) {
   const near = (n) => ["x", "y", "w", "h"].every((k) => Math.abs(n.bounds[k] - d.bounds[k]) <= 1);
   return found.findLast((n) => n.visible && near(n))?.handle ?? d.handle;
 }
-const topRoot = async (c) => rootOfDialog(c, await topDialog(c));
+export const topRoot = async (c) => rootOfDialog(c, await topDialog(c));
 
 /** Click the element of the dialog on top that shows `text`. */
 export async function clickInDialog(c, text) {
@@ -717,7 +717,7 @@ export async function toolAt(c, name) {
 // ------------------------------------------------------------------ the New / Open Project dialog
 
 // The elements under `root`, in tree order.
-async function elementsOf(c, root) {
+export async function elementsOf(c, root) {
   const { nodes, children } = await ask(c, "element.tree", { root });
   const byHandle = new Map(nodes.map((n) => [n.handle, n]));
   const walk = (h) => [...(byHandle.has(h) ? [byHandle.get(h)] : []), ...(children[h] ?? []).flatMap(walk)];
@@ -1725,7 +1725,7 @@ export async function setAiModels(c, models, { timeout = 15000 } = {}) {
 const layoutOf = (c) => ask(c, "layout.get");
 const windowOf = async (c, id) => (await ask(c, "toolWindow.list")).windows.find((w) => w.id === id) ?? null;
 // The panel a tool window is in, which layout.get names by an id of its own: the one with the window's title.
-async function panelOf(c, id) {
+export async function panelOf(c, id) {
   const w = await windowOf(c, id);
   if (!w) throw new Error(`there is no tool window ${id}`);
   const found = (await layoutOf(c)).panels.filter((p) => p.title.trim() === w.title.trim());
@@ -1811,8 +1811,10 @@ export const frameOf = async (c, origin) => (await ask(c, "web.frames")).frames.
 async function devtools(c, origin, method, params = {}) {
   const frame = await frameOf(c, origin);
   if (!frame) throw new Error(`no frame on ${origin}`);
-  return (await ask(c, "web.devtools", { frame: frame.id, method, params })).result;
+  return onFrame(c, frame, method, params);
 }
+/** A method of the browser of a frame that web.frames gave. */
+export const onFrame = async (c, frame, method, params = {}) => (await ask(c, "web.devtools", { frame: frame.id, method, params })).result;
 // The browser's node for the first element in the frame that `css` matches.
 async function frameNode(c, origin, css) {
   await devtools(c, origin, "DOM.enable");

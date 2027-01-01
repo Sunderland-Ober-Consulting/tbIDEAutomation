@@ -7,11 +7,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
+import * as help from "./lane/help.mjs";
 import * as kit from "./lane/kit.mjs";
 import { nextIde, takeNext } from "./lane/next.mjs";
 import { ideArgs } from "./protocol-build.mjs";
-import { makeTemp, readCrash, removeTemp, waitForCompile } from "./protocol-lane.mjs";
+import { connection, makeTemp, readCrash, removeTemp, waitForCompile } from "./protocol-lane.mjs";
 
 // A connection whose answers are `byMethod`'s, a value or a function of the params; one with `code` is an error.
 // `asked` has each request, and `raise` gives the client an event.
@@ -38,7 +40,7 @@ const native = (handle, picker) => ({ dialog: { handle, kind: "native", picker, 
 const R = (x, y, w, h) => ({ x, y, w, h });
 
 test("every request the kits make is one of the protocol's", () => {
-  const source = readFileSync(new URL("./lane/kit.mjs", import.meta.url), "utf8");
+  const source = ["kit", "help"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const asked = [...source.matchAll(/\b(?:ask\(c, |act\(|c\.request\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(asked.length > 20);
   assert.deepEqual(asked.filter((m) => !methods.has(m)), []);
@@ -492,9 +494,9 @@ test("page: the page in a tool window's frame: its title, an element's middle, i
   // every method is one that SPEC.md's allow-list has
   const spec = readFileSync(new URL("../spec/SPEC.md", import.meta.url), "utf8");
   const list = spec.slice(spec.indexOf("  The methods allowed, one by one:"), spec.indexOf("  Everything else is `webRefused`"));
-  const source = readFileSync(new URL("./lane/kit.mjs", import.meta.url), "utf8");
-  const used = [...source.matchAll(/devtools\(c, origin, "([^"]+)"/g)].map((m) => m[1]);
-  assert.ok(used.length > 5);
+  const source = ["kit", "help"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const used = [...source.matchAll(/(?:devtools\(c, origin, |onFrame\(c, f, |\btools\()"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(used.length > 12);
   assert.deepEqual(used.filter((m) => !list.includes(`\`${m}\``)), []);
 });
 
@@ -1419,4 +1421,193 @@ test("the HISTORY panel's rows, and the TOOLBOX's tiles when it is docked or flo
   assert.deepEqual(await kit.toolboxTiles(at(true)), pointer);
   assert.deepEqual(await kit.toolboxTiles(at(false)), []);
   assert.deepEqual(await kit.toolboxTiles(at(false), { floating: true }), pointer);
+});
+
+// ------------------------------------------------------------------ the help add-in's pane (lane/help.mjs)
+
+const HELP = "tbDocsHelpPane";
+// A capture's PNG of a place, each pixel as `colourOf(x, y)` gives it, [r, g, b].
+function pngOf({ x, y, w, h }, colourOf) {
+  const chunk = (type, body) => {
+    const b = Buffer.alloc(12 + body.length);
+    b.writeUInt32BE(body.length, 0);
+    b.write(type, 4, "latin1");
+    body.copy(b, 8);
+    b.writeUInt32BE(crc32(b.subarray(4, 8 + body.length)), 8 + body.length);
+    return b;
+  };
+  const head = Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0]);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  const rows = Array.from({ length: h }, (_, j) => [0, ...Array.from({ length: w }, (_, i) => [...colourOf(x + i, y + j), 255]).flat()]).flat();
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(Buffer.from(rows))), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+// The pane as an IDE gives it: at 100,100, 480 by 640, under a header of 20. `o` changes an element by its id.
+function helpPane(o = {}, more = {}) {
+  const part = (handle, id, role, bounds, rest = {}) => ({
+    handle, id: id && `${HELP}/${id}`, role, name: "", text: "", visible: true, enabled: true, focused: false, states: [], properties: {}, bounds, ...rest, ...o[id],
+  });
+  const shut = { visible: false };
+  const nodes = [
+    part(1, "", "toolWindow", R(100, 120, 480, 620)),
+    part(2, "helpWrap", "panel", R(100, 120, 480, 620)),
+    part(3, "helpBar", "panel", R(100, 120, 480, 36)),
+    part(4, "helpSearch", "textBox", R(106, 126, 200, 24), { properties: { value: "msgbo" } }),
+    part(5, "helpBrowser", "button", R(312, 126, 100, 24)),
+    part(6, "helpDetach", "button", R(418, 126, 60, 24), { text: "Detach" }),
+    part(7, "helpSettingsWrap", "panel", R(484, 126, 28, 24)),
+    part(8, "helpSettings", "button", R(484, 126, 28, 24), { name: "Settings" }),
+    part(9, "helpSettingsPanel", "panel", R(352, 154, 160, 80), shut),
+    part(10, "helpHoverLabel", "panel", R(362, 162, 100, 20), shut),
+    part(11, "helpHover", "checkBox", R(362, 164, 14, 14), { ...shut, properties: { checked: false } }),
+    part(12, "helpHoverText", "label", R(380, 162, 80, 20), { ...shut, text: "Hover help" }),
+    part(13, "helpSettingsShade", "panel", R(100, 120, 480, 620), shut),
+    part(14, "helpResults", "list", R(100, 156, 480, 44)),
+    part(15, "helpSummary", "panel", R(100, 200, 480, 540), shut),
+    part(16, "helpPage", "webContent", R(100, 200, 480, 540)),
+    { ...part(17, "", "label", R(110, 210, 400, 20), { ...shut, text: "Sub Beep ( )" }), id: "x" },
+    { ...part(18, "", "label", R(110, 240, 400, 20), { ...shut, text: "No description." }), id: "y" },
+    { ...part(19, "", "label", R(110, 270, 400, 20), { ...shut, text: "Declared in Host.Cases" }), id: "z" },
+  ];
+  const children = { 1: [2], 2: [3, 13, 14, 15, 16], 3: [4, 5, 6, 7], 7: [8, 9], 9: [10], 10: [11, 12], 15: [17, 18, 19] };
+  return fake({
+    "element.find": ({ selector: { id } }) => {
+      const n = nodes.find((x) => x.id === id);
+      return n ? { nodes: [n] } : { code: "noSuchElement" };
+    },
+    "element.describe": ({ handle }) => ({ node: nodes.find((n) => n.handle === handle) }),
+    "element.tree": { nodes, children },
+    "toolWindow.list": { windows: [{ id: HELP, title: "TWINBASIC HELP", root: 1, visible: true }] },
+    "layout.get": { panels: [{ id: "p1", title: "TWINBASIC HELP", shown: true, docked: false, bounds: R(100, 100, 480, 640) }] },
+    "window.get": { clientSize: { w: 1600, h: 1000 } },
+    ...more,
+  });
+}
+
+test("help: the pane's search box, results, focus and boxes, and where it floats", async () => {
+  const items = [22, 22].map((h, i) => ({ text: `r${i}`, bounds: R(100, 156 + 22 * i, 480, h) }));
+  const list = (total) => ({ "element.items": { items, total } });
+  const c = helpPane({ helpDetach: { text: "Detach", focused: true } }, list(2));
+  assert.equal(await help.searchValue(c), "msgbo");
+  assert.equal(await help.focusedId(c), "helpDetach");
+  assert.equal(await help.focusedId(helpPane()), null);
+  assert.equal(await help.isTicked(c, "helpHover"), false);
+  assert.equal(await help.isTicked(c, "helpNone"), null);
+  assert.equal(await help.labelOf(c, "helpHover"), "Hover help");
+  assert.deepEqual(await help.resultsBox(c), { height: 44, row: 22, pane: 620, scrollbar: false });
+  assert.equal((await help.resultsBox(helpPane({}, list(100)))).scrollbar, true);
+  assert.equal(await help.resultsBox(helpPane({ helpResults: { visible: false } })), null);
+  assert.deepEqual(await help.floatingBox(c), { left: 100, top: 100, width: 480, height: 640, page: [1600, 1000] });
+  await help.paneAside(c);
+  assert.deepEqual(c.asked.at(-1), ["layout.float", { panel: "p1", rect: { x: 1116, y: 100, w: 480, h: 640 } }]);
+  assert.deepEqual(await help.settings(c), { panel: false, shade: false });
+});
+
+test("help: a summary in place of the page, and the page", async () => {
+  assert.equal(await help.summary(helpPane()), null);
+  assert.deepEqual(await help.pageState(helpPane()), { summary: false, frame: true, browserDisabled: false });
+  const c = helpPane({ helpSummary: { visible: true }, helpPage: { visible: false }, helpBrowser: { enabled: false } });
+  assert.deepEqual(await help.summary(c), { declaration: "Sub Beep ( )", description: "No description.", where: "Declared in Host.Cases", frameHidden: true, browserDisabled: true });
+});
+
+test("help: a colour is read from the pixels, and the line under the list from two of them", async () => {
+  assert.deepEqual(["#FFF", "#1e1e1e", "rgb(1, 2, 3)", "", undefined].map(help.plainColour), ["rgb(255, 255, 255)", "rgb(30, 30, 30)", "rgb(1, 2, 3)", "", ""]);
+  const text = { "capture.text": { runs: [{ text: "Detach", colour: "#c8c8c8", bounds: R(0, 0, 1, 1), font: {} }] } };
+  const shot = (colourOf) => ({ ...text, "capture.raster": ({ target }) => ({ png: pngOf(target.rect, colourOf) }) });
+  const LINE = [98, 98, 98]; // 0.4 * 200 + 0.6 * 30
+  const lined = shot((_, y) => (y === 200 || y === 201 ? LINE : [30, 30, 30]));
+  const plain = shot(() => [30, 30, 30]);
+  const got = await help.separator(helpPane({}, lined));
+  assert.deepEqual([got.listShown, got.want, got.line], [true, "rgb(98, 98, 98)", ["rgb(98, 98, 98)", "rgb(98, 98, 98)"]]);
+  assert.equal(help.separatorFault(got), "");
+  assert.match(help.separatorFault(await help.separator(helpPane({}, plain))), /^under the list is rgb\(30/);
+  const hidden = { helpResults: { visible: false } };
+  assert.equal(help.separatorFault(await help.separator(helpPane(hidden, plain))), "");
+  assert.equal(help.separatorFault(await help.separator(helpPane(hidden, lined))), "the line shows without the list");
+  const colours = { ...plain, "theme.get": { group: "dark", colours: { GeneralPanelBackColor: "#1E1E1E" } } };
+  assert.deepEqual(await help.paneColours(helpPane({}, colours)), { theme: "rgb(30, 30, 30)", pane: "rgb(30, 30, 30)" });
+});
+
+test("help: the header, the bar and the settings panel, by their places and their pixels", async () => {
+  const runs = [{ text: "TWINBASIC HELP", colour: "#c8c8c8", bounds: R(124, 103, 90, 14), font: { size: 13, weight: 400 } }];
+  // a border of the Detach button, the gear and the panel, and the gear's drawing
+  const at = (x, y) => (x === 418 || x === 484 || x === 352 ? [60, 60, 60] : x === 498 && y > 130 && y < 145 ? [200, 200, 200] : y < 120 ? [40, 40, 90] : [30, 30, 30]);
+  const open = Object.fromEntries(["helpSettingsPanel", "helpHoverLabel", "helpHover", "helpHoverText", "helpSettingsShade"].map((id) => [id, { visible: true }]));
+  const over = {
+    "capture.raster": ({ target }) => ({ png: pngOf(target.rect, at) }),
+    "capture.text": { runs },
+    "element.hitTest": ({ y }) => (y < 234 ? { node: { handle: 12, id: "" }, path: [10, 9, 7] } : { node: { handle: 13, id: `${HELP}/helpSettingsShade` }, path: [2, 1] }),
+  };
+  const c = helpPane(open, over);
+  assert.deepEqual(await help.paneHeader(c), { height: 20, look: { backgroundColor: "rgb(40, 40, 90)", color: "rgb(200, 200, 200)", fontSize: "13px", fontWeight: "400" } });
+  assert.deepEqual(await help.bar(c), { order: ["helpSearch", "helpBrowser", "helpDetach", "helpSettingsWrap"], name: "Settings", drawn: true, sameHeight: true, sameBorder: true });
+  const { want, got } = await help.settingsLook(c);
+  assert.deepEqual(got, want);
+  assert.notEqual(got.border, got.background);
+  assert.deepEqual(await help.settingsPlace(c), { gear: [484, 126, 512, 150], panel: [352, 154, 512, 234], wrap: [100, 120, 580, 740], row: true, panelHit: "panel", pageHit: "helpSettingsShade" });
+  assert.equal(await help.onShade(c, 300, 400), true);
+  assert.equal(await help.onShade(c, 400, 200), false);
+});
+
+test("help: the page in the frame, its document, its theme, its chrome and a click on its link", async () => {
+  const nodeIds = { html: 2, body: 3, "footer[role=contentinfo]": 4, ".breadcrumb-nav": 5, ".side-bar": 6, a: 7 };
+  const style = { 3: { "background-color": "rgb(39, 38, 43)" }, 4: { display: "block" }, 5: { display: "block" }, 6: { display: "none" } };
+  const browser = {
+    "DOM.getDocument": () => ({ root: { nodeId: 1, backendNodeId: 77, documentURL: "http://localhost:5/tB/Print/?theme=dark&pane=1#print" } }),
+    "DOM.querySelector": ({ selector }) => ({ nodeId: nodeIds[selector] ?? 0 }),
+    "DOM.getAttributes": () => ({ attributes: ["lang", "data-pane", "data-theme", "dark", "data-pane", ""] }),
+    "CSS.getComputedStyleForNode": ({ nodeId }) => ({ computedStyle: Object.entries(style[nodeId]).map(([name, value]) => ({ name, value })) }),
+    "DOM.getBoxModel": () => ({ model: { border: [10, 20, 30, 20, 30, 40, 10, 40] } }),
+  };
+  const web = (url) => ({
+    "web.frames": { frames: [{ id: "other", host: 99, url: "http://x/" }, { id: "f", host: 16, url, bounds: R(100, 200, 480, 540) }] },
+    "web.devtools": ({ frame, method, params }) => (assert.equal(frame, "f"), { result: browser[method]?.(params) ?? {} }),
+  });
+  const c = helpPane({}, web("http://localhost:5/tB/Print"));
+  const url = "http://localhost:5/tB/Print/?theme=dark&pane=1#print";
+  assert.deepEqual(await help.framePage(c), { url, document: 77, ready: true });
+  assert.equal(await help.frameUrl(helpPane({}, web("about:blank"))), null);
+  assert.equal(await help.frameUrl(helpPane({}, { ...web(url), "web.devtools": { code: "refused" } })), null);
+  assert.equal(help.samePage(url, url.replace("Print/?", "Print?")), true);
+  assert.equal(help.samePage(url, url.replace("#print", "")), false);
+  assert.deepEqual(await help.docsState(c, "light"), { url: "/tB/Print/?theme=dark&pane=1", ready: true, theme: "dark", pane: true, background: "dark", prefers: "light" });
+  assert.deepEqual(await help.chrome(c), { sidebar: "none", header: "missing", breadcrumbs: "block", footer: "block" });
+  await help.clickInFrame(c, "a");
+  assert.deepEqual([c.asked.at(-1)[1].x, c.asked.at(-1)[1].y], [120, 230]);
+  await assert.rejects(help.clickInFrame(c, "b"), /has no b/);
+  await help.preferScheme(c, "light");
+  assert.deepEqual(c.asked.at(-1)[1].params, { features: [{ name: "prefers-color-scheme", value: "light" }] });
+});
+
+test("help: the add-in's box in Manage Panel Layouts, a number given there, a layout's X and its text", async () => {
+  const node = (handle, role, text, x, y, more = {}) => ({ handle, id: `n${handle}`, role, text, name: text, visible: true, bounds: R(x, y, 40, 20), states: [], properties: {}, ...more });
+  const nodes = [
+    node(1, "dialog", "", 0, 0),
+    node(2, "label", "Apart", 10, 40), node(3, "button", "", 90, 40), node(4, "label", "Together", 10, 70), node(5, "button", "", 90, 70), node(6, "button", "", 300, 70),
+    node(7, "label", "Left", 400, 10), node(8, "textBox", "", 450, 10, { properties: { value: "1" } }),
+    node(9, "label", "With the Help Add-In", 400, 100),
+    node(10, "button", "In this panel", 400, 130), node(11, "button", "In its own window", 450, 130, { states: ["pressed"] }),
+    ...["Left", "Top", "Width", "Height"].flatMap((w, i) => [node(20 + 2 * i, "label", w, 400, 160 + 30 * i), node(21 + 2 * i, "textBox", "", 450, 160 + 30 * i, { properties: { value: String(10 * i - 5) } })]),
+    node(40, "textBox", "", 0, 0, { visible: false, properties: { value: '{"floating": []}' } }),
+  ];
+  const dialog = (list) => fake({ "dialog.list": { dialogs: [{ handle: 1, kind: "other", title: "Manage Panel Layouts", text: "", buttons: [], fields: [] }] }, "element.tree": { nodes: list, children: { 1: list.slice(1).map((n) => n.handle) } } });
+  const c = dialog(nodes);
+  assert.deepEqual(await help.layoutBox(c), { pressed: ["In its own window"], place: [-5, 5, 15, 25] });
+  assert.equal(await help.layoutBox(dialog(nodes.slice(0, 8))), null);
+  assert.deepEqual(await help.layoutText(c), { floating: [] });
+  c.asked.length = 0;
+  await help.setPlace(c, "Top", 35);
+  assert.deepEqual(c.asked.find(([m]) => m === "element.click")[1], { handle: 23 });
+  c.asked.length = 0;
+  await help.deleteLayout(c, "Together");
+  assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 5 }]);
+  await assert.rejects(help.deleteLayout(c, "None"), /has no X/);
+});
+
+test("the size of the page that a lane test gives is the size of the IDE's window, asked for when it differs", async () => {
+  const sent = [];
+  const c = connection({ size: { w: 1600, h: 1000 }, caps: new Set(["window.setClientSize"]), c: { request: async (method, params) => (sent.push([method, params.w, params.h]), { result: {} }) } });
+  for (const [width, height] of [[1600, 1000], [1600, 480], [1600, 480], [1600, 1000]]) await c.send("Emulation.setDeviceMetricsOverride", { width, height });
+  assert.deepEqual(sent, [["window.setClientSize", 1600, 480], ["window.setClientSize", 1600, 1000]]);
+  await assert.rejects(c.send("Emulation.setScrollbarsHidden", {}), /not ported to the protocol/);
 });

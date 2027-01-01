@@ -95,7 +95,7 @@ export async function launchIde({ exe, project, slot = null, show, keep, userSet
     });
   }
   // `port` is what the lane hands to attachIde.
-  return Object.assign(ide, { temp, addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });
+  return Object.assign(ide, { size: configure.window?.clientSize ?? { w: PAGE.width, h: PAGE.height }, temp, addins, port: ide, slot: slot?.slot ?? null, desktop: slot?.desktop ?? null });
 }
 
 /** The connection of a lane test to the IDE `ide`. */
@@ -109,7 +109,13 @@ export function connection(ide) {
     ask: (method, params) => ask(c, method, params),
     command: (id) => command(c, id),
     async send(method, params) {
-      if (method === "Emulation.setDeviceMetricsOverride" && params.width === PAGE.width && params.height === PAGE.height) return {};
+      if (method === "Emulation.setDeviceMetricsOverride") {
+        // fixPageSize: the size of the page is the window's client area
+        const { width: w, height: h } = params;
+        if (w !== ide.size.w || h !== ide.size.h) await ask(c, "window.setClientSize", { w, h });
+        ide.size = { w, h };
+        return {};
+      }
       if (method === "Input.dispatchMouseEvent") return mouseEvent(c, params);
       throw new Error(`not ported to the protocol: ${method} ${JSON.stringify(params)}`);
     },

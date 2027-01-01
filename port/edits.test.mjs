@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
-import { EDITS, LEFT, isLaneFile, ported } from "./lane/edits.mjs";
+import { EDITS, LEFT, OWN_WINDOW, isLaneFile, ported } from "./lane/edits.mjs";
 
 const read = (rel) => readFileSync(path.join(process.env.TB_DOCS, rel), "utf8");
 const files = ["test/ide", "test/addin"].flatMap((d) => readdirSync(path.join(process.env.TB_DOCS, d)).map((f) => `${d}/${f}`)).filter(isLaneFile);
@@ -23,7 +23,8 @@ for (const rel of Object.keys(EDITS)) {
     assert.ok(files.includes(rel), "the documentation has no such test");
     const source = ported(rel, read(rel));
     parses(rel, source);
-    const left = source.split("\n").filter((l) => !/^\s*\/\//.test(l) && /\.evaluate\(|\bev\(|\w+_JS\b/.test(l));
+    const ide = OWN_WINDOW[rel] ? source.replace(OWN_WINDOW[rel], "own(") : source;
+    const left = ide.split("\n").filter((l) => !/^\s*\/\//.test(l) && /\.evaluate\(|\bev\(|\w+_JS\b/.test(l));
     assert.deepEqual(left, LEFT[rel] ?? []);
     const asked = [...source.matchAll(/\bcc?\.(?:ask|request)\("([^"]+)"/g)].map((m) => m[1]);
     // a test whose page code all stays asks through the helpers alone
