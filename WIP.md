@@ -182,6 +182,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **The state `pressed` is a toggle button's that is on** (owner, 2027-01-01; `spec/DESIGN.md` decision 54), not a button held down. The protocol stays at 1.12.
 - **An IDE may refuse `editor.undoTo` a version that its undo does not reach** (owner, 2027-01-01; `spec/DESIGN.md` decision 55), but never
   one that a request has answered while the file stays open, unless an edit followed an undo past it. The protocol stays at 1.12.
+- **`designer.get` says which controls are `locked`, and a control of a control array is named with its index**, `Command2(0)` (owner, 2027-01-01;
+  `spec/DESIGN.md` decisions 56 and 57), in protocol 1.13.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -367,7 +369,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.12, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.13, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.

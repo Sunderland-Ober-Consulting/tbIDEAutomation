@@ -27,9 +27,9 @@ Module DesignerTests
         Request "designer.get"
         Assert.Strict.AreEqual "{""id"":1,""result"":{""kind"":""form"",""file"":""/Sources/Form1.tbform"",""controls"":[" & _
             "{""name"":""Command1"",""type"":""CommandButton"",""bounds"":{""x"":10,""y"":10,""w"":80,""h"":24}," & _
-            """properties"":{""Name"":""Command1"",""Caption"":""Go"",""Width"":80},""selected"":false}," & _
+            """properties"":{""Name"":""Command1"",""Caption"":""Go"",""Width"":80},""selected"":false,""locked"":false}," & _
             "{""name"":""Text1"",""type"":""TextBox"",""bounds"":{""x"":10,""y"":40,""w"":120,""h"":20}," & _
-            """properties"":{""Name"":""Text1"",""Text"":"""",""Width"":120,""Tag"":null},""selected"":false}]," & _
+            """properties"":{""Name"":""Text1"",""Text"":"""",""Width"":120,""Tag"":null},""selected"":false,""locked"":false}]," & _
             """zoom"":1.5,""grid"":true,""id"":""D1"",""version"":0}}", Kit.Sink.LastLine
         Kit.Server.Changed "designer.get"
         Request "designer.get", "{}", 2
@@ -118,6 +118,79 @@ Module DesignerTests
         Later 100
         Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
         Assert.Strict.IsFalse Kit.DesignerFake.ControlOf("cmdGo") Is Nothing
+    End Sub
+
+    [TestCase]
+    Public Sub Get_SaysWhichControlsAreLocked()
+        Kit.BeginDesigner
+        Kit.DesignerFake.ControlOf("Text1").Locked = True
+        Request "designer.get"
+        Assert.Strict.AreEqual "false", Kit.Field(Kit.Sink.LastLine, "result.controls.0.locked")
+        Assert.Strict.AreEqual "true", Kit.Field(Kit.Sink.LastLine, "result.controls.1.locked")
+    End Sub
+
+    ' Names Text1 as a control of an array is.
+    Private Function ArrayControl(ByVal name As String, ByVal index As Long) As IaControl
+        Dim c As IaControl = Kit.DesignerFake.ControlOf("Text1")
+        c.Name = name & "(" & index & ")"
+        c.Properties.SetMember "Name", IaJson.NewString(name)
+        c.Properties.SetMember "Index", IaJson.NewInt(index)
+        Return c
+    End Function
+
+    [TestCase]
+    Public Sub Select_TakesAControlOfAnArrayByItsIndexedName()
+        Kit.BeginDesigner
+        Dim c As IaControl = ArrayControl("Text", 2)
+        Request "designer.select", "{""names"":[""Text(2)""]}"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+        Assert.Strict.IsTrue c.Selected
+        Request "designer.select", "{""names"":[""Text""]}", 2
+        Assert.Strict.AreEqual "{""name"":""Text""}", Kit.Field(Kit.Sink.LastLine, "error.data")
+    End Sub
+
+    [TestCase]
+    Public Sub SetProperty_OfNameKeepsTheIndexAndOfIndexChangesTheName()
+        Kit.BeginDesigner
+        Kit.DesignerFake.DelayChanges = True
+        Dim c As IaControl = ArrayControl("Text", 2)
+        Dim n As Long = Kit.Sink.Count
+        Request "designer.setProperty", "{""control"":""Text(2)"",""name"":""Name"",""value"":""Box""}"
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        c.Name = "Box(2)"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
+
+        n = Kit.Sink.Count
+        Request "designer.setProperty", "{""control"":""Box(2)"",""name"":""Index"",""value"":5}", 2
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        c.Name = "Box(5)"
+        c.Properties.SetMember "Index", IaJson.NewInt(5)
+        Later 100
+        Assert.Strict.AreEqual "{""id"":2,""result"":{}}", Kit.Sink.LastLine
+        Request "designer.setProperty", "{""control"":""Box(5)"",""name"":""Index"",""value"":-1}", 3
+        c.Name = "Box"
+        c.Properties.SetMember "Index", IaJson.NewInt(-1)
+        Later 100
+        Assert.Strict.AreEqual "{""id"":3,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    ' A control renamed to another's name joins its array: until the IDE has done it, the other one alone has the name.
+    [TestCase]
+    Public Sub SetProperty_OfANameThatAnotherControlHasWaitsForTheRename()
+        Kit.BeginDesigner
+        Kit.DesignerFake.DelayChanges = True
+        Dim n As Long = Kit.Sink.Count
+        Request "designer.setProperty", "{""control"":""Command1"",""name"":""Name"",""value"":""Text1""}"
+        Later 200
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.DesignerFake.ControlOf("Text1").Name = "Text1(0)"
+        Kit.DesignerFake.ControlOf("Command1").Name = "Text1(1)"
+        Later 100
+        Assert.Strict.AreEqual "{""id"":1,""result"":{}}", Kit.Sink.LastLine
     End Sub
 
     [TestCase]

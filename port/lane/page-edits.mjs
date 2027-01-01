@@ -795,9 +795,7 @@ const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter
     ["c.evaluate(TOOLS_JS('.floatingPanel[id=\"TOOLBOX\"]'))", "port.toolboxTiles(c, { floating: true })"],
 
     // Lock Controls and the zoom box
-    // what the designer locks before the form is saved is in no answer of the protocol
-    ['    assert.deepEqual(await c.evaluate(`${G}.lockedControls`), ["Command1"]);\n    assert.equal((await tab(', '    assert.deepEqual(await c.evaluate("the locked controls of the designer"), ["Command1"]);\n    assert.equal((await tab('],
-    [/await c\.evaluate\(`\$\{G\}\.lockedControls`\)/g, "(await formState()).locked"],
+    [/c\.evaluate\(`\$\{G\}\.lockedControls`\)/g, "port.designerLocked(c)"],
     ['await c.evaluate("zoomSelect.focus()");', "await port.focusZoomBox(c);"],
     ['await c.evaluate("[...zoomSelect.options].map((o) => o.value)")', "(await port.zoomChoices(c)).map(String)"],
     [

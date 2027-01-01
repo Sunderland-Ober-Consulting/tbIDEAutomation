@@ -18,7 +18,7 @@ const fixtures = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 // The project's name, as its Settings give it.
 export const PROJECT_NAME = "ConformanceDemo";
 
-// The project with a form: Form1, with Command1 and Text1.
+// The project with a form: Form1, with Command1, Text1, which is locked, and the control array Command2.
 export const DESIGNER_PROJECT = "DesignerDemo";
 
 // The project that builds and runs. ConformanceDemo compiles, but the compiler cannot build it: it has

@@ -71,7 +71,9 @@
 			"alignToGrid": false,
 			"gridHeight": 10,
 			"gridWidth": 10,
-			"lockedControls": [],
+			"lockedControls": [
+				"Text1"
+			],
 			"multiColoredGrabbers": false,
 			"showGrid": true,
 			"showOutlines": false
@@ -149,6 +151,30 @@
 				"Index": -1,
 				"TabIndex": 1,
 				"Text": "Text1"
+			},
+			{
+				"_className": "CommandButton",
+				"_clsid": "{33AD4EF0-6699-11CF-B70C-00AA0060D393}",
+				"Name": "Command2",
+				"Left": 20,
+				"Top": 120,
+				"Width": 100,
+				"Height": 30,
+				"Index": 0,
+				"TabIndex": 2,
+				"Caption": "Command2"
+			},
+			{
+				"_className": "CommandButton",
+				"_clsid": "{33AD4EF0-6699-11CF-B70C-00AA0060D393}",
+				"Name": "Command2",
+				"Left": 20,
+				"Top": 160,
+				"Width": 100,
+				"Height": 30,
+				"Index": 1,
+				"TabIndex": 3,
+				"Caption": "Command2"
 			}
 		],
 		"_className": "Form",

@@ -6,7 +6,9 @@
 ' control's type is its _className, and its properties are its members but those whose names begin
 ' with an underscore. The Properties panel shows the first control selected, or the form, by
 ' category; the Toolbox has Pointer, CommandButton and TextBox in General. A selection or a
-' property set shows on the next Pump, and the server is told then; a property set is written into
+' property set shows on the next Pump, and the server is told then. A control of an array has its index
+' after its name. Which controls are locked is the file's own list at first, and then the designer's: the
+' command that locks leaves the file as it is; a property set is written into
 ' the file's text. A Width or Height below 0 is refused, and a Name another control has.
 
 [COMCreatable(False)]
@@ -21,6 +23,8 @@ Class StandinDesigner
     Private mControls As New Collection
     ' The names of the controls selected.
     Private mSelected As New Collection
+    ' The names of the controls locked.
+    Private mLocked As New Collection
     ' The changes to show on the next Pump: "select" and the names, or "set", the control, the
     ' property and the value.
     Private mPending As New Collection
@@ -33,8 +37,13 @@ Class StandinDesigner
             Set mSelected = New Collection
             Set mPending = New Collection
         End If
+        Dim opened As Boolean = Not f Is mFile
         Set mFile = f
         Read
+        If opened Then
+            ReadLocked
+            Read
+        End If
         Server.Changed "designer.get"
     End Sub
 
@@ -69,9 +78,46 @@ Class StandinDesigner
         Next
     End Sub
 
+    ' The controls that the form's file says are locked.
+    Private Sub ReadLocked()
+        Set mLocked = New Collection
+        If mForm Is Nothing Then Exit Sub
+        Dim o As IaValue = mForm.Member("__IDEOptions")
+        If o Is Nothing Then Exit Sub
+        Dim list As IaValue = o.Member("lockedControls")
+        If list Is Nothing Then Exit Sub
+        If list.Kind <> iaArray Then Exit Sub
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            If list.ItemAt(i).Kind = iaString Then mLocked.Add list.ItemAt(i).StrValue
+        Next
+    End Sub
+
+    ' The command tbFormDesigner_ToggleLockSelectedControls.
+    Public Sub ToggleLockSelected()
+        Dim c As IaControl
+        Dim locked As New Collection
+        For Each c In mControls
+            If c.Locked <> c.Selected Then locked.Add c.Name
+        Next
+        Set mLocked = locked
+        Read
+        Server.Changed "designer.get"
+    End Sub
+
+    ' A control's name, with its index when it is one of an array.
+    Private Function NameOf(ByVal entry As IaValue) As String
+        Dim n As String = TextOf(entry, "Name")
+        Dim v As IaValue = entry.Member("Index")
+        If v Is Nothing Then Return n
+        If v.Kind <> iaNumber Then Return n
+        If v.DblValue < 0 Then Return n
+        Return n & "(" & CLng(v.DblValue) & ")"
+    End Function
+
     Private Function NewControl(ByVal entry As IaValue) As IaControl
         Dim c As New IaControl
-        c.Name = TextOf(entry, "Name")
+        c.Name = NameOf(entry)
         c.ControlType = TextOf(entry, "_className")
         Dim p As IaValue = IaJson.NewObject()
         Dim i As Long
@@ -85,6 +131,9 @@ Class StandinDesigner
         Dim n As Variant
         For Each n In mSelected
             If n = c.Name Then c.Selected = True
+        Next
+        For Each n In mLocked
+            If n = c.Name Then c.Locked = True
         Next
         Return c
     End Function
@@ -234,19 +283,25 @@ Class StandinDesigner
         If list Is Nothing Then Exit Sub
         Dim i As Long
         For i = 0 To list.Count - 1
-            If TextOf(list.ItemAt(i), "Name") = controlName Then
+            If NameOf(list.ItemAt(i)) = controlName Then
                 list.ItemAt(i).SetMember propertyName, value
-                If propertyName = "Name" Then
-                    Dim names As New Collection
-                    Dim n As Variant
-                    For Each n In mSelected
-                        names.Add IIf(n = controlName, value.StrValue, n)
-                    Next
-                    Set mSelected = names
+                If propertyName = "Name" Or propertyName = "Index" Then
+                    Set mSelected = Replaced(mSelected, controlName, NameOf(list.ItemAt(i)))
+                    Set mLocked = Replaced(mLocked, controlName, NameOf(list.ItemAt(i)))
                 End If
                 Work.DesignerEdited mFile, IaJson.Serialize(mDocument)
                 Exit Sub
             End If
         Next
     End Sub
+
+    ' The names, with one of them changed.
+    Private Function Replaced(ByVal names As Collection, ByVal was As String, ByVal now As String) As Collection
+        Dim r As New Collection
+        Dim n As Variant
+        For Each n In names
+            If n = was Then r.Add now Else r.Add n
+        Next
+        Return r
+    End Function
 End Class

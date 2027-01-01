@@ -425,6 +425,7 @@ Class StandinDebugger
         r.Add NewCommand("tbDebug_BreakInto", "Break", "Ctrl+Break", Not mRun Is Nothing And Not mPaused)
         r.Add NewCommand("tbDebug_ToggleBreakpoint", "Toggle Breakpoint", "F9", Work.EditorState().Kind = "code")
         r.Add NewCommand("tbEditor_SelectAllMatches", "Select All Matches", "Alt+A", Work.EditorState().Kind = "code")
+        r.Add NewCommand("tbFormDesigner_ToggleLockSelectedControls", "Lock Controls", "", Len(Work.Designer.Kind()) > 0)
         Return r
     End Function
 
@@ -549,6 +550,8 @@ Class StandinDebugger
                 ' only a run at a Pause outlasts a Pump unpaused, and the stand-in does not break into it
             Case "tbEditor_SelectAllMatches"
                 Work.SelectAllMatches
+            Case "tbFormDesigner_ToggleLockSelectedControls"
+                Work.Designer.ToggleLockSelected
             Case "tbDebug_ToggleBreakpoint"
                 Dim es As IaEditorState = Work.EditorState()
                 If es.Kind <> "code" Then Exit Sub

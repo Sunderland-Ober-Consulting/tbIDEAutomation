@@ -1436,6 +1436,13 @@ ones marked **asks the launcher session** need that session's work and so the ow
     edit has followed an undo past it. To reach every version, an IDE whose editor joins edits into one undo step has to
     keep a copy of the text for each edit. A client goes back to a version it was given, so it does not need that. The
     protocol stays at 1.12.
+56. **`designer.get` says which controls are `locked`** (`SPEC.md` section 5.13). **Taken (owner, 2027-01-01).** Lock
+    Controls does not mark the form as changed, so the form's file does not show the lock, and the documentation's test
+    of that defect has to see it. Protocol 1.13.
+57. **A control of a control array is named with its index**, `Command2(0)` (`SPEC.md` section 5.13). **Taken (owner,
+    2027-01-01).** The controls of an array share one `Name`, so that `designer.select` and `designer.setProperty`
+    could not tell them apart. The alternative, a member `index` beside `name`, would change the params of both.
+    Protocol 1.13.
 
 ## 14. Open questions, for the lead and for Wayne
 

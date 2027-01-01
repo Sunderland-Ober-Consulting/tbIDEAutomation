@@ -184,7 +184,7 @@ Twenty-seven tests, with their edits in `lane/page-edits.mjs`, written and run o
 | Test | Needs of an IDE |
 |---|---|
 | `ide:debugging` | `editor.*` with `editor.replace`, `editor.decorations` and `editor.widgets`, `debugger.get`, `debugger.variables`, `debugger.errorPanel.press`, `console.execute`, `layout.get`, `element.*` with the rows of the VARIABLES panel and the box that edits a value there, `input.*`, `shell.requested` |
-| `ide:forms` | `designer.get`, `designer.properties`, `designer.toolbox`, `editor.open` of a designer's file, `editor.tabs` with a tab's `closeBounds`, `project.readFile`, `project.files`, `explorer.*`, `menu.*`, `input.*`, `dialog.*`, `layout.get`, `notification.list`, `element.*` with the zoom box, the boxes of PROPERTIES, the rows of HISTORY and the tooltips |
+| `ide:forms` | `designer.get` with `locked` (1.13), `designer.properties`, `designer.toolbox`, `editor.open` of a designer's file, `editor.tabs` with a tab's `closeBounds`, `project.readFile`, `project.files`, `explorer.*`, `menu.*`, `input.*`, `dialog.*`, `layout.get`, `notification.list`, `element.*` with the zoom box, the boxes of PROPERTIES, the rows of HISTORY and the tooltips |
 | `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:folding-before-breakpoint` | what `completion-before-edit` needs, and `editor.setCursor`, `input.key`, and `compiler.tap` with `compiler.tapDetail` |
@@ -256,7 +256,6 @@ Twenty-seven tests, with their edits in `lane/page-edits.mjs`, written and run o
 - `console.execute` at a pause adds the line entered to the console first, as `? s`, and then what it prints;
 - `shell.requested`'s `command` is the whole command line that the page gives its `root.Shell`, unencoded (`cmd.exe /c start "link" "https://..."`);
 - `designer.get` gives a control's `Left`, `Top`, `Width` and `Height` in twips, 15 to a pixel, as PROPERTIES shows them, and at once after a command that moves controls and records no change;
-- a control of a control array is named `Command2(0)`, or `Command2` with the property `Index`: SPEC.md section 5.13 does not say which, and `nameOf` of `lane/kit.mjs` takes both;
 - `project.readFile` of a form's open file gives the form as a save would write it, without the changes that the designer shows and has not sent;
 - `designer.get` lists no control for the form itself, so the form is taken as selected when no control is, and its place is reckoned from a control on it (`formBounds`);
 - the designer's zoom box is a `comboBox` whose `value` is the zoom in per cent, `element.items` gives its choices, and a second click closes its list and leaves it the focus. By tblaunch's sources, 83.0 gives the value and the choices;
@@ -282,9 +281,6 @@ protocol. The first checks the IDE's own hover before it fails. The three cases 
 
 **In `debugging`**, by tblaunch's sources, 83.0 gives no element inside a tree's row. The box that edits a value (`renameInput` in the page) may be drawn in the row, and then `variableBox` of `lane/kit.mjs` finds none, and the six cases that
 double-click a row fail. The same holds for the box that renames a row of the Project Explorer (`textBoxFocused`, `focusedBox`). Its session was sent word of this on 2027-01-01, and its uncommitted sources for contract 84 list that box (`textBox`) as the one element inside a row.
-
-**One case of `ide:forms` fails by design**, with `not ported to the protocol: ...`: Lock Controls on its own, which reads the designer's locked controls before the form is saved (`LEFT` in `edits.mjs`).
-No answer of the protocol has them. The other case of the lock reads them from the form's file.
 
 **In `forms`**, the designer's own messages to the IDE (`onChanged`, `onSignificantChange`) have no counterpart. The tests read beside them whether the tab is marked as changed, the form as the IDE holds it, and what Ctrl+Z
 does. With them went the count of two changes for two presses of Up Arrow in the zoom box. What Ctrl+A selects in a PROPERTIES box is seen from a letter typed after it.

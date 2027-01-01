@@ -32,6 +32,9 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
+**What protocol 1.13 (0.55.0) asks of it**, once it serves the designer: `IaControl.Locked` (the page's `lockedControls`), and `IaControl.Name` with the index of a control of an
+array, `Command2(0)`, which `SelectControls` and `SetProperty` are then given. Its session has not been told.
+
 **What protocol 1.12 (0.54.0) asks of it**, once it serves `editor.widgets`: `IaEditorWidgets.SignatureExpanded`, whether signature help shows the whole documentation (the page's
 `sigHelpIsExpanded`). Left out, it says `false`. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 

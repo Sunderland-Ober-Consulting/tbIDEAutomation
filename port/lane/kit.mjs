@@ -1386,6 +1386,7 @@ export const tooltipGone = async (c) => (await tooltip(c)) === null;
 // ------------------------------------------------------------------ the form designer
 
 const TWIPS = 15; // in a pixel at 1x: designer.get has the values as PROPERTIES shows them, in twips, and a form's file in pixels
+// A control of a control array has its index after its name (SPEC.md section 5.13). An IDE of protocol 1.12 may leave it out.
 const nameOf = (name, index) => (/\(\d+\)$/.test(name) || index === undefined || index === null || index === "" || Number(index) < 0 ? name : `${name}(${index})`);
 const controlId = ({ name, properties: p }) => nameOf(name, p.Index);
 
@@ -1412,6 +1413,12 @@ export async function designerState(c) {
   return { controls, locked: form.__IDEOptions?.lockedControls ?? [], top: (form._children ?? []).map((x) => nameOf(x.Name, x.Index)), width: form.Width, height: form.Height };
 }
 
+/** The controls that the designer has locked, saved or not. */
+export async function designerLocked(c) {
+  const { controls } = await ask(c, "designer.get");
+  if (controls.some((x) => x.locked === undefined)) throw new Error("the IDE does not say which controls are locked, which is protocol 1.13's");
+  return controls.filter((x) => x.locked).map(controlId);
+}
 /** The controls selected, sorted by name; the form, `(form)`, when none is. */
 export async function designerSelected(c) {
   const ids = (await ask(c, "designer.get")).controls.filter((x) => x.selected).map(controlId);

@@ -1,14 +1,14 @@
 // The designer (SPEC.md section 5.13), over the fixture project DesignerDemo opened on the command
-// line, whose Form1 has a CommandButton, Command1, and a TextBox, Text1: no designer open before one
+// line, whose Form1 has a CommandButton, Command1, a TextBox, Text1, which is locked, and the control array Command2: no designer open before one
 // is asked for; editor.open of Form1.tbform, whose answer means designer.get has the form
 // (section 5.8); the open designer being the active tab's; designer.select of one control and of
-// none, and a name no control has; designer.setProperty of a caption and back, and its errors; the
+// none, and a name no control has; the names of the array's controls; the controls locked; designer.setProperty of a caption and back, and its errors; the
 // Properties panel's rows and the Toolbox's tiles. An IDE that does not list what a case needs skips
 // it. Each case opens the designer itself and puts back what it changed.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, filePath, mainPath, DESIGNER_PROJECT } from "./lib/project.mjs";
 
 const ACTION_MS = 30000;
@@ -143,6 +143,56 @@ test("designer.select selects exactly the controls named, none for an empty list
     r = await act("designer.select", { names: ["tbiaNoSuchControl"] });
     assert.equal(r.error?.code, "noSuchElement", JSON.stringify(r));
     assert.deepEqual(r.error.data, { name: "tbiaNoSuchControl" });
+  } finally {
+    await act("designer.select", { names: before });
+  }
+});
+
+test("the controls of a control array have their index after their name, and are selected by it", async (t) => {
+  if (skipUnless(t, "designer.select") || skipsBefore(t, run.hello, 13, "the name of a control of an array")) return;
+  const v = await openDesigner();
+  const before = v.controls.filter((c) => c.selected).map((c) => c.name);
+  for (const i of [0, 1]) {
+    const { properties } = controlOf(v, `Command2(${i})`);
+    assert.equal(properties.Name, "Command2", JSON.stringify(properties));
+    assert.equal(Number(properties.Index), i, JSON.stringify(properties));
+  }
+  try {
+    const r = await act("designer.select", { names: ["Command2(1)"] });
+    assert.deepEqual(r.result, {}, JSON.stringify(r));
+    assert.deepEqual((await view()).controls.filter((c) => c.selected).map((c) => c.name), ["Command2(1)"]);
+    const plain = await act("designer.select", { names: ["Command2"] });
+    assert.deepEqual(plain.error?.data, { name: "Command2" }, JSON.stringify(plain));
+  } finally {
+    await act("designer.select", { names: before });
+  }
+});
+
+// The IDE's own command locks and unlocks, where the IDE has that command.
+const LOCK = "tbFormDesigner_ToggleLockSelectedControls";
+
+test("designer.get says which controls are locked, as the form's file has them and once the IDE locks one", async (t) => {
+  if (skipUnless(t) || skipsBefore(t, run.hello, 13, "locked")) return;
+  const locked = (v) => v.controls.filter((c) => c.locked).map((c) => c.name);
+  const v = await openDesigner();
+  for (const c of v.controls) assert.equal(typeof c.locked, "boolean", JSON.stringify(c));
+  assert.deepEqual(locked(v), ["Text1"]);
+  if (lacks(run.hello, "designer.select", "command.get", "command.execute").length || !(await run.c.request("command.get", { id: LOCK })).result) return;
+  const before = v.controls.filter((c) => c.selected).map((c) => c.name);
+  const becomes = async (names) => {
+    let now = [];
+    for (const end = Date.now() + 5000; ; await new Promise((r) => setTimeout(r, 100))) {
+      now = locked(await view()).sort();
+      if (now.join() === names.join() || Date.now() >= end) return assert.deepEqual(now, names);
+    }
+  };
+  try {
+    assert.deepEqual((await act("designer.select", { names: ["Command1"] })).result, {});
+    for (const names of [["Command1", "Text1"], ["Text1"]]) {
+      const r = await act("command.execute", { id: LOCK });
+      assert.ok(r.result, JSON.stringify(r));
+      await becomes(names);
+    }
   } finally {
     await act("designer.select", { names: before });
   }

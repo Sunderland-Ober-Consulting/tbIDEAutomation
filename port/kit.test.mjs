@@ -1147,6 +1147,11 @@ test("the designer: its controls as shown and as the file holds them, those sele
   assert.equal(await kit.controlAt(c, "Command2"), null);
   assert.deepEqual(await kit.formBounds(c), { x: 200, y: 100, w: 200, h: 160 }, "from Frame1, since Text2 is not on the form itself");
 
+  await assert.rejects(kit.designerLocked(c), /protocol 1\.13's/);
+  const locking = designer();
+  for (const x of locking["designer.get"].controls) x.locked = x.name !== "Text2";
+  assert.deepEqual(await kit.designerLocked(fake(locking)), ["Frame1", "Command2(0)"]);
+
   // an IDE that names a control of an array with its index
   const named = designer();
   named["designer.get"].controls[2].name = "Command2(0)";

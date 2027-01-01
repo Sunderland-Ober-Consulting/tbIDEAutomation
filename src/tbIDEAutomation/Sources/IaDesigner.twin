@@ -9,8 +9,8 @@
 ' The library reads the params, writes the JSON, gives the errors and waits; the backend answers
 ' what its designer shows and applies a change, as a click on a control or an edit in the
 ' Properties panel would. It calls IaServer.Changed "designer.get" whenever anything designer.get
-' gives changes: a designer opened or closed, another tab active, a control added, moved, edited or selected, the zoom
-' or the grid.
+' gives changes: a designer opened or closed, another tab active, a control added, moved, edited, selected
+' or locked, the zoom or the grid.
 '
 ' The open designer is the active tab's: with a code tab active, or no tab, none is open.
 ' editor.open of the designer's file opens it (IaEditor.twin).
@@ -27,12 +27,14 @@
 ' An action is answered once what it asked for holds in the model and the ui condition of
 ' wait.idle has held for 100 ms, counted from when the backend applied the change: designer.select
 ' once exactly the controls named are selected; designer.setProperty once the control's property
-' has the value given (for Name, once a control has the new name). Until then it is looked at on
+' has the value given (for Name, once a control has the new name, with an index or without one; for
+' Index, once the control has the name that goes with it). Until then it is looked at on
 ' each of the server's ticks; at its timeout the server answers timeout.
 
 ' A control of the designer (SPEC.md section 5.13, designer.get's controls).
 [COMCreatable(False)]
 Class IaControl
+    ' Its name; a control of a control array has its index after it: "Command2(0)".
     Public Name As String
     ' Its type, as the Toolbox names it ("CommandButton").
     Public ControlType As String
@@ -41,6 +43,8 @@ Class IaControl
     ' Its properties, an object of names and JSON values, as the Properties panel holds them.
     Public Properties As IaValue
     Public Selected As Boolean
+    ' Whether the designer holds it in place (Format > Lock Controls), saved or not.
+    Public Locked As Boolean
 
     Public Function ToJson() As IaValue
         Dim v As IaValue = IaJson.NewObject()
@@ -49,6 +53,7 @@ Class IaControl
         v.SetMember "bounds", IaParams.RectOrNull(Bounds)
         If Properties Is Nothing Then v.SetMember "properties", IaJson.NewObject() Else v.SetMember "properties", Properties
         v.SetMember "selected", IaJson.NewBool(Selected)
+        v.SetMember "locked", IaJson.NewBool(Locked)
         Return v
     End Function
 End Class
@@ -297,15 +302,45 @@ Class IaDesigners
                 Return True
             Case "designer.setProperty"
                 If StrComp(mProperty, "Name", vbTextCompare) = 0 And mValue.Kind = iaString Then
-                    Return Not ControlByName(mValue.StrValue) Is Nothing
+                    Return Renamed(mValue.StrValue)
                 End If
-                Set ct = ControlByName(mControl)
+                If StrComp(mProperty, "Index", vbTextCompare) = 0 And mValue.Kind = iaNumber Then
+                    Set ct = ControlByName(Indexed(PlainName(mControl), mValue.DblValue))
+                Else
+                    Set ct = ControlByName(mControl)
+                End If
                 If ct Is Nothing Then Return False
                 If ct.Properties Is Nothing Then Return False
                 If Not ct.Properties.Has(mProperty) Then Return False
                 Return IaPreferencesWire.Same(ct.Properties.Member(mProperty), mValue)
         End Select
         Return False
+    End Function
+
+    ' Whether the control the action named now has the plain name given, with an index or without one.
+    Private Function Renamed(ByVal plain As String) As Boolean
+        If StrComp(PlainName(mControl), plain, vbBinaryCompare) = 0 Then Return Not ControlByName(mControl) Is Nothing
+        If Not ControlByName(mControl) Is Nothing Then Return False
+        Dim list As Collection = mModel.Controls()
+        If list Is Nothing Then Return False
+        Dim ct As IaControl
+        For Each ct In list
+            If StrComp(PlainName(ct.Name), plain, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
+    ' A control's name without its index.
+    Private Function PlainName(ByVal controlName As String) As String
+        Dim at As Long = InStr(controlName, "(")
+        If at > 1 And Right$(controlName, 1) = ")" Then Return Left$(controlName, at - 1)
+        Return controlName
+    End Function
+
+    ' The name of a control with that index; an index below 0 is that of a control of no array.
+    Private Function Indexed(ByVal plain As String, ByVal index As Double) As String
+        If index < 0 Then Return plain
+        Return plain & "(" & CLng(index) & ")"
     End Function
 
     ' designer.setProperty's control, name and value, checked.

@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2026-12-31, protocol version 1.12; every owner decision taken.** A member
+**Status: draft 4, 2027-01-01, protocol version 1.13; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -1057,7 +1057,7 @@ to a pause, with the place and the reason the IDE gives (`breakpoint`, `step`, `
 
 | request | result |
 |---|---|
-| `designer.get {}` | `{ kind: "form" | "report" | "custom" | null, file, controls: {name, type, bounds, properties: object, selected}[], zoom: number, grid: boolean, id: string, version }` |
+| `designer.get {}` | `{ kind: "form" | "report" | "custom" | null, file, controls: {name, type, bounds, properties: object, selected, locked: boolean}[], zoom: number, grid: boolean, id: string, version }` |
 | `designer.select {names: string[]}` **A** | `{}` |
 | `designer.setProperty {control, name, value}` **A** | `{}` |
 | `designer.properties {}` | `{ rows: TreeRow[], alphabetic: boolean }`: the Properties panel |
@@ -1075,6 +1075,15 @@ open, whatever the other tabs hold.
 Properties panel's values by name, as JSON values; its `bounds` are `null` when it is not drawn.
 `version` grows when anything `designer.get` gives changes.
 
+**A control of a control array** has its index after its name, in brackets: `Command2(0)`. Its `name` is
+so in `controls`, in `designer.select`'s `names` and as `designer.setProperty`'s `control`, so that each
+control has a name of its own. Its `properties` have the plain `Name` and the `Index`. This is protocol
+1.13's: an IDE of 1.12 names such a control as it chooses.
+
+**`locked`** is true of a control that the designer holds in place (Format > Lock Controls), from the moment
+the designer locks it, whether or not the form's file says so yet. It is protocol 1.13's: an IDE of 1.12
+has no such member.
+
 `designer.select` and `designer.setProperty` need a designer open, and are `refused` without one.
 `designer.select`'s `names` are the controls to select, and no other; an empty list clears the
 selection. A name no control has is `noSuchElement` with `{name}`. It answers once exactly the
@@ -1084,8 +1093,9 @@ controls named are selected and the `ui` condition has held for 100 ms.
 `name` the control has no property of is `noSuchElement` with `{name}`. A `value` not of the JSON
 type of the property's value (a `null` value takes any) is `invalidParams` with `{member:
 "value"}`. A value the IDE does not take is `refused`, with the IDE's reason. It answers once the
-control's property has the value given (for `Name`, once a control has the new name) and the `ui`
-condition has held for 100 ms.
+control's property has the value given (for `Name`, once a control has the new name, with an index or
+without one, and for `Index`, once the control has the name that goes with it) and the `ui` condition has
+held for 100 ms.
 
 ### 5.14 `options`, `keymap`, `theme`
 
