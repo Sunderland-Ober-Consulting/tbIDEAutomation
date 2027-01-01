@@ -1431,6 +1431,11 @@ ones marked **asks the launcher session** need that session's work and so the ow
     specification named the state and did not say what it means. The Object Browser's Browse, Results and Aa are such
     buttons, and nothing else tells which is on. The other reading, a button held down by the mouse, tells a client only
     what its own `input.pointer` does. The protocol stays at 1.12, since the wording alone changes.
+55. **An IDE may refuse `editor.undoTo` a version that its undo does not reach** (`SPEC.md` section 5.8). **Taken
+    (owner, 2027-01-01).** A version that a request has answered is always reached while the file stays open, unless an
+    edit has followed an undo past it. To reach every version, an IDE whose editor joins edits into one undo step has to
+    keep a copy of the text for each edit. A client goes back to a version it was given, so it does not need that. The
+    protocol stays at 1.12.
 
 ## 14. Open questions, for the lead and for Wayne
 

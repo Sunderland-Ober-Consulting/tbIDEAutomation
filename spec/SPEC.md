@@ -756,8 +756,20 @@ documentation as markdown, `null` when it has none. `declaredAt` and `documentat
 and the param of `editor.undoTo`. Each edit of the file gives a version that file has not had,
 and two texts of the file with the same version are the same text. `editor.undoTo` puts back the
 text the file had at that version, and the file's version is that version again; a version the
-file has not had is `invalidParams`. `editor.get`'s `version` is the view's (section 4), and
+file has not had is `invalidParams`.
+
+`editor.undoTo` always reaches a version that `editor.text`, `editor.replace`, `editor.setText` or
+`editor.undoTo` has answered, while the file stays open and no edit has followed an undo past that version.
+An IDE may answer `refused`, and leave the text as it is, for any other version the file has had: one that
+only an event named, one that an edit after an undo has dropped, or one from before the file was last
+closed. `message` says which.
+
+`editor.get`'s `version` is the view's (section 4), and
 `wait.change` on `editor.text` counts a change of any file's text.
+
+**Closing a tab.** `editor.closeTab` does what a press of the tab's close box does. For a file with unsaved
+changes the IDE shows its save prompt as a dialog, which the client answers through the dialog domain
+(section 5.5); the request answers once the tab has closed, and is `refused` when the prompt is cancelled.
 
 **A designer's file.** `editor.open` of a form's or a report's designer file (`project.files` gives
 it the type `designer`) opens it in its designer, in a tab of its own, as a double-click on it in
