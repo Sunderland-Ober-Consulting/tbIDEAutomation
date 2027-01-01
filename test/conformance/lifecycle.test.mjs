@@ -9,7 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { connect, openPipe, pipePath } from "./lib/client.mjs";
+import { connect, openPipe, pipePath, within } from "./lib/client.mjs";
 import { startIde, stopIde, exitCode, visibleWindows, freeProfile, readyIde, ideSpec, READY_MS, END_MS } from "./lib/ide.mjs";
 
 test("hello is the first line, and names the protocol, the IDE and what it serves", { timeout: 60000 }, async () => {
@@ -138,7 +138,7 @@ test("a second client is refused while one is connected", { timeout: 120000 }, a
       (sock) => (second = sock),
       () => null,
     );
-    const got = await Promise.race([attempt, sleep(2000).then(() => "waiting")]);
+    const got = await within(attempt, 2000, "waiting");
     if (got && got !== "waiting") {
       // connected after all: it must get nothing, hello included, and be closed
       let data = "";

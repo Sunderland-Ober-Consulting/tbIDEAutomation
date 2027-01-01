@@ -13,6 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
+import { within } from "./client.mjs";
 
 const docs = process.env.TB_DOCS;
 if (!docs) throw new Error("TB_DOCS must name the twinBASIC documentation repository's checkout");
@@ -46,7 +47,7 @@ export async function startIde({ pipe = newPipeName(), project, addins } = {}) {
 
 // The exit code once the IDE has ended; null when it has not within `timeout`.
 export async function exitCode(ide, timeout = 30000) {
-  return Promise.race([ide.exited, sleep(timeout).then(() => null)]);
+  return within(ide.exited, timeout);
 }
 
 // How long the suite gives the system to let go of the profile's files once the IDE's exit code is
@@ -75,7 +76,7 @@ export async function freeProfile(ide) {
 export async function stopIde(ide) {
   if (!ide) return;
   if ((await exitCode(ide, 0)) === null) killTree(ide.pid);
-  await Promise.race([ide.finished.catch(() => null), sleep(10000)]);
+  await within(ide.finished.catch(() => null), 10000);
   try {
     rmSync(ide.profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   } catch {

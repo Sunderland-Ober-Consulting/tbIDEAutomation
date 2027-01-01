@@ -8,6 +8,17 @@ import net from "node:net";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// The promise's value, or `late` once `ms` have passed. The timer ends with the wait: one left running
+// keeps the test file's process, and so the run, from ending until it fires.
+export async function within(promise, ms, late = null) {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([promise, sleep(ms, late, { signal: timer.signal }).catch(() => late)]);
+  } finally {
+    timer.abort();
+  }
+}
+
 export const pipePath = (name) => `\\\\.\\pipe\\${name}`;
 
 // Connects to the pipe, trying again while it does not exist yet, until `timeout`.
@@ -141,7 +152,7 @@ export class Client {
   // Whether the pipe closes within `timeout`.
   async closes(timeout = 10000) {
     if (this.closed) return true;
-    return Promise.race([this.ended.then(() => true), sleep(timeout).then(() => false)]);
+    return within(this.ended.then(() => true), timeout, false);
   }
 
   close() {
