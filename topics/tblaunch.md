@@ -9,22 +9,25 @@ pipe. That is why the `WebViewBackend` lives there (owner, 2026-12-25).
 
 ## What it serves, and what comes next
 
-tblaunch 85.0 (contract 85, installed, on the library's 0.56.0) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
+tblaunch 87.0 (contract 87, installed 2027-01-01, on the library's 0.58.0, so protocol 1.15) serves the lifecycle, the registry tree, the compiler, its problems and its tap, the
 console (but `console.input`), the build and the run, the project (reads, `open`, `close`, `saveAll`, and the hold of opens), `command.*`,
 `dialog.*` for the page's boxes and the nine file pickers, `notification.*`, `element.*`, `input.*`, `menu.*`, and of the debugger `debugger.get`, its stops, the error
-panel, the breakpoints, `debugger.evaluate` in the `test` context, `wait.idle` for `debugger` and `editor`, and `editor.*`. It withholds every other
-name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details. It withholds `dialog.setField`, and a box's `fields`
-are empty, since the page's fields have no id or label to go by. A command's `caption` comes from the page's menus, for
+panel, the breakpoints, `debugger.evaluate` in the `test` context, `wait.idle` for `debugger` and `editor`, `editor.*`, from 86.0 `layout.*`, `toolWindow.*` and `dialog.setField`, and from 87.0 `language.*`. It withholds every other
+name, so `hello` is the list to go by, and CONTRACT.md section 2.8 has the details. A box has `fields` only when it holds one text to fill, and then that one,
+since the page's other fields have no id or label to go by. A command's `caption` comes from the page's menus, for
 those that the menus have. With several add-ins loaded a toolbar button's id is `addin//<id>` (DESIGN.md decision 51).
 A reading of 269 elements takes about 46 ms, and the first of a page of thousands about 0.5 s.
 
-The suite of 0.56.0 has no failure on it: 162 cases, 106 pass, 56 are skipped (tbLauncher-10's run, 2027-01-01, BETA 1067, 32-bit). Among the passes is the click on an add-in's CodeLens entry. The case of `expanded` is skipped, since
-`language.signatureHelp` is not served. 0.57.0 is not taken: `network` is not served yet.
+The suite of 0.58.0 has no failure on it: 163 cases, 108 pass, 55 are skipped (tbLauncher-10's run, 2027-01-01, BETA 1067). Among the passes is the click on an add-in's CodeLens entry. The case of `expanded` is skipped, since
+its call was of `MsgBox`, which the fixture does not know; 0.59.1's has run on no real IDE. `network` is not served yet.
+
+**The small mends come next there**, contract 88, with the pin at 0.59.2 (its `plan/PLAN-mends.md`, five decisions for the owner, nothing built on 2027-01-01): a greyed button, the ticks of an add-in's menu entries and of Enabled Libraries, what protocol 1.16
+asks of `element.*`, and the Object Browser's lists.
 
 **What 0.59.1 mends for it** (found by its session, 2027-01-01): on the `language` channel the IDE sends a request's id as a number and the compiler answers with a string. `IaCompilerLink` matches the two from 0.59.1, so that
-`test.holdResponse` holds a language answer, and `compiler.response` has its request's id and `ms`. The suite's case of `expanded` calls a procedure of its own, where `MsgBox` was no name in the fixture; it runs once `language.signatureHelp` is served.
+`test.holdResponse` holds a language answer, and `compiler.response` has its request's id and `ms`. The suite's case of `expanded` calls a procedure of its own, where `MsgBox` was no name in the fixture; it first runs on a tblaunch whose pin is 0.59.1 or later.
 
-**What 0.59.2 mends for it**: `element.click` and `element.hover` scroll a target that is partly hidden when something that does not hold it covers its centre, as the edge that resizes a tool window. 86.0 answers `covered` there (`addin:sample10`).
+**What 0.59.2 mends for it**: `element.click` and `element.hover` scroll a target that is partly hidden when something that does not hold it covers its centre, as the edge that resizes a tool window. 87.0 answers `covered` there (`addin:sample10`).
 
 **What protocol 1.7 (0.48.0) asks of it**: its page's boxes in `IaDialogModel.Dialogs` while the project loads, before `SignalReady`, with input
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
