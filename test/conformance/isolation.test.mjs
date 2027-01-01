@@ -2,14 +2,16 @@
 // given at configure, a setting the IDE saves (an option options.set changes, which the IDE keeps
 // with SaveSetting under twinBASIC_IDE) is raised as registry.changed and shows in registry.read,
 // and the real registry's twinBASIC_IDE key is the same after it as before. Under network "record"
-// a package-server request the IDE makes (test.requestPackageList) is network.requested, and
+// a package-server request the IDE makes (test.requestPackageList) is network.requested, also while
+// networkAllow names another origin. That an allowed request goes through is not tested here, since the
+// one request the suite can ask for would reach the real package server. And
 // under shell "intercept" a link it opens (test.openLink) is shell.requested. An IDE that does not
 // list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readyIde, stopIde, lacks, setUpFailed, skipsFor } from "./lib/ide.mjs";
+import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 
 // Where the IDE's settings are in the real registry, as reg names it.
 const REAL_KEY = "HKCU\\Software\\VB and VBA Program Settings\\twinBASIC_IDE";
@@ -98,6 +100,27 @@ test("under network \"record\" the IDE's package-server request is network.reque
   assert.ok(e, `no network.requested for ${r.result.url} before the answer: ${JSON.stringify(c.log.filter((m) => m.event === "network.requested"))}`);
   assert.equal(typeof e.params.method, "string", JSON.stringify(e));
   assert.ok(c.log.indexOf(e) < c.log.indexOf(r), "network.requested came after the answer");
+});
+
+test("networkAllow of another origin leaves the package-server request recorded, and takes origins alone", { timeout: 60000 }, async (t) => {
+  if (skipUnlessHooks(t, "ide.setNetwork", "test.requestPackageList", "network.requested")) return;
+  if (skipsBefore(t, run.hello, 15, "networkAllow")) return;
+  const { c } = run;
+  for (const bad of [["http://127.0.0.1:1/path"], ["127.0.0.1"], ["*"], "http://127.0.0.1:1"]) {
+    const r = await c.request("ide.setNetwork", { networkAllow: bad });
+    assert.equal(r.error?.code, "invalidParams", `${JSON.stringify(bad)}: ${JSON.stringify(r)}`);
+    assert.equal(r.error.data?.member, "networkAllow", JSON.stringify(r));
+  }
+  assert.deepEqual((await c.request("subscribe", { events: ["network.requested"] })).result, {});
+  assert.deepEqual((await c.request("ide.setNetwork", { networkAllow: ["http://127.0.0.1:1"] })).result, {});
+  try {
+    const from = c.log.length;
+    const r = await c.request("test.requestPackageList", {}, { timeout: 30000 });
+    assert.ok(r.result?.url, `test.requestPackageList: ${JSON.stringify(r)}`);
+    assert.ok(c.log.slice(from).some((m) => m.event === "network.requested" && m.params.url === r.result.url), "the request was not recorded");
+  } finally {
+    assert.deepEqual((await c.request("ide.setNetwork", { networkAllow: [] })).result, {});
+  }
 });
 
 test("under shell \"intercept\" a link the IDE opens is shell.requested, and only an http or https link is taken", { timeout: 60000 }, async (t) => {

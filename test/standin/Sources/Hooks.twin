@@ -11,7 +11,7 @@
 '
 ' The stand-in has no network and opens nothing. test.requestPackageList asks PackageListUrl:
 ' under network "record" it raises network.requested and the request fails, under "off" it fails,
-' and under "on" it is refused, since there is no network to send it on. test.openLink under shell
+' and under "on", or with its origin in networkAllow, it is refused, since there is no network to send it on. test.openLink under shell
 ' "intercept" raises shell.requested; under "run" it is refused, so that a test never opens a
 ' browser.
 
@@ -72,14 +72,13 @@ Class StandinHooks
     Private Const PackageListUrl As String = "https://packages.twinbasic.invalid/packages.json"
 
     Public Function RequestPackageList(ByRef url As String) As String
+        If Server.Config.LetsThrough(PackageListUrl) Then Return "the stand-in has no network to send the request on"
         Select Case Server.Config.Text("network")
             Case "record"
                 Dim p As IaValue = IaJson.NewObject()
                 p.SetMember "url", IaJson.NewString(PackageListUrl)
                 p.SetMember "method", IaJson.NewString("GET")
                 Server.Emit "network.requested", p
-            Case "on"
-                Return "the stand-in has no network to send the request on"
         End Select
         url = PackageListUrl
         Return ""

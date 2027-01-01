@@ -1448,6 +1448,12 @@ ones marked **asks the launcher session** need that session's work and so the ow
     is pressed as a link is, so `element.find` and `element.click` serve it with no new call. The alternative, a list in
     `editor.widgets`, could give each entry's line as well, which no tool needs. Protocol 1.14. With it, `SPEC.md`
     section 5.6 says what `z` of `layout.get` means: the panel with the higher one is in front.
+59. **A client allows its own servers by their origins**, `networkAllow` (`SPEC.md` section 3.2). **Taken (owner,
+    2027-01-01).** Under `network: "record"` a request to a server of the test's own fails as well: a page that an
+    add-in's tool window shows, or a stand-in for an AI service. `"on"` lets those through and everything else with
+    them. The alternatives weighed: this machine's addresses let through always, which a client that records every
+    request could not undo; and a fourth value of `network`, which would leave `"off"` without the list. The library
+    compares the URL (`IaConfig.LetsThrough`), so that each backend need not. Protocol 1.15.
 
 ## 14. Open questions, for the lead and for Wayne
 

@@ -185,6 +185,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **`designer.get` says which controls are `locked`, and a control of a control array is named with its index**, `Command2(0)` (owner, 2027-01-01;
   `spec/DESIGN.md` decisions 56 and 57), in protocol 1.13.
 - **A CodeLens entry is an element of role `link` inside its editor** (owner, 2027-01-01; `spec/DESIGN.md` decision 58), in protocol 1.14.
+- **A client allows its own servers by their origins**, `networkAllow`, and the rest stays recorded (owner, 2027-01-01; `spec/DESIGN.md` decision 59), in protocol 1.15.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
@@ -370,7 +371,7 @@ documentation repository's `ide-automation` branch, where the design was done.
 
 1. Requirements --- done (`spec/REQUIREMENTS.md`).
 2. Design --- done (`spec/DESIGN.md`).
-3. Specification --- `spec/SPEC.md` draft 4, protocol 1.14, every owner decision taken, and
+3. Specification --- `spec/SPEC.md` draft 4, protocol 1.15, every owner decision taken, and
    its readings approved (owner, 2026-12-28).
 4. The library here (every domain is in), and the `WebViewBackend` in tblaunch, which serves one
    domain after another.

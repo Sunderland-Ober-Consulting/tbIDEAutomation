@@ -490,6 +490,12 @@ test("page: an add-in's own elements: bold, focused, and those of a window with 
   assert.deepEqual(await kit.otherToolWindows(c, "W", /^noid/), [{ id: "", title: "NO ID 2", divs: ["noid2", "noid1again"] }]);
 });
 
+test("page: the test's own server is allowed by its origin, and nothing else", async () => {
+  const c = fake();
+  await kit.allowServer(c, "http://localhost:5123/a.html");
+  assert.deepEqual(c.asked, [["ide.setNetwork", { networkAllow: ["http://localhost:5123"] }]]);
+});
+
 test("page: the errors that the IDE's code did not catch are kept, one line each", async () => {
   const c = fake();
   c.caps.add("ide.internalError");

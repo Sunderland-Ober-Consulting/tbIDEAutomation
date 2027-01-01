@@ -1783,8 +1783,8 @@ export async function resizeEdge(c, id, edge) {
 
 // ------------------------------------------------------------------ a web page in a tool window
 
-/** Lets the IDE's requests through: under configure's default, `record`, one to a server of the test's own fails too. */
-export const allowNetwork = (c) => ask(c, "ide.setNetwork", { network: "on" });
+/** Lets the IDE's requests to the test's own server through, by any URL of it (protocol 1.15); the others are still recorded, and fail. */
+export const allowServer = (c, url) => ask(c, "ide.setNetwork", { networkAllow: [new URL(url).origin] });
 /** The errors that the IDE's own code did not catch, since guard(), each as its first line, without the browser's word Uncaught. */
 export const pageErrors = async (c) =>
   recorded(c, "pageErrors", (event, p) => (event === "ide.internalError" ? [p.message.split("\n")[0].replace(/^Uncaught (?:\(in promise\) )?/, "")] : []), { keep: true });

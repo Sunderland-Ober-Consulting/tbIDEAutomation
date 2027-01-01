@@ -92,7 +92,7 @@ Class IaTestModel
     End Function
 
     ' Asks the package server for its list of packages, as the IDE's package manager does, through
-    ' the network setting (IaServer.Config.Text("network")): under "record" the request fails and
+    ' the network setting (IaServer.Config.Text("network"), and LetsThrough for a URL): under "record" the request fails and
     ' the backend emits network.requested {url, method} before it returns; under "off" it fails;
     ' under "on" it is sent. Returns "" with url set to the URL asked for, once the request has
     ' been made; or why the IDE cannot make it.

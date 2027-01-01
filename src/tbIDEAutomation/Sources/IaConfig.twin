@@ -86,7 +86,7 @@ Class IaConfig
 
     ' configure's members this class holds, in SPEC.md section 3.2's order.
     Friend Function Names() As Variant
-        Return Array("onDisconnect", "firstRun", "licence", "network", "clipboard", "shell", "exitRequests", _
+        Return Array("onDisconnect", "firstRun", "licence", "network", "networkAllow", "clipboard", "shell", "exitRequests", _
             "projectOpens", "clock", "substitutions", "forbidden", "quiet", "tooltipDelayMs", "window", "recents", "compiler")
     End Function
 
@@ -113,6 +113,21 @@ Class IaConfig
         Return v.BoolValue
     End Function
 
+    ' Whether the IDE may make a request to the URL (SPEC.md section 3.2): under network "on" every one, and
+    ' otherwise one whose origin networkAllow has. When it may not, the backend fails the request and, under
+    ' "record", emits network.requested.
+    Public Function LetsThrough(ByVal url As String) As Boolean
+        If Text("network") = "on" Then Return True
+        Dim origin As String = OriginOf(url, False)
+        If Len(origin) = 0 Then Return False
+        Dim list As IaValue = Value("networkAllow")
+        Dim i As Long
+        For i = 0 To list.Count - 1
+            If StrComp(OriginOf(list.ItemAt(i).StrValue, True), origin, vbBinaryCompare) = 0 Then Return True
+        Next
+        Return False
+    End Function
+
     ' Whether configure or a later request gave the member.
     Public Function Given(ByVal name As String) As Boolean
         Return mValues.IndexOfKey(name) >= 0
@@ -130,7 +145,7 @@ Class IaConfig
             Case "shell": Return IaJson.NewString("intercept")
             Case "exitRequests", "projectOpens": Return IaJson.NewString("honour")
             Case "clock", "window", "recents": Return IaJson.NewObject()
-            Case "substitutions", "forbidden": Return IaJson.NewArray()
+            Case "substitutions", "forbidden", "networkAllow": Return IaJson.NewArray()
             Case "quiet": Return IaJson.NewBool(True)
             Case "tooltipDelayMs": Return IaJson.NewNull()
             Case "compiler"
@@ -174,11 +189,22 @@ Class IaConfig
                 If method = "ide.setClock" Then name = "clock" Else name = "recents"
                 If Not Check(name, Without(params), "", canon, member, why) Then Return False
                 AddChange changes, name, canon
-            Case "ide.setNetwork", "ide.setClipboard", "ide.setShell", "ide.setQuiet", "ide.setTooltipDelay", _
+            Case "ide.setNetwork"
+                If params.Member("network") Is Nothing And params.Member("networkAllow") Is Nothing Then _
+                    Return Fails(member, why, "network", "network or networkAllow is required")
+                Dim nn As Variant
+                Dim nv As IaValue
+                For Each nn In Array("network", "networkAllow")
+                    Set nv = params.Member(nn)
+                    If Not nv Is Nothing Then
+                        If Not Check(CStr(nn), nv, "", canon, member, why) Then Return False
+                        AddChange changes, CStr(nn), canon
+                    End If
+                Next
+            Case "ide.setClipboard", "ide.setShell", "ide.setQuiet", "ide.setTooltipDelay", _
                     "ide.setExitRequests", "ide.setProjectOpens"
                 ' a member that is not an object, sent under its own name
                 Select Case method
-                    Case "ide.setNetwork": name = "network"
                     Case "ide.setClipboard": name = "clipboard"
                     Case "ide.setShell": name = "shell"
                     Case "ide.setQuiet": name = "quiet"
@@ -293,6 +319,14 @@ Class IaConfig
                 If Not OneOf(v, name, Array("registry", "none"), member, why) Then Return False
             Case "network"
                 If Not OneOf(v, name, Array("on", "off", "record"), member, why) Then Return False
+            Case "networkAllow"
+                If Not CheckStrings(v, name, True, canon, member, why) Then Return False
+                Dim oi As Long
+                For oi = 0 To v.Count - 1
+                    If Len(OriginOf(v.ItemAt(oi).StrValue, True)) = 0 Then _
+                        Return Fails(member, why, name, v.ItemAt(oi).StrValue & " is not an origin, such as http://127.0.0.1:5000")
+                Next
+                Return True
             Case "clipboard"
                 If Not OneOf(v, name, Array("system", "private"), member, why) Then Return False
             Case "shell"
@@ -552,6 +586,64 @@ Class IaConfig
         member = at
         why = message
         Return False
+    End Function
+
+    ' The origin of a URL as <scheme>://<host>:<port>, in lower case and with the port always written; "" for one
+    ' that is not http, https, ws or wss, or has no good host or port. With alone, s is an origin and nothing
+    ' else: no user name, no path.
+    Private Function OriginOf(ByVal s As String, ByVal alone As Boolean) As String
+        Dim p As Long = InStr(s, "://")
+        If p < 2 Then Return ""
+        Dim scheme As String = LCase$(Left$(s, p - 1))
+        Dim port As Long
+        Select Case scheme
+            Case "http", "ws": port = 80
+            Case "https", "wss": port = 443
+            Case Else: Return ""
+        End Select
+        ' the authority ends at the path, the query or the fragment; a browser takes "\" for "/"
+        Dim rest As String = Mid$(s, p + 3)
+        Dim i As Long
+        Dim last As Long = Len(rest)
+        For i = 1 To Len(rest)
+            If InStr("/\?#", Mid$(rest, i, 1)) > 0 Then
+                last = i - 1
+                Exit For
+            End If
+        Next
+        Dim authority As String = Left$(rest, last)
+        If alone And last < Len(rest) Then Return ""
+        ' what is before the last @ is a user name, and not the host
+        Dim at As Long = InStrRev(authority, "@")
+        If at > 0 Then
+            If alone Then Return ""
+            authority = Mid$(authority, at + 1)
+        End If
+        Dim colon As Long
+        If Left$(authority, 1) = "[" Then
+            colon = InStr(authority, "]") + 1
+            If colon < 3 Then Return ""
+        Else
+            colon = InStr(authority, ":")
+            If colon = 0 Then colon = Len(authority) + 1
+        End If
+        Dim host As String = Left$(authority, colon - 1)
+        Dim tail As String = Mid$(authority, colon)
+        If Len(host) = 0 Then Return ""
+        Dim a As Long
+        For i = 1 To Len(host)
+            a = AscW(Mid$(host, i, 1))
+            If a <= 32 Or a > 126 Or a = 42 Then Return ""
+        Next
+        If Len(tail) > 0 Then
+            If Left$(tail, 1) <> ":" Then Return ""
+            tail = Mid$(tail, 2)
+            If Len(tail) = 0 Or Len(tail) > 5 Then Return ""
+            If Not Digits(tail, 1, Len(tail)) Then Return ""
+            port = CLng(tail)
+            If port < 1 Or port > 65535 Then Return ""
+        End If
+        Return scheme & "://" & LCase$(host) & ":" & port
     End Function
 
     ' RFC 3339's date and time: YYYY-MM-DDTHH:MM:SS, an optional fraction, and Z or +HH:MM or

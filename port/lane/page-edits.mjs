@@ -79,7 +79,7 @@ export const PAGE_EDITS = {
     [{ from: "// The CodeLens items Monaco draws in the code editor", until: "// ------------------------------------------------------------------ the tests\n" }, ""],
     ["c.evaluate(LENSES_JS)", "port.lenses(c)"],
     // an alert of the page's is a native message box, which the guard records
-    ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n    await port.allowNetwork(c);\n"],
+    ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n    await port.allowServer(c, `http://127.0.0.1:${port}`);\n"],
     ["const takeDialogs = () => c.dialogs.splice(0).map((d) => `${d.type}: ${d.message}`);", "const takeDialogs = async () => (await port.pageAlerts(c)).map((d) => `alert: ${d.message}`);"],
     ["    takeDialogs();\n", "    await takeDialogs();\n"],
     ["styleDialogs = takeDialogs();", "styleDialogs = await takeDialogs();"],
@@ -133,7 +133,7 @@ export const PAGE_EDITS = {
       { from: '    await c.send("Runtime.enable");', until: "  });\n\n  test(\"the add-in loads" },
       `    await port.guard(c);
     // the frame's page is this test's own server's
-    await port.allowNetwork(c);
+    await port.allowServer(c, origin);
 `,
     ],
     [/const n = exceptions\.length;/g, "const n = (await exceptions()).length;"],

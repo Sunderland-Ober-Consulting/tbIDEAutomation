@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2027-01-01, protocol version 1.14; every owner decision taken.** A member
+**Status: draft 4, 2027-01-01, protocol version 1.15; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -160,6 +160,7 @@ window. All members optional; defaults are the safe ones.
   licence?: "registry" | "none",                        // default "registry"
   registry?: { tree?: RegistryKey, passThrough?: string[] },
   network?: "on" | "off" | "record",                    // default "record"
+  networkAllow?: string[],                              // default []
   clipboard?: "system" | "private",                     // default "private" (capability clipboard.private), else "system"
   shell?: "run" | "intercept",                          // default "intercept"
   exitRequests?: "honour" | "record",                   // default "honour"
@@ -185,6 +186,15 @@ window. All members optional; defaults are the safe ones.
 - `network: "off"` fails every request at once; `"record"` fails it and raises
   `network.requested {url, method}`; `"on"` lets it through. Error reports never leave the IDE in
   automation mode whatever this says.
+- **`networkAllow`** is the origins whose requests go through under `"off"` and `"record"` too, with no
+  `network.requested`, so that a client can have the IDE, an add-in or a page in the IDE reach a server
+  of the client's own while nothing else leaves. An origin is a scheme (`http`, `https`, `ws` or `wss`),
+  a host and, where it is not the scheme's own, a port: `http://127.0.0.1:5000`. It has no user name,
+  no path and no wildcard; anything else is `invalidParams` with `{member: "networkAllow"}`. A request
+  goes through when its URL has the scheme, the host and the port of an entry. The host is compared as
+  it is written, without regard to case, so `localhost` and `127.0.0.1` are two hosts. A request that
+  follows a redirect is checked by itself. This is protocol 1.15's: an IDE of 1.14 ignores it in
+  `configure`.
 - `clipboard: "private"` (capability `clipboard.private`): the IDE's copy and paste use a store
   of its own, read and written by `clipboard.*`. An IDE that does not list the capability
   refuses `"private"` with `unsupported`, here and in `ide.setClipboard`, and `configure` then
@@ -214,7 +224,8 @@ window. All members optional; defaults are the safe ones.
 
 `configure`'s members hold for the connection, but for these, which a request changes later with
 the member's shape (a member that is not an object is sent under its own name, as in
-`ide.setQuiet {quiet: false}`): `clock` (`ide.setClock`), `network` (`ide.setNetwork`),
+`ide.setQuiet {quiet: false}`): `clock` (`ide.setClock`), `network` and
+`networkAllow` (`ide.setNetwork {network?, networkAllow?}`, with at least one of them),
 `clipboard` (`ide.setClipboard`), `shell` (`ide.setShell`), `quiet` (`ide.setQuiet`),
 `tooltipDelayMs` (`ide.setTooltipDelay`), `substitutions` and `forbidden`
 (`ide.setSubstitutions {substitutions?, forbidden?}`), `recents` (`ide.setRecents`),
@@ -1485,7 +1496,7 @@ and asserts, among the rest:
   folder with it, and `addinsRoot` agrees with both; an add-in's `root` is `null` or an entry of
   `addinsRoots`, and a `file` that is given lies under it;
 - isolation: with `network: "record"` a package-server request (`test.requestPackageList`) is
-  `network.requested` and nothing leaves; with `shell: "intercept"` a link (`test.openLink`) is
+  `network.requested` and nothing leaves, also while `networkAllow` names another origin; with `shell: "intercept"` a link (`test.openLink`) is
   `shell.requested`; a `SaveIDESetting` the
   IDE makes appears in `registry.read` and nowhere real;
 - capture: a `forbidden` word in the clip fails the capture; `capture.vector`'s text runs match
