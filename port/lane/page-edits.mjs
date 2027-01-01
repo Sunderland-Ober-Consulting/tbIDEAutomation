@@ -696,6 +696,136 @@ const readGlyphs = async (c) => (await c.ask("editor.decorations")).lines.filter
     ],
   ],
 
+  "test/ide/forms.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    // the IDE's settings are its profile's and its registry tree's, so there is no page to guard
+    ['const G = "getCurrentFormEditorGlobals()";\n', ""],
+    [{ from: "// Blocks every call the flags do not guard", until: "const LEFT_DESCRIPTION = " }, ""],
+    [{ from: "// The description line of the active designer: its text", until: "const near = " }, ""],
+    ["    assert.equal(await c.evaluate(GUARD_JS), true);\n", ""],
+
+    // reading the designer
+    ["c.evaluate(SURFACE_JS)", "port.designerSurface(c)"],
+    ["c.evaluate(STATE_JS)", "port.designerState(c)"],
+    ["c.evaluate(SELECTED_JS)", "port.designerSelected(c)"],
+    ["c.evaluate(TABS_JS)", "port.tabs(c)"],
+    ["c.evaluate(MENU_OPEN_JS)", "port.menuOpen(c)"],
+    ["c.evaluate(BOXES_JS)", "port.boxes(c)"],
+    ["c.evaluate(PROPS_JS)", "port.designerProperties(c)"],
+    ['const zoom = () => c.evaluate("zoomSelect.value");', "const zoom = async () => String(await port.designerZoom(c));"],
+    ["c.evaluate(AT_JS(id))", "port.controlAt(c, id)"],
+    [
+      { from: "    const r = await c.evaluate(\n      `(() => { const r = ${G}.designer.getBoundingClientRect(); return { x: r.x + r.width * 0.97", until: "    await clickAt(r.x, r.y);" },
+      `    const f = await port.formBounds(c);
+    const r = { x: f.x + f.w * 0.97, y: f.y + f.h * 0.97 };
+`,
+    ],
+    // the designer gives the controls selected in no order
+    ["assert.deepEqual(await selected(), ids);", "assert.deepEqual(await selected(), [...ids].sort());"],
+    [{ from: "  async function answer(caption) {", until: "  // ---------------------------------------------------------------- menus" }, "  const answer = (caption) => port.answer(c, caption);\n\n"],
+
+    // the menus
+    ["  const menuItems = (sub = false) => c.evaluate(MENU_ITEMS_JS(sub));\n", ""],
+    [
+      { from: "  // Clicks a menu of the IDE's menu bar open", until: "  // ---------------------------------------------------------------- designers and tabs" },
+      "  const choose = (menu, item, sub = null) => port.choose(c, menu, item, sub);\n\n",
+    ],
+
+    // The designer's messages to the IDE are the page's own. Whether a change was sent shows in the tab's mark, in the
+    // form as the IDE holds it and in what Ctrl+Z does, which the tests read beside them.
+    [{ from: "  // The designer's messages since the last call", until: "  async function clickControl(" }, ""],
+    ['    assert.deepEqual(await messages(), ["onChanged", "onSignificantChange"]);\n', ""],
+    [/    assert\.deepEqual\(await messages\(\), \[\]\);\n/g, ""],
+    ["    t.diagnostic(`messages: ${J(await messages())}`);\n", ""],
+    ["    const sent = await messages();\n    t.diagnostic(J({ zoom: z, surface: s, state, sent }));", "    t.diagnostic(J({ zoom: z, surface: s, state }));"],
+    ['    assert.equal(sent.filter((m) => m === "onSignificantChange").length, 2);\n', ""],
+    ["      const sent = await messages();\n      const dirty = ", "      const dirty = "],
+    ["        sent,\n        dirty,", "        dirty,"],
+    ['if (dirty && sent.includes("onSignificantChange") && same) break;', "if (dirty && same) break;"],
+    ['tries.some((x) => x.dirty && x.sent.includes("onSignificantChange") && x.same)', "tries.some((x) => x.dirty && x.same)"],
+    ["      await messages();\n      await escapeThenMove();\n      const sent = await messages();\n", "      await escapeThenMove();\n"],
+    ["tries.push({ moved, sent, undone });", "tries.push({ moved, undone });"],
+    ['if (sent.includes("onSignificantChange") && near(undone, moved, 0.01)) break;', "if (near(undone, moved, 0.01)) break;"],
+    ['x.moved > 10.5 && x.sent.includes("onSignificantChange") && near(', "x.moved > 10.5 && near("],
+
+    // designers and tabs
+    [
+      { from: "    const ok = await waitFor(\n      c,\n      () =>\n        c.evaluate(\n          `(() => { const g = ${G}; return !!g && g.gotInitialFormData", until: "  // Opens a file as a double-click" },
+      `    assert.ok(await port.designerReady(c), "the designer never showed its form");
+  }
+`,
+    ],
+    [{ from: "  const openNode = (file) =>\n", until: "  async function openDesigner(" }, "  const openNode = (file) => port.openRow(c, file);\n"],
+    ["    assert.ok(await openNode(file), `the project has no file ${file}`);\n    await waitForDesigner();", "    await openFile(c, file);\n    await waitForDesigner();"],
+    [
+      { from: "  const TAB_CLOSE_JS = (name) => `(() => {", until: "  // Closes a tab with its close icon" },
+      `  const tabClose = async (name) => {
+    const t = await port.tabNamed(c, name);
+    return t && { ...(t.close ?? { x: t.x, y: t.y }), icon: !!t.close };
+  };
+`,
+    ],
+    [/c\.evaluate\(TAB_CLOSE_JS\(name\)\)/g, "tabClose(name)"],
+
+    // PROPERTIES and the panels
+    [/c\.evaluate\(PROP_BOX_JS\((name|"\w+")\)\)/g, "PROP_BOX"],
+    ["    const r = await PROP_BOX;\n    assert.ok(r, `PROPERTIES has no row ${name}`);", "    const r = await port.propertyBox(c, name);\n    assert.ok(r, `PROPERTIES has no row ${name}`);"],
+    ["    const r = await PROP_BOX;\n    await clickAt(r.x, r.y);\n", '    const r = await port.propertyBox(c, "Caption");\n    await clickAt(r.x, r.y);\n'],
+    ["    const r = await PROP_BOX;\n", '    const r = await port.propertyBox(c, "Left");\n'],
+    ['c.evaluate(PROP_TOOLTIP_JS("Left"))', 'port.propertyTooltip(c, "Left")'],
+    ['c.evaluate(`document.activeElement.tagName === "INPUT"`)', "port.focusedBox(c)"],
+    ["c.evaluate(DESCRIPTION_LINE_JS)", "port.textLine(c, LEFT_DESCRIPTION)"],
+    // What a box selects has no counterpart: a letter typed after Ctrl+A goes to the end, where End left the caret, or in the
+    // place of what was selected.
+    [
+      { from: "    const box = await c.evaluate(\n", until: '    await pressKey(c, "Escape");\n    assert.deepEqual(box' },
+      '    await typeText(c, "x");\n    const box = (await port.focusedBox(c))?.value;\n    await pressKey(c, "Backspace");\n',
+    ],
+    ['assert.deepEqual(box, { value: "Command1", start: 8, end: 8 });', 'assert.equal(box, "Command1x");'],
+    ["c.evaluate(HISTORY_ROWS_JS)", "port.historyRows(c)"],
+    [
+      {
+        from: "      await moveTo(r.x - 2, r.y);\n",
+        until: "          `(no tooltip on",
+      },
+      "      tips.push(\n        (await port.tooltipAt(c, r)) ??\n",
+    ],
+    ["(await c.evaluate(`editor.getModel().getLineMaxColumn(${line})`)) || 1", '(await c.ask("editor.get")).lineText.length + 1'],
+    [/c\.evaluate\(TOOLS_JS\("#bodyInner"\)\)/g, "port.toolboxTiles(c)"],
+    ["c.evaluate(TOOLS_JS('.floatingPanel[id=\"TOOLBOX\"]'))", "port.toolboxTiles(c, { floating: true })"],
+
+    // Lock Controls and the zoom box
+    // what the designer locks before the form is saved is in no answer of the protocol
+    ['    assert.deepEqual(await c.evaluate(`${G}.lockedControls`), ["Command1"]);\n    assert.equal((await tab(', '    assert.deepEqual(await c.evaluate("the locked controls of the designer"), ["Command1"]);\n    assert.equal((await tab('],
+    [/await c\.evaluate\(`\$\{G\}\.lockedControls`\)/g, "(await formState()).locked"],
+    ['await c.evaluate("zoomSelect.focus()");', "await port.focusZoomBox(c);"],
+    ['await c.evaluate("[...zoomSelect.options].map((o) => o.value)")', "(await port.zoomChoices(c)).map(String)"],
+    [
+      { from: "    const r = await c.evaluate(\n      `(() => { const r = ${G}.designer.getBoundingClientRect(); return { x: r.right - 100", until: "    await moveTo(r.x, r.y);\n    await sleep(1000);" },
+      `    const f = await port.formBounds(c);
+    const r = { x: f.x + f.w - 100, y: f.y + f.h - 50 };
+`,
+    ],
+
+    // The designer's pixels are reckoned from the twips of PROPERTIES, so the pixels here are those of the form's file.
+    ["    assert.ok(near((await surface()).Command1.L, 30));\n", "    assert.ok(near((await formState()).controls.Command1.L, 30));\n"],
+    ['assert.ok(near((await surface()).MyButton1.L, 40), "the typed 40', 'assert.ok(near((await formState()).controls.MyButton1.L, 40), "the typed 40'],
+
+    // Add Windows Form and Add Windows Report
+    [
+      { from: "      c.evaluate(\n        `(() => { const a = document.activeElement; return a && a.tagName === \"INPUT\" && /\\\\.tbform$/", until: "    );\n    assert.ok(offered" },
+      "      port.focusedBox(c).then((b) => (/\\.tbform$/.test(b?.value) ? b.value : null)),\n",
+    ],
+    [
+      { from: "        c.evaluate(\n          `(() => { const a = document.activeElement; return a && a.tagName === \"INPUT\" && /\\\\.tbreport$/", until: "      ),\n      \"no name box\"" },
+      "        port.focusedBox(c).then((b) => /\\.tbreport$/.test(b?.value)),\n",
+    ],
+    [
+      { from: "    const found = await c.evaluate(`(() => {\n      const out = [];", until: "    assert.equal(found.length, 1" },
+      "    const found = (await port.projectPaths(c)).filter((p) => p.split(\"/\").at(-1) === fileName);\n",
+    ],
+  ],
+
   "test/ide/language.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "const GUARD_JS = `", until: 'scenario("language"' }, ""],

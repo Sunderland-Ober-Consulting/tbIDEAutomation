@@ -1110,3 +1110,147 @@ test("page: the codes that language packs name, a later folder's pack in place o
   writeFileSync(path.join(b, "zz-zz.lang"), 'MenuCaptionFile: "x";');
   assert.deepEqual(kit.packCodes(kit.languagePacks(a, b)), { "en-gb.lang": ["TB0024", "TB5079"], "zz-zz.lang": [] });
 });
+
+// ------------------------------------------------------------------ the form designer
+
+const FORM = "/P/Sources/frmMain.tbform";
+const element = (handle, role, text, bounds, more = {}) => ({ handle, role, name: "", text, bounds, visible: true, focused: false, states: [], properties: {}, ...more });
+const absent = { code: "noSuchElement", message: "none" };
+// frmMain at 50 %, the form drawn at 200,100: Frame1 holds Text2, and Command2 is an array of one. Frame1 was moved
+// from 10 to 20 pixels, which its file does not have.
+function designer(more = {}) {
+  const control = (name, bounds, [L, T, W, H], { Index = -1, selected = false } = {}) => ({ name, type: "", bounds, selected, properties: { Name: name, Index, Left: L, Top: T, Width: W, Height: H } });
+  const controls = [
+    control("Text2", R(220, 165, 60, 12), [300, 450, 1800, 360], { selected: true }),
+    control("Frame1", R(210, 150, 100, 65), ["300", "1500", "3000", "1950"]),
+    control("Command2", R(325, 155, 50, 15), [3750, 1650, 1500, 450], { Index: 0, selected: true }),
+  ];
+  const file = [{
+    Name: "frmMain", Width: 400, Height: 320, __IDEOptions: { lockedControls: ["Frame1"] },
+    _children: [
+      { Name: "Frame1", Index: -1, Left: 10, Top: 100, Width: 200, Height: 130, _children: [{ Name: "Text2", Left: 20, Top: 30, Width: 120, Height: 24 }] },
+      { Name: "Command2", Index: 0, Left: 250, Top: 110, Width: 100, Height: 30 },
+    ],
+  }];
+  return { "designer.get": { kind: "form", file: FORM, controls, zoom: 0.5 }, "project.readFile": { text: JSON.stringify(file) }, ...more };
+}
+
+test("the designer: its controls as shown and as the file holds them, those selected, and where the form is", async () => {
+  const c = fake(designer());
+  assert.deepEqual(await kit.designerSurface(c), { Text2: { L: 20, T: 30, W: 120, H: 24 }, Frame1: { L: 20, T: 100, W: 200, H: 130 }, "Command2(0)": { L: 250, T: 110, W: 100, H: 30 } });
+  const state = await kit.designerState(c);
+  assert.deepEqual(state.controls.Frame1, { L: 10, T: 100, W: 200, H: 130 });
+  assert.deepEqual(Object.keys(state.controls), ["Frame1", "Text2", "Command2(0)"]);
+  assert.deepEqual(state.locked, ["Frame1"]);
+  assert.deepEqual(await kit.designerSelected(c), ["Command2(0)", "Text2"]);
+  assert.deepEqual(await kit.controlAt(c, "Command2(0)"), { x: 350, y: 162.5 });
+  assert.equal(await kit.controlAt(c, "Command2"), null);
+  assert.deepEqual(await kit.formBounds(c), { x: 200, y: 100, w: 200, h: 160 }, "from Frame1, since Text2 is not on the form itself");
+
+  // an IDE that names a control of an array with its index
+  const named = designer();
+  named["designer.get"].controls[2].name = "Command2(0)";
+  assert.deepEqual(Object.keys(await kit.designerSurface(fake(named))), ["Text2", "Frame1", "Command2(0)"]);
+
+  const none = (kind) => fake({ "designer.get": { kind, file: null, controls: [], zoom: 1 } });
+  assert.equal(await kit.designerSurface(none(null)), null);
+  assert.deepEqual(await kit.designerSurface(none("form")), {});
+  assert.deepEqual(await kit.designerSelected(none("form")), ["(form)"]);
+});
+
+test("the designer: ready once it shows the selected tab's file", async () => {
+  const tab = (file) => ({ tabs: [{ file: "/P/A.twin", selected: false }, { file, selected: true }] });
+  const idle = { "wait.idle": { idle: true } };
+  assert.equal(await kit.designerReady(fake(designer({ "editor.tabs": tab(FORM), ...idle })), { timeout: 0 }), true);
+  assert.equal(await kit.designerReady(fake(designer({ "editor.tabs": tab("/P/Sources/other.tbform"), ...idle })), { timeout: 0 }), false);
+  assert.equal(await kit.designerReady(fake({ "editor.tabs": tab(FORM), "designer.get": { kind: null, file: null, controls: [] }, ...idle }), { timeout: 0 }), false);
+});
+
+test("the designer: a file opened from its row, whose folders are opened first", async () => {
+  const row = (path, more = {}) => ({ text: path.split("/").at(-1), visible: true, expanded: true, data: { path, type: "folder" }, ...more });
+  const rows = [row("/P", { children: [row("/P/Sources", { children: [row(FORM, { data: { path: FORM, type: "designer" } })] })] })];
+  const c = fake({ "project.files": { items: [{ path: FORM }] }, "explorer.get": { rows, selected: [], mode: "object" }, "explorer.reveal": { bounds: R(0, 40, 200, 20) } });
+  assert.equal(await kit.openRow(c, FORM), true);
+  const acts = c.asked.filter(([m]) => /^(?:explorer\.(?:setMode|expand)|input\.)/.test(m));
+  assert.deepEqual(acts.slice(0, 3), [["explorer.setMode", { mode: "file" }], ["explorer.expand", { path: "/P" }], ["explorer.expand", { path: "/P/Sources" }]]);
+  assert.deepEqual(acts.slice(3).map(([, p]) => [p.x, p.y, p.clickCount]), [[30, 50, 1], [30, 50, 2]]);
+  assert.equal(await kit.openRow(c, "/P/None"), false);
+});
+
+test("a menu's item and its submenu's, by the start of their texts; one that is greyed or missing is named", async () => {
+  const item = (text, enabled = true) => ({ text, enabled });
+  const c = fake({ "menu.open": ({ path }) => ({ items: path.length === 1 ? [item("&Align"), item("Lock Controls", false)] : [item("&Left"), item("Center (Horizontal)")] }) });
+  await kit.choose(c, "Format", "Align", "Center (H");
+  assert.deepEqual(c.asked.splice(0), [
+    ["menu.open", { path: ["Format"] }], ["menu.open", { path: ["Format", "&Align"] }], ["menu.invoke", { path: ["Format", "&Align", "Center (Horizontal)"] }],
+  ]);
+  await assert.rejects(kit.choose(c, "Format", "Lock"), /Format > Lock is greyed: Align \| Lock Controls/);
+  assert.equal(c.asked.at(-1)[0], "menu.close");
+  await assert.rejects(kit.choose(c, "Format", "Align", "Top"), /Format > Align > Top is missing: Left \| Center/);
+});
+
+test("the designer's zoom box: what it offers, and the focus it takes with its list closed", async () => {
+  const box = element(7, "comboBox", "", R(0, 0, 80, 20), { properties: { value: "100 %" } });
+  let clicks = 0;
+  const c = fake({
+    "element.find": () => ({ nodes: [element(6, "comboBox", "", R(0, 0, 80, 20), { properties: { value: "win32" } }), { ...box, focused: clicks === 2 }] }),
+    "element.items": ({ handle }) => ({ items: handle === 7 ? [{ text: "25 %" }, { text: "100 %" }] : [] }),
+    "element.click": ({ handle }) => void (handle === 7 && clicks++),
+  });
+  assert.deepEqual(await kit.zoomChoices(c), [0.25, 1]);
+  await kit.focusZoomBox(c);
+  assert.equal(clicks, 2);
+  await assert.rejects(kit.zoomChoices(fake({ "element.find": { nodes: [] } })), /shows no zoom box/);
+});
+
+test("PROPERTIES: its rows, the box beside a property's name, and the tooltip of a value", async () => {
+  const pane = R(800, 300, 200, 300);
+  const nodes = [
+    element(1, "label", "Left", R(10, 320, 80, 20)), // the Format menu's item, outside the panel
+    element(2, "textBox", "", R(100, 320, 80, 20)),
+    element(3, "label", "Left", R(800, 900, 90, 20)), // scrolled out of view
+    element(4, "textBox", "", R(900, 880, 100, 20)),
+    element(5, "textBox", "", R(900, 900, 100, 20)),
+    element(6, "label", "Top", R(800, 340, 90, 20)),
+  ];
+  const c = fake({
+    "designer.properties": { rows: [{ name: "Font", value: "", children: [{ name: "FontSize", value: "9" }] }, { name: "Left", value: "150" }] },
+    "layout.get": { panels: [{ title: "Properties - Command1", shown: true, docked: true, bounds: pane }] },
+    "element.tree": { nodes, children: {} },
+    "element.scrollIntoView": ({ handle }) => ({ bounds: handle === 5 ? R(900, 400, 100, 20) : null }),
+    "element.find": () => (c.asked.at(-2)[1].x === 950 ? { nodes: [element(9, "tooltip", "Adjusts the left position", R(0, 0, 1, 1))] } : absent),
+  });
+  assert.deepEqual(await kit.designerProperties(c), [{ name: "Font", value: "" }, { name: "FontSize", value: "9" }, { name: "Left", value: "150" }]);
+  assert.deepEqual(await kit.propertyBox(c, "Left"), { x: 950, y: 410 });
+  assert.equal(await kit.propertyBox(c, "Width"), null);
+  await assert.rejects(kit.propertyBox(c, "Top"), /no box beside Top/);
+  assert.equal(await kit.propertyTooltip(c, "Left"), "Adjusts the left position");
+  await assert.rejects(kit.propertyBox(fake({ "layout.get": { panels: [] } }), "Left"), /shows no PROPERTIES panel/);
+});
+
+test("a line of text: whether any point of it can be seen, its tooltip left out", async () => {
+  const line = element(5, "label", "Adjusts", R(100, 500, 200, 20));
+  const over = (path) => fake({
+    "element.find": { nodes: [element(4, "tooltip", "Adjusts", R(0, 0, 9, 9)), line] },
+    "element.hitTest": ({ x }) => (x > 200 ? { code: "invalidParams", message: "outside" } : { node: {}, path }),
+  });
+  assert.deepEqual(await kit.textLine(over([8, 5, 1]), "Adjusts"), { text: "Adjusts", shown: true, box: [100, 500, 200, 20] });
+  assert.equal((await kit.textLine(over([8, 1]), "Adjusts")).shown, false);
+  assert.deepEqual(await kit.textLine(fake({ "element.find": absent }), "Adjusts"), { text: null, shown: false });
+});
+
+test("the HISTORY panel's rows, and the TOOLBOX's tiles when it is docked or floats", async () => {
+  const tree = [element(1, "treeItem", "frmMain.tbform\n12:00", R(600, 320, 300, 20)), element(2, "treeItem", "Sources", R(0, 320, 200, 20))];
+  const panels = (docked) => ({ panels: [{ title: "HISTORY", shown: true, docked: false, bounds: R(600, 300, 300, 200) }, { title: "TOOLBOX", shown: true, docked, bounds: R(0, 0, 9, 9) }] });
+  const at = (docked) => fake({
+    "layout.get": panels(docked),
+    "element.find": ({ selector: { role } }) => (role === "treeItem" ? { nodes: tree } : absent),
+    "designer.toolbox": { tiles: [{ name: "Pointer", bounds: R(0, 0, 20, 20) }, { name: "Label", bounds: null }] },
+  });
+  assert.deepEqual(await kit.historyRows(at(true)), [{ text: "frmMain.tbform 12:00", x: 660, y: 330 }]);
+  assert.equal(await kit.historyRows(fake({ "layout.get": { panels: [] } })), null);
+  const pointer = [{ name: "Pointer", x: 10, y: 10 }];
+  assert.deepEqual(await kit.toolboxTiles(at(true)), pointer);
+  assert.deepEqual(await kit.toolboxTiles(at(false)), []);
+  assert.deepEqual(await kit.toolboxTiles(at(false), { floating: true }), pointer);
+});

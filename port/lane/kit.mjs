@@ -1383,6 +1383,185 @@ export async function variableBox(c) {
 /** Whether no tooltip shows. */
 export const tooltipGone = async (c) => (await tooltip(c)) === null;
 
+// ------------------------------------------------------------------ the form designer
+
+const TWIPS = 15; // in a pixel at 1x: designer.get has the values as PROPERTIES shows them, in twips, and a form's file in pixels
+const nameOf = (name, index) => (/\(\d+\)$/.test(name) || index === undefined || index === null || index === "" || Number(index) < 0 ? name : `${name}(${index})`);
+const controlId = ({ name, properties: p }) => nameOf(name, p.Index);
+
+/** The controls of the open designer as it shows them, by name and index: { L, T, W, H } in pixels; null with no designer open. */
+export async function designerSurface(c) {
+  const { kind, controls } = await ask(c, "designer.get");
+  if (!kind) return null;
+  const px = (v) => Number(v) / TWIPS;
+  return Object.fromEntries(controls.map((x) => [controlId(x), { L: px(x.properties.Left), T: px(x.properties.Top), W: px(x.properties.Width), H: px(x.properties.Height) }]));
+}
+
+/** The open designer's form as its file holds it in the IDE, saved or not, which is what a save writes: each control, the form's own size, and the locked controls. */
+export async function designerState(c) {
+  const { file } = await ask(c, "designer.get");
+  const [form] = JSON.parse(await fileText(c, file));
+  const controls = {};
+  const walk = (o) => {
+    for (const x of o._children ?? []) {
+      controls[nameOf(x.Name, x.Index)] = { L: x.Left, T: x.Top, W: x.Width, H: x.Height };
+      walk(x);
+    }
+  };
+  walk(form);
+  return { controls, locked: form.__IDEOptions?.lockedControls ?? [], top: (form._children ?? []).map((x) => nameOf(x.Name, x.Index)), width: form.Width, height: form.Height };
+}
+
+/** The controls selected, sorted by name; the form, `(form)`, when none is. */
+export async function designerSelected(c) {
+  const ids = (await ask(c, "designer.get")).controls.filter((x) => x.selected).map(controlId);
+  return ids.length ? ids.sort() : ["(form)"];
+}
+/** The middle of a control of the open designer; null when it draws none of that name. */
+export async function controlAt(c, id) {
+  const x = (await ask(c, "designer.get")).controls.find((k) => controlId(k) === id);
+  return x?.bounds ? centre(x.bounds) : null;
+}
+/**
+ * Where the open designer draws the form: { x, y, w, h }. designer.get gives the place of a control and not the form's, so
+ * it is reckoned from a control that lies on the form itself.
+ */
+export async function formBounds(c) {
+  const { controls, zoom } = await ask(c, "designer.get");
+  const { top, width, height } = await designerState(c);
+  const one = controls.find((x) => x.bounds && top.includes(controlId(x)));
+  if (!one) throw new Error("the designer draws no control on the form itself");
+  const from = (v) => (Number(v) / TWIPS) * zoom;
+  return { x: one.bounds.x - from(one.properties.Left), y: one.bounds.y - from(one.properties.Top), w: width * zoom, h: height * zoom };
+}
+/** Whether the selected tab's designer shows its form, or does within `timeout`. */
+export async function designerReady(c, { timeout = 30000 } = {}) {
+  const open = await until(async () => {
+    const tab = (await ask(c, "editor.tabs")).tabs.find((t) => t.selected);
+    const { kind, file } = await ask(c, "designer.get");
+    return !!kind && !!tab && tab.file === file;
+  }, timeout);
+  return open && idle(c, ["ui", "editor"], { quietMs: 300, timeout });
+}
+/** Opens a file by a double-click on its row in the Project Explorer, and waits for nothing; false when the project has none of that path. */
+export async function openRow(c, file) {
+  if (!(await exists(c, file))) return false;
+  if ((await ask(c, "explorer.get")).mode !== "file") await ask(c, "explorer.setMode", { mode: "file" });
+  const parts = file.split("/").slice(1, -1);
+  for (const i of parts.keys()) await ask(c, "explorer.expand", { path: `/${parts.slice(0, i + 1).join("/")}` });
+  const at = await nodeAt(c, file);
+  if (!at) return false;
+  await clickAt(c, at.x, at.y);
+  await clickAt(c, at.x, at.y, { clickCount: 2 });
+  return true;
+}
+
+/** An item of a menu of the bar, or of its submenu, each by the start of its text; throws when one is missing or greyed. */
+export async function choose(c, menu, item, sub = null) {
+  const path = [menu];
+  for (const start of sub ? [item, sub] : [item]) {
+    const { items } = await ask(c, "menu.open", { path: [...path] });
+    const found = items.find((i) => plain(i.text).startsWith(start));
+    if (!found?.enabled) {
+      await ask(c, "menu.close");
+      throw new Error(`${[...path.map(plain), start].join(" > ")} is ${found ? "greyed" : "missing"}: ${items.map((i) => plain(i.text)).join(" | ")}`);
+    }
+    path.push(found.text);
+  }
+  await ask(c, "menu.invoke", { path });
+  await sleep(600);
+}
+
+export const designerZoom = async (c) => (await ask(c, "designer.get")).zoom;
+// The box in the designer that shows its zoom.
+async function zoomBox(c) {
+  const boxes = (await ask(c, "element.find", { selector: { role: "comboBox" }, all: true })).nodes;
+  const box = boxes.find((n) => n.visible && /^\d+ ?%$/.test(flat(n.properties.value ?? n.text)));
+  if (!box) throw new Error("the designer shows no zoom box");
+  return box;
+}
+/** The zooms that the box offers, as factors. */
+export const zoomChoices = async (c) => (await ask(c, "element.items", { handle: (await zoomBox(c)).handle })).items.map((i) => parseFloat(i.text) / 100);
+/** Gives the zoom box the focus: one click opens its list, and another closes it. */
+export async function focusZoomBox(c) {
+  const { handle } = await zoomBox(c);
+  await ask(c, "element.click", { handle });
+  await sleep(300);
+  await ask(c, "element.click", { handle });
+  if (!(await until(async () => (await zoomBox(c)).focused, 3000))) throw new Error("the zoom box has not taken the focus");
+}
+
+// A panel that shows, by the start of its title; null when none does.
+const shownPanel = async (c, title) => (await ask(c, "layout.get")).panels.find((p) => p.shown && p.title.trim().toUpperCase().startsWith(title)) ?? null;
+
+/** The rows of PROPERTIES, each with its value, those under another row too. */
+export async function designerProperties(c) {
+  const walk = (rows) => rows.flatMap((r) => [{ name: r.name, value: r.value }, ...walk(r.children ?? [])]);
+  return walk((await ask(c, "designer.properties")).rows);
+}
+/**
+ * The middle of the box that holds a property's value in PROPERTIES, scrolled into view; null with no such row. The
+ * box is the nearest one to the right of the property's name and level with it.
+ */
+export async function propertyBox(c, name) {
+  const pane = await shownPanel(c, "PROPERTIES");
+  if (!pane) throw new Error("the IDE shows no PROPERTIES panel");
+  const across = (n) => centre(n.bounds).x >= pane.bounds.x && centre(n.bounds).x <= pane.bounds.x + pane.bounds.w;
+  const nodes = (await ask(c, "element.tree")).nodes.filter((n) => n.visible && n.bounds.w && n.bounds.h && across(n));
+  const labels = nodes.filter((n) => n.text.trim() === name);
+  for (const label of labels) {
+    const { y } = centre(label.bounds);
+    const [box] = nodes
+      .filter((n) => ["textBox", "comboBox", "checkBox"].includes(n.role) && n.bounds.x > label.bounds.x && y >= n.bounds.y && y <= n.bounds.y + n.bounds.h)
+      .sort((a, b) => a.bounds.x - b.bounds.x);
+    if (box) return centre((await ask(c, "element.scrollIntoView", { handle: box.handle })).bounds);
+  }
+  if (labels.length) throw new Error(`PROPERTIES has no box beside ${name}`);
+  return null;
+}
+/** What the tooltip says once the mouse rests at a place; null when none comes. */
+export async function tooltipAt(c, { x, y }, { timeout = 5000 } = {}) {
+  await ask(c, "input.pointer", { action: "move", x: x - 2, y });
+  await ask(c, "input.pointer", { action: "move", x, y });
+  return until(() => tooltip(c), timeout);
+}
+/** The tooltip of a property's value in PROPERTIES; the mouse is then taken away. */
+export async function propertyTooltip(c, name) {
+  const at = await propertyBox(c, name);
+  const said = at && (await tooltipAt(c, at));
+  await mouseAway(c);
+  return said;
+}
+/** The line that holds `text`, no tooltip: whether any of nine points along it can be seen; a null `text` when there is none. */
+export async function textLine(c, text) {
+  const found = await unless(["noSuchElement"], [], async () => (await ask(c, "element.find", { selector: { text }, all: true })).nodes);
+  const line = found.find((n) => n.role !== "tooltip");
+  if (!line) return { text: null, shown: false };
+  const { x, y, w, h } = line.bounds;
+  let shown = false;
+  for (const f of [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 0.98]) {
+    // a point outside the window is invalidParams
+    const path = await unless(["invalidParams"], [], async () => (await ask(c, "element.hitTest", { x: x + w * f, y: y + h / 2 })).path);
+    shown ||= path.includes(line.handle);
+  }
+  return { text: line.text.trim(), shown, box: [x, y, w, h].map(Math.round) };
+}
+
+/** The rows of the HISTORY panel, where to rest the mouse on each; null when it does not show. */
+export async function historyRows(c) {
+  const pane = await shownPanel(c, "HISTORY");
+  if (!pane) return null;
+  const items = [...(await shownIn(c, "treeItem", pane.bounds)), ...(await shownIn(c, "listItem", pane.bounds))];
+  return items.map(({ text, bounds: b }) => ({ text: flat(text), x: b.x + Math.min(60, b.w / 2), y: b.y + b.h / 2 }));
+}
+
+/** The tiles that the TOOLBOX shows, and where to press each; none when it is not docked, or not floating, as asked. */
+export async function toolboxTiles(c, { floating = false } = {}) {
+  const pane = await shownPanel(c, "TOOLBOX");
+  if (!pane || pane.docked === floating) return [];
+  return (await ask(c, "designer.toolbox")).tiles.filter((t) => t.bounds?.w).map((t) => ({ name: t.name.trim(), ...centre(t.bounds) }));
+}
+
 // ------------------------------------------------------------------ the console's colours
 
 /**
