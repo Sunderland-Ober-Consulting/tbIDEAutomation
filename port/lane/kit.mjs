@@ -14,7 +14,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { answerMessageBox, ask, clickAt, command, listViewItems, notifications, pressKey, typeText } from "../protocol-operate.mjs";
+import { answerMessageBox, ask, clickAt, command, elementRect, listViewItems, notifications, pressKey, typeText } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
 export { nextIde };
@@ -1781,4 +1781,77 @@ export async function resizeEdge(c, id, edge) {
   return edge === "right" ? { x: left + width - 1, y: top + height / 2 } : { x: left + width / 2, y: top + height - 1 };
 }
 
-export { notifications, until };
+// ------------------------------------------------------------------ a web page in a tool window
+
+/** Lets the IDE's requests through: under configure's default, `record`, one to a server of the test's own fails too. */
+export const allowNetwork = (c) => ask(c, "ide.setNetwork", { network: "on" });
+/** The errors that the IDE's own code did not catch, since guard(), each as its first line, without the browser's word Uncaught. */
+export const pageErrors = async (c) =>
+  recorded(c, "pageErrors", (event, p) => (event === "ide.internalError" ? [p.message.split("\n")[0].replace(/^Uncaught (?:\(in promise\) )?/, "")] : []), { keep: true });
+
+/** The embedded frame whose URL begins with `origin`, or null. */
+export const frameOf = async (c, origin) => (await ask(c, "web.frames")).frames.find((f) => f.url.startsWith(origin)) ?? null;
+// A method of the browser of that frame.
+async function devtools(c, origin, method, params = {}) {
+  const frame = await frameOf(c, origin);
+  if (!frame) throw new Error(`no frame on ${origin}`);
+  return (await ask(c, "web.devtools", { frame: frame.id, method, params })).result;
+}
+// The browser's node for the first element in the frame that `css` matches.
+async function frameNode(c, origin, css) {
+  await devtools(c, origin, "DOM.enable");
+  const { root } = await devtools(c, origin, "DOM.getDocument");
+  const { nodeId } = await devtools(c, origin, "DOM.querySelector", { nodeId: root.nodeId, selector: css });
+  if (!nodeId) throw new Error(`the page in the frame has no ${css}`);
+  return nodeId;
+}
+/** The middle of an element of the frame's page, in the frame's own coordinates. */
+export async function frameElement(c, origin, css) {
+  const { model } = await devtools(c, origin, "DOM.getBoxModel", { nodeId: await frameNode(c, origin, css) });
+  const [x, y] = [0, 1].map((k) => model.border.filter((_, i) => i % 2 === k));
+  const middle = (v) => (Math.min(...v) + Math.max(...v)) / 2;
+  return { x: middle(x), y: middle(y) };
+}
+/** The title of the frame's page; "" while it has none, or while another page is loading. */
+export const frameTitle = async (c, origin) =>
+  unless(["refused", "noSuchElement"], "", async () => {
+    await devtools(c, origin, "DOM.enable");
+    const { root } = await devtools(c, origin, "DOM.getDocument");
+    const { nodeId } = await devtools(c, origin, "DOM.querySelector", { nodeId: root.nodeId, selector: "title" });
+    return nodeId ? (await devtools(c, origin, "DOM.getOuterHTML", { nodeId })).outerHTML.replace(/<[^>]*>/g, "") : "";
+  });
+/** How far down the frame's page is scrolled. */
+export const frameScroll = async (c, origin) => (await devtools(c, origin, "Page.getLayoutMetrics")).cssLayoutViewport.pageY;
+/** A property of the computed style of an element of the frame's page. */
+export async function frameStyle(c, origin, css, name) {
+  const nodeId = await frameNode(c, origin, css);
+  await devtools(c, origin, "CSS.enable");
+  const { computedStyle } = await devtools(c, origin, "CSS.getComputedStyleForNode", { nodeId });
+  return computedStyle.find((p) => p.name === name)?.value ?? null;
+}
+
+// The element with an add-in's own id in a tool window.
+const ownElement = async (c, { toolWindow: w, css }) => (await ask(c, "element.find", { selector: { id: `${w}/${css.replace(/^#/, "")}` } })).nodes[0];
+export const hasFocus = async (c, target) => (await ownElement(c, target)).focused;
+/** Whether all the text that an element of a tool window draws is bold. */
+export async function isBold(c, target) {
+  const { runs } = await ask(c, "capture.text", { target: { handle: (await ownElement(c, target)).handle } });
+  const drawn = runs.filter((r) => r.text.trim());
+  return drawn.length > 0 && drawn.every((r) => r.font.weight >= 600);
+}
+/** Where the content of a tool window is, as elementRect gives a place. */
+export async function toolWindowBody(c, id) {
+  const { x, y, w, h } = (await ask(c, "element.describe", { handle: (await windowOf(c, id)).root })).node.bounds;
+  return { x, y, width: w, height: h };
+}
+/** The tool windows but `id`, each with its id, its title, and those of its elements whose own ids `re` matches, in order. */
+export async function otherToolWindows(c, id, re) {
+  const out = [];
+  for (const w of (await ask(c, "toolWindow.list")).windows.filter((x) => x.id !== id)) {
+    const own = (await elementsOf(c, w.root)).filter((n) => n.id.startsWith(`${w.id}/`)).map((n) => n.id.slice(w.id.length + 1));
+    out.push({ id: w.id, title: w.title, divs: own.filter((x) => re.test(x)) });
+  }
+  return out;
+}
+
+export { elementRect, notifications, until };

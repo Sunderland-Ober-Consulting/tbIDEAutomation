@@ -433,6 +433,72 @@ test("page: the CodeLens entries of the editor, without the links of an open hov
   assert.equal((await kit.lenses(at(undefined))).length, 3);
 });
 
+test("page: the page in a tool window's frame: its title, an element's middle, its scroll and a style", async () => {
+  const browser = {
+    "DOM.getDocument": { root: { nodeId: 1 } },
+    "DOM.querySelector": ({ selector }) => ({ nodeId: { title: 2, h1: 3, body: 4 }[selector] ?? 0 }),
+    "DOM.getOuterHTML": { outerHTML: "<title>Fixture A</title>" },
+    "DOM.getBoxModel": { model: { border: [8, 10, 108, 10, 108, 30, 8, 30] } },
+    "Page.getLayoutMetrics": { cssLayoutViewport: { pageX: 0, pageY: 400 } },
+    "CSS.getComputedStyleForNode": { computedStyle: [{ name: "color", value: "red" }, { name: "background-color", value: "rgb(17, 17, 17)" }] },
+  };
+  const origin = "http://localhost:5/";
+  const at = (more = {}) =>
+    fake({
+      "web.frames": { frames: [{ id: "x", url: "http://localhost:9/" }, { id: "f", url: `${origin}a.html` }] },
+      "web.devtools": ({ frame, method, params }) => {
+        assert.equal(frame, "f");
+        const a = { ...browser, ...more }[method];
+        const r = typeof a === "function" ? a(params) : a;
+        return r?.code ? r : { result: r ?? {} };
+      },
+    });
+  assert.equal((await kit.frameOf(at(), origin)).url, `${origin}a.html`);
+  assert.equal(await kit.frameTitle(at(), origin), "Fixture A");
+  assert.equal(await kit.frameTitle(at({ "DOM.querySelector": { code: "refused", message: "no node" } }), origin), "");
+  assert.deepEqual(await kit.frameElement(at(), origin, "h1"), { x: 58, y: 20 });
+  await assert.rejects(kit.frameElement(at(), origin, "#none"), /has no #none/);
+  assert.equal(await kit.frameScroll(at(), origin), 400);
+  assert.equal(await kit.frameStyle(at(), origin, "body", "background-color"), "rgb(17, 17, 17)");
+  await assert.rejects(kit.frameScroll(at(), "http://other/"), /no frame on/);
+  // every method is one that SPEC.md's allow-list has
+  const spec = readFileSync(new URL("../spec/SPEC.md", import.meta.url), "utf8");
+  const list = spec.slice(spec.indexOf("  The methods allowed, one by one:"), spec.indexOf("  Everything else is `webRefused`"));
+  const source = readFileSync(new URL("./lane/kit.mjs", import.meta.url), "utf8");
+  const used = [...source.matchAll(/devtools\(c, origin, "([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(used.length > 5);
+  assert.deepEqual(used.filter((m) => !list.includes(`\`${m}\``)), []);
+});
+
+test("page: an add-in's own elements: bold, focused, and those of a window with no id", async () => {
+  const node = (handle, id, more = {}) => ({ handle, id, focused: false, bounds: R(1, 2, 3, 4), ...more });
+  const at = (weight) =>
+    fake({
+      "toolWindow.list": { windows: [{ id: "W", title: "ONE", root: 1 }, { id: "", title: "NO ID 2", root: 5 }] },
+      "element.find": { nodes: [node(2, "W/p", { focused: true })] },
+      "element.describe": { node: node(1, "W") },
+      "element.tree": { nodes: [node(5, "t"), node(6, "/noid2"), node(7, "/other"), node(8, "/noid1again")], children: { 5: [6, 7, 8] } },
+      "capture.text": { runs: [{ text: "bold", font: { weight } }, { text: " ", font: { weight: 400 } }] },
+    });
+  const p = { toolWindow: "W", css: "#p" };
+  const c = at(700);
+  assert.equal(await kit.isBold(c, p), true);
+  assert.deepEqual(c.asked, [["element.find", { selector: { id: "W/p" } }], ["capture.text", { target: { handle: 2 } }]]);
+  assert.equal(await kit.isBold(at(400), p), false);
+  assert.equal(await kit.hasFocus(c, p), true);
+  assert.deepEqual(await kit.toolWindowBody(c, "W"), { x: 1, y: 2, width: 3, height: 4 });
+  assert.deepEqual(await kit.otherToolWindows(c, "W", /^noid/), [{ id: "", title: "NO ID 2", divs: ["noid2", "noid1again"] }]);
+});
+
+test("page: the errors that the IDE's code did not catch are kept, one line each", async () => {
+  const c = fake();
+  c.caps.add("ide.internalError");
+  await kit.guard(c);
+  c.raise("ide.internalError", { message: "Uncaught TypeError: no x\n    at f", where: "main.js" });
+  assert.deepEqual(await kit.pageErrors(c), ["TypeError: no x"]);
+  assert.deepEqual(await kit.pageErrors(c), ["TypeError: no x"]);
+});
+
 test("page: two tool windows, one in front of the other, and the focus in the first", async () => {
   const win = (id, title, root) => ({ id, title, root });
   const panel = (title, z, more = {}) => ({ id: title, title, z, shown: true, docked: false, ...more });

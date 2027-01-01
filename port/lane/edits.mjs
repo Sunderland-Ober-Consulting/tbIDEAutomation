@@ -328,6 +328,12 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
+  "test/addin/panes.test.mjs": [
+    // variables that the add-in's inline handlers set in the IDE's own page, and an element's onclick there
+    '    assert.equal(await waitFor(c, (c) => c.evaluate("window.__p4error")), "object");',
+    '    assert.equal(await waitFor(c, (c) => c.evaluate("window.__p4click")), "object");',
+    "      await c.evaluate(`(() => { const e = toolWindowsById[${JSON.stringify(W)}].bodyElement",
+  ],
   "test/addin/toolwindow-layouts.test.mjs": [
     // the place that the page keeps for a floating window, in floatingToolWindowsData
     "    await c.evaluate(`(() => {",

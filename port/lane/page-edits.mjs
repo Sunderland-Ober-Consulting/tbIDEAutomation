@@ -79,7 +79,7 @@ export const PAGE_EDITS = {
     [{ from: "// The CodeLens items Monaco draws in the code editor", until: "// ------------------------------------------------------------------ the tests\n" }, ""],
     ["c.evaluate(LENSES_JS)", "port.lenses(c)"],
     // an alert of the page's is a native message box, which the guard records
-    ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n"],
+    ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n    await port.allowNetwork(c);\n"],
     ["const takeDialogs = () => c.dialogs.splice(0).map((d) => `${d.type}: ${d.message}`);", "const takeDialogs = async () => (await port.pageAlerts(c)).map((d) => `alert: ${d.message}`);"],
     ["    takeDialogs();\n", "    await takeDialogs();\n"],
     ["styleDialogs = takeDialogs();", "styleDialogs = await takeDialogs();"],
@@ -108,6 +108,66 @@ export const PAGE_EDITS = {
     ],
     [{ from: "    const ran = await c.evaluate(\n", until: "    t.diagnostic(ran);" }, '    const ran = await port.editorCommand(c, commandId, "page");\n'],
     ["assert.equal(ran, `Error: command '${commandId}' not found`);", 'assert.equal(ran, "not found");'],
+  ],
+
+  // The page in the frame is read through web.devtools. What an inline handler leaves in the IDE's own page, and an
+  // element's onclick there, have no counterpart (LEFT in edits.mjs).
+  "test/addin/panes.test.mjs": [
+    ['import { listen } from "../../scripts/lib/tb-cdp.mjs";\n', ""],
+    ['import { frameEval, frameOf, serveLoopback } from "./pages.mjs";', 'import { serveLoopback } from "./pages.mjs";'],
+    after('import { scenario } from "./scenario.mjs";'),
+    [
+      { from: "const rectOf = (c, css) =>", until: "// Click an element of the page in the frame" },
+      `const rectOf = (c, css) => port.elementRect(c, { toolWindow: W, css });
+
+`,
+    ],
+    [
+      { from: "  const e = await frameEval(\n", until: "  await clickAt(c, f.x + e.x, f.y + e.y);" },
+      `  const e = await port.frameElement(c, origin, css);
+`,
+    ],
+    // an exception that the IDE's page does not catch is ide.internalError
+    ["  const exceptions = [];\n", "  const exceptions = () => port.pageErrors(c);\n"],
+    [
+      { from: '    await c.send("Runtime.enable");', until: "  });\n\n  test(\"the add-in loads" },
+      `    await port.guard(c);
+    // the frame's page is this test's own server's
+    await port.allowNetwork(c);
+`,
+    ],
+    [/const n = exceptions\.length;/g, "const n = (await exceptions()).length;"],
+    ["waitFor(c, () => exceptions.length > n)", "waitFor(c, async () => (await exceptions()).length > n)"],
+    ["assert.match(exceptions[n], ", "assert.match((await exceptions())[n], "],
+    ["assert.deepEqual(exceptions.slice(n), []);", "assert.deepEqual((await exceptions()).slice(n), []);"],
+    [
+      { from: "    assert.equal(\n      await c.evaluate(`toolWindowsById[${JSON.stringify(W)}].bodyElement.querySelector(\"#p4bold\")", until: "    // The <img>'s onerror ran" },
+      `    assert.ok(await port.isBold(c, { toolWindow: W, css: "#p4bold" }), "the <b> of the innerHTML is not drawn bold");
+`,
+    ],
+    // the display that the page gives the root is the page's own: the window shows, and the frame fills it
+    [
+      { from: '    assert.equal(await c.evaluate(`toolWindowsById[${JSON.stringify(W)}].bodyElement.style.display`), "block");', until: '    const frame = await rectOf(c, "#p3frame");' },
+      `    assert.equal((await toolWindow(c, W)).visible, true);
+    const body = await port.toolWindowBody(c, W);
+`,
+    ],
+    [/\bframeOf\(c, origin\)/g, "port.frameOf(c, origin)"],
+    ['(await frameEval(c, origin, "document.readyState")) === "complete"', '(await port.frameTitle(c, origin)) === "Fixture A"'],
+    ['await frameEval(c, origin, "document.title")', "await port.frameTitle(c, origin)"],
+    ['(await frameEval(c, origin, "scrollY")) > 0', "(await port.frameScroll(c, origin)) > 0"],
+    ['    await frameEval(c, origin, "scrollTo(0, 0)");\n', `    await c.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: -4000 });
+    assert.ok(await waitFor(c, async (c) => (await port.frameScroll(c, origin)) === 0), "the page did not scroll back");
+`],
+    ['frameEval(c, origin, "document.hasFocus()")', 'port.hasFocus(c, { toolWindow: W, css: "#p3frame" })'],
+    ['waitFor(c, (c) => frameEval(c, origin, "document.title"))', 'waitFor(c, async (c) => (await port.frameTitle(c, origin)) || null)'],
+    // the pages draw a dark background where prefers-color-scheme is dark
+    ['await frameEval(c, origin, `matchMedia("(prefers-color-scheme: dark)").matches`)', '(await port.frameStyle(c, origin, "body", "background-color")) === "rgb(17, 17, 17)"'],
+    ['await c.evaluate("getBaseThemeName()")', '(await c.ask("theme.get")).group'],
+    [
+      { from: "      await c.evaluate(`Object.entries(toolWindowsById)", until: '      [{ id: "", title: "NO ID 2"' },
+      "      await port.otherToolWindows(c, W, /^noid/),\n",
+    ],
   ],
 
   "test/addin/references.test.mjs": [
