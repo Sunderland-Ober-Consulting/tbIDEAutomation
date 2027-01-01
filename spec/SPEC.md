@@ -867,6 +867,10 @@ is kept for clients of protocol 1.1, and `addinsRoots` replaces it.
 | `compiler.licence` | `{set, edition}` |
 | `compiler.services` | `{state, text}` |
 
+A `compiler.response` has the `id` of its `compiler.request`, of the same type, whatever form the
+compiler's own answer gives it in, and so has `test.responseHeld`. An answer to a request that the
+IDE did not see has `ms` -1.
+
 The sequence number grows by one per compile of one compiler process; a compile the IDE joins
 to an earlier one (the compiler's first two) is one sequence number. A compile from before a
 restart never completes after it.

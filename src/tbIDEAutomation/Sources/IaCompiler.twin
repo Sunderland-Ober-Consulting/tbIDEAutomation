@@ -638,9 +638,13 @@ Class IaCompilerLink
     End Function
 
     ' The key of a request or of its answer on a connection: the requestId on root and fs, the
-    ' id on language, seq and request_seq on debugger.
+    ' id on language, seq and request_seq on debugger. On language the IDE sends the id as a number
+    ' and the compiler answers with it as a string, 23 and "23", so the quotes are left out.
     Private Function RequestKey(ByVal it As IaCodecItem) As String
         If it.Kind = iaCkRequest Or it.Kind = iaCkReply Then Return "i" & it.RequestId
+        If it.Channel = iaChLanguage And Left$(it.IdText, 1) = """" Then
+            Return "i" & Mid$(it.IdText, 2, Len(it.IdText) - 2)
+        End If
         Return "i" & it.IdText
     End Function
 
@@ -652,13 +656,15 @@ Class IaCompilerLink
         If x.Requests.Count >= MAX_REQUESTS Then x.Requests.Remove 1
         Dim p As New IaLinkPending
         p.Method = it.Name
+        p.IdText = it.IdText
         p.SentMs = nowMs
         x.Requests.Add p, k
     End Sub
 
     ' The method an item from the compiler answers, with isAnswer true and its request in pend
     ' (Nothing when the link did not see it); "" and false for an item that answers nothing (a
-    ' push, an event, a notification, a request of the compiler's).
+    ' push, an event, a notification, a request of the compiler's). A language answer is given the
+    ' id as its request had it, which is the one that events name.
     Private Function AnswerMethod(ByVal x As IaLinkConn, ByVal it As IaCodecItem, ByRef isAnswer As Boolean, _
             ByRef pend As IaLinkPending) As String
         isAnswer = False
@@ -674,6 +680,7 @@ Class IaCompilerLink
         If Has(x.Requests, k) Then
             Set pend = x.Requests(k)
             x.Requests.Remove k
+            If it.Channel = iaChLanguage Then it.IdText = pend.IdText
         End If
         ' root, fs and debugger answers name their method themselves
         If it.Kind = iaCkReply Or it.Channel = iaChDebugger Then Return it.Name
@@ -1110,6 +1117,7 @@ End Class
 [COMCreatable(False)]
 Class IaLinkPending
     Public Method As String
+    Public IdText As String           ' its id as JSON text, as the IDE sent it (not on root and fs)
     Public SentMs As Double
 End Class
 

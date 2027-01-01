@@ -232,7 +232,7 @@ test("a completion says where its name is declared, and a signature has its docu
 const TOGGLE = "tbHelp_ToggleExpandSignatureHelp";
 
 test("signature help says whether it is expanded", async (t) => {
-  if (skipUnless(t, "editor.widgets", "editor.text", "editor.setText", "editor.undoTo", "editor.setCursor", "input.key", "language.signatureHelp")) return;
+  if (skipUnless(t, "editor.widgets", "editor.text", "editor.setText", "editor.undoTo", "editor.setCursor", "input.key", "language.completion", "language.signatureHelp")) return;
   if (skipsBefore(t, run.hello, 12, "expanded")) return;
   const { c } = run;
   const ask = async (method, params = {}) => {
@@ -248,11 +248,17 @@ test("signature help says whether it is expanded", async (t) => {
     }
   };
   const { version } = await ask("editor.text", { file: main });
-  const call = '        MsgBox("x")';
+  // a procedure of the case's own, since the fixture references no package
+  const call = '        Greet("x")';
+  const greet = "    Public Sub Greet(ByVal who As String)\n    End Sub\n";
   try {
-    await ask("editor.setText", { text: lf(stage.main).replace(line(3), call) });
+    await ask("editor.setText", { text: lf(stage.main).replace(line(3), call).replace("End Module", `${greet}End Module`) });
     const at = { line: 3, column: call.indexOf("(") + 2 };
-    if (!(await ask("language.signatureHelp", { file: main, ...at })).signatures.length) return t.skip("the compiler gives no signature for a call");
+    // an IDE with no language service behind the requests, as the stand-in, names nothing at all; any other has to know Greet
+    const { items } = await ask("language.completion", { file: main, line: 3, column: 9 });
+    if (!items.length) return t.skip("the IDE offers no completions, so it has no signatures to show");
+    const { signatures } = await ask("language.signatureHelp", { file: main, ...at });
+    assert.equal(signatures.length, 1, `the signatures of a call of Greet: ${JSON.stringify(signatures)}`);
     await ask("editor.setCursor", at);
     await press(" ", "Space", { ctrl: true });
     const first = await shown(() => true);

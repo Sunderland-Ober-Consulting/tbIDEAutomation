@@ -21,6 +21,9 @@ A reading of 269 elements takes about 46 ms, and the first of a page of thousand
 The suite of 0.56.0 has no failure on it: 162 cases, 106 pass, 56 are skipped (tbLauncher-10's run, 2027-01-01, BETA 1067, 32-bit). Among the passes is the click on an add-in's CodeLens entry. The case of `expanded` is skipped, since
 `language.signatureHelp` is not served. 0.57.0 is not taken: `network` is not served yet.
 
+**What 0.59.1 mends for it** (found by its session, 2027-01-01): on the `language` channel the IDE sends a request's id as a number and the compiler answers with a string. `IaCompilerLink` matches the two from 0.59.1, so that
+`test.holdResponse` holds a language answer, and `compiler.response` has its request's id and `ms`. The suite's case of `expanded` calls a procedure of its own, where `MsgBox` was no name in the fixture; it runs once `language.signatureHelp` is served.
+
 **What protocol 1.7 (0.48.0) asks of it**: its page's boxes in `IaDialogModel.Dialogs` while the project loads, before `SignalReady`, with input
 or `PressButton` working then; `IaNativeCall.FileName`; a button's `IsDefault` following the mark that Tab moves; and, once served,
 `dialog.startPage`'s `section` and `focused` and the state `dropTarget`. Its session was told on 2026-12-31.
