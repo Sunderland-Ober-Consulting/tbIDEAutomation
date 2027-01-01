@@ -210,22 +210,22 @@ const holdAnswer = async (c) => {
     assert.ok(await waitForEditAnswer(c), "the IDE did not take the answer");
   };`,
     ],
-    // While the edit's answer is held the editor is not idle, so F9's own answer is known by the count of
-    // the requests that wait for one. F9 sends its change from a timer: hence the pause before.
+    // A change of breakpoints alone is no edit to wait.idle's editor condition, and while an edit's answer is
+    // held the editor is not idle. So F9's answer is known by the count of the requests that wait for one.
+    // F9 sends its change from a timer: hence the pause before.
     [
       `  async function f9(line) {
     await setCursor(c, line, 9);
     await pressKey(c, "F9");
+    assert.ok(await waitForEditAnswer(c), "the compiler never answered F9");
 `,
       `  let answerHeld = false;
   async function f9(line) {
     await setCursor(c, line, 9);
     await pressKey(c, "F9");
-    if (answerHeld) {
-      await sleep(500);
-      assert.ok(await waitFor(c, async () => (await c.ask("language.pending")).count === 1), "the compiler never answered F9");
-      return;
-    }
+    await sleep(500);
+    const held = answerHeld ? 1 : 0;
+    assert.ok(await waitFor(c, async () => (await c.ask("language.pending")).count === held), "the compiler never answered F9");
 `,
     ],
   ],

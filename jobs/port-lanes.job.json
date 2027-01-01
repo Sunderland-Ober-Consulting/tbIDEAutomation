@@ -432,6 +432,25 @@
         "--out",
         "out\\port\\lanes-symbols.json"
       ]
+    },
+    {
+      "name": "breakpoints",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:breakpoints",
+        "--out",
+        "out\\port\\lanes-breakpoints.json"
+      ]
     }
   ]
 }

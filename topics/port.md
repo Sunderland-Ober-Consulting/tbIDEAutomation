@@ -51,9 +51,10 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `ide:packages`, `ide:hover-values`, `addin:keys`, `addin:integration-toggle` | whole, on tblaunch 85.0, 32-bit, and BETA 1067; and the P16 cases of `addin:widgets` (`lane/page-edits.mjs`) |
 | `ide:code-find`, `ide:quick-find-keys`, `addin:reload` | whole, on tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; a unit each in `jobs/port-lanes.job.json`, a minute at most) |
 | `ide:hover-description`, `ide:completion-row-zero`, `addin:symbols` | whole, on the same (a unit each; under half a minute for the three, side by side) |
-| `addin:sample10` | as it is, since it holds no line for the page: all but one case on tblaunch 87.0 and BETA 1067. The click on `#myButton11`, half hidden by the window's lower edge, is answered `covered`: the library before 0.59.2 does not scroll such a target, as SPEC.md section 5.2 has it ("What the lane tests found") |
+| `addin:sample10` | whole, as it is, since it holds no line for the page, on tblaunch 88.0, 32-bit, and BETA 1067. It needs the library's 0.59.2 in tblaunch ("What the lane tests found") |
+| `ide:breakpoints` | 10 of its 12 cases on the same; the other two fail by design ("What the debugger tests wait for") |
 | `addin:toolwindow-layouts` | 9 of its 12 cases on the same. One fails by design, and the two of a docked window lost by a layout cannot be made over the protocol ("What the lane tests found") |
-| lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". |
+| lane tests written | none but those above has run: three of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -90,7 +91,7 @@ tests that click them need a line each: `samples`, `vb6-import` and `references`
 ## What the debugger tests wait for
 
 `ide:assert` agrees with CDP on tblaunch 79.0 and BETA 1067 (the unit `assert` of `jobs/port-lanes.job.json`, about 25 s), and `ide:debugger` on 82.0 (the unit `debugger`, about 35 s). `ide:break-into`,
-`ide:watches`, `ide:breakpoints` and `ide:memory` are written and have run on no IDE. Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
+`ide:watches` and `ide:memory` are written and have run on no IDE. `ide:breakpoints` runs on 88.0 (the unit `breakpoints`, about a minute). Beyond what 77.0 serves, each needs `command.*` and `debugger.get`, which 79.0 has, and:
 
 | Test | Also needs |
 |---|---|
@@ -104,6 +105,9 @@ tests that click them need a line each: `samples`, `vb6-import` and `references`
 Ctrl+S before its change is sent. They run two commands in one task of the page, so that the page's timer cannot fire between them. `LEFT` in
 `edits.mjs` names the line.
 
+**`wait.idle`'s `editor` does not wait for F9 in tblaunch**: a change that holds breakpoints alone is no edit to it (`wrapLanguage` of its `DebugHook.twin`), and SPEC.md section 6 does not say which it is. A save right after that wait
+can overtake the change, and the breakpoint is back after a restart. So the port waits after F9 until `language.pending` counts no request but a held one, after a pause, since the page sends the change from a timer.
+
 Read from SPEC.md, and seen on no IDE:
 
 - a call stack frame's `text` is the procedure's name alone (`Main`), as the page's frame has it;
@@ -111,7 +115,7 @@ Read from SPEC.md, and seen on no IDE:
 - `debugger.memory.show` answers `valid: true`, with the rows as they were, for the names whose value the page cannot turn into an address (`memory`'s
   `d`, `flag` and `udt`: the page throws and marks nothing);
 - `debugger.memory.get`'s `address` is the cell the page gives the focus to;
-- `language.pending` counts an answer that `test.holdResponse` holds.
+- `language.pending` counts an answer that `test.holdResponse` holds (tblaunch 88.0 does so).
 
 **An evaluation that ends the program with an access violation** (`? 1` at a stop inside `DoEvents`, as in `break-into`), on tblaunch 79.0, 32-bit, and
 BETA 1067: `console.execute` answers at once, with `paused: false`, `reason: null` and the `runtime error ... NATIVE EXCEPTION: ACCESS_VIOLATION` line in
@@ -195,7 +199,7 @@ On tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; the commits and the tag `0.
 - **An element that an add-in gave an id is `toolWindow/<window>/<id>` in tblaunch**, where the port looked for `<window>/<id>`. SPEC.md section 4 says "prefixed by its tool window's id", which can be read either way. `ownId` of `protocol-operate.mjs` takes both.
 - **The buttons of the FIND / REPLACE panel are labels in something that is clicked**, not of role `button`, and stand level with its boxes: `clickFindPanel` of `lane/kit.mjs`.
 - **A press at the code editor's right edge moves no caret**, though `element.hitTest` gives the editor there; the minimap is the likely reason. `clearPointOnLine` takes the point nearest to the text.
-- **`element.click` of a target that is partly hidden and whose centre something else covers**, as the edge that resizes a tool window, is `covered` with no scroll, though `element.scrollIntoView` brings it into view. The library scrolls it from 0.59.2 (`TryAim` of `IaInput.twin`), so `sample10` waits for a tblaunch with that.
+- **`element.click` of a target that is partly hidden and whose centre something else covers**, as the edge that resizes a tool window, is `covered` with no scroll, though `element.scrollIntoView` brings it into view. The library scrolls it from 0.59.2 (`TryAim` of `IaInput.twin`), and `sample10` passes whole on tblaunch 88.0, which has that.
 
 ## What the other tests wait for
 
