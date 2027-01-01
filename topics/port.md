@@ -273,7 +273,7 @@ layout, hides the window and applies the default layout, which has the add-in ma
 protocol. The first checks the IDE's own hover before it fails. The three cases P16, on the widgets that an add-in adds through its API, are whole.
 
 **In `debugging`**, by tblaunch's sources, 83.0 gives no element inside a tree's row. The box that edits a value (`renameInput` in the page) may be drawn in the row, and then `variableBox` of `lane/kit.mjs` finds none, and the six cases that
-double-click a row fail. The same holds for the box that renames a row of the Project Explorer (`textBoxFocused`, `focusedBox`). Its session was sent word of this on 2027-01-01.
+double-click a row fail. The same holds for the box that renames a row of the Project Explorer (`textBoxFocused`, `focusedBox`). Its session was sent word of this on 2027-01-01, and its uncommitted sources for contract 84 list that box (`textBox`) as the one element inside a row.
 
 **In `object-browser`**, whether a row is in italics has no counterpart: the base class's name beside it, which is checked, says the same. By tblaunch's sources, 83.0 gives the rows and the parts of the Object Browser as elements, but not its lists,
 a row's `selected`, a button's `pressed`, or an editor's `readOnly`. Its session was sent word of these on 2027-01-01.
