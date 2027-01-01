@@ -32,6 +32,14 @@ tree. `Read(r)` is completed later with `r.Done tree`, or `r.Fail`: a tree that 
 `r.HasPoint`, and the items of `r.ItemsOf`. Several readings can be under way at once. A press's `Done` then names the element it
 landed on. `element.click` with `clickCount` n sends n presses. Its session was told on 2026-12-31.
 
+**What contract 84 answers where SPEC.md leaves it open** (its session, 2027-01-01, BETA 1067; built, not committed or installed then):
+
+- `editor.open` of `Settings`, and of a form in a read-only package, is `refused` and opens nothing. A form of the project opens in its designer, though `designer.*` is not served.
+- The compiler formats a line that the cursor has left, and does so again after an undo to the text before it. So `editor.undoTo` answers the version asked for, and an `editor.changed` with a newer one can follow at once.
+- `wait.idle`'s `editor` can hang on 79.0 to 83.0 after fast typing in a file of thousands of lines. 84 mends it.
+- The box that a tree's row is edited in is a `textBox` with `value` and `focused`, under the `treeItem`, and a read-only editor has the state `readOnly`.
+- Planned for 85, with `editor.decorations`: `folded` is true of each line that a fold hides, not of the line that stands for them, and `excluded` is false of the `#If` line itself. No test here takes either otherwise.
+
 **What protocol 1.13 (0.55.0) asks of it**, once it serves the designer: `IaControl.Locked` (the page's `lockedControls`), and `IaControl.Name` with the index of a control of an
 array, `Command2(0)`, which `SelectControls` and `SetProperty` are then given. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 
