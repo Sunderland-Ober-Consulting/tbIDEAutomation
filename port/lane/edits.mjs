@@ -328,6 +328,10 @@ const holdAnswer = async (c) => {
 /** The lines for the page that stay in an edited test, since the protocol has nothing for them: the cases that reach one fail. */
 export const LEFT = {
   ...KIT_LEFT,
+  "test/addin/integration.test.mjs": [
+    // SPEC.md says nothing of CodeLens
+    '  const lenses = () => c.evaluate("the CodeLens entries that the code editor shows");',
+  ],
   "test/addin/toolwindow-layouts.test.mjs": [
     // the place that the page keeps for a floating window, in floatingToolWindowsData
     "    await c.evaluate(`(() => {",

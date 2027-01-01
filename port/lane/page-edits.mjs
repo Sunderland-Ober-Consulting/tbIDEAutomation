@@ -74,6 +74,43 @@ export const PAGE_EDITS = {
     ],
   ],
 
+  // The CodeLens entries have no counterpart yet: SPEC.md names none (LEFT in edits.mjs).
+  "test/addin/integration.test.mjs": [
+    after('import { scenario } from "./scenario.mjs";'),
+    [{ from: "// The CodeLens items Monaco draws in the code editor", until: "// ------------------------------------------------------------------ the tests\n" }, ""],
+    ["c.evaluate(LENSES_JS)", 'c.evaluate("the CodeLens entries that the code editor shows")'],
+    // an alert of the page's is a native message box, which the guard records
+    ["    c = await lane.open(HOST);\n", "    c = await lane.open(HOST);\n    await port.guard(c);\n"],
+    ["const takeDialogs = () => c.dialogs.splice(0).map((d) => `${d.type}: ${d.message}`);", "const takeDialogs = async () => (await port.pageAlerts(c)).map((d) => `alert: ${d.message}`);"],
+    ["    takeDialogs();\n", "    await takeDialogs();\n"],
+    ["styleDialogs = takeDialogs();", "styleDialogs = await takeDialogs();"],
+    // the IDE restarts its compiler by itself when the models change; one that does not is told to
+    [
+      { from: "    await c.evaluate(`liveIDEOptions.aiModels = ", until: "    await waitLine(mark, /^loaded/, 30 * 1000);\n  }" },
+      `    const mark = await consoleMark(c);
+    if (!(await port.setAiModels(c, list.map((m) => m())))) await lane.restartCompiler();
+`,
+    ],
+    // the hover's HTML is what it draws: its texts, each bold or not
+    ["const html = await c.evaluate(HOVER_HTML_JS);", "const html = await port.hoverRuns(c);"],
+    ["assert.match(html, /<strong>ProbeHover1<\\/strong>/);", 'assert.ok(html.some((r) => r.bold && r.text === "ProbeHover1"), J(html));'],
+    ["assert.match(html, /<p>ProbeHover2 html<\\/p>/);", 'assert.ok(html.some((r) => !r.bold && r.text === "ProbeHover2 html"), J(html));'],
+    [
+      'await c.evaluate(`editor.getModel().applyEdits([{ range: new monaco.Range(7, 11, 7, 11), text: " " }])`);',
+      'await c.ask("editor.replace", { range: { start: { file: MAIN, line: 7, column: 11 }, end: { file: MAIN, line: 7, column: 11 } }, text: " " });',
+    ],
+    [
+      'await c.evaluate(`editor.getModel().applyEdits([{ range: new monaco.Range(7, 11, 7, 12), text: "" }])`);',
+      'await c.ask("editor.replace", { range: { start: { file: MAIN, line: 7, column: 11 }, end: { file: MAIN, line: 7, column: 12 } }, text: "" });',
+    ],
+    [
+      { from: "    const stack = () =>\n      c.evaluate(", until: '    assert.deepEqual(await press("IntegPane2"' },
+      '    const stack = () => port.paneStack(c, "IntegProbePane", "IntegProbePane2");\n',
+    ],
+    [{ from: "    const ran = await c.evaluate(\n", until: "    t.diagnostic(ran);" }, '    const ran = await port.editorCommand(c, commandId, "page");\n'],
+    ["assert.equal(ran, `Error: command '${commandId}' not found`);", 'assert.equal(ran, "not found");'],
+  ],
+
   "test/addin/references.test.mjs": [
     after('import { scenario } from "./scenario.mjs";'),
     // the References page: what its rows and lists are read by, opening it, and a tick in it

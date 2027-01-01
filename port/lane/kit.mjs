@@ -864,6 +864,17 @@ export async function editorCommand(c, id, ...args) {
   }
 }
 
+/**
+ * The texts that the hover draws, in the order drawn, each bold or not. They are found by their place, since a
+ * run's node need not be inside an element of the hover's own; [] when no hover shows.
+ */
+export async function hoverRuns(c) {
+  const { hover } = await ask(c, "editor.widgets");
+  if (!hover) return [];
+  const { runs } = await ask(c, "capture.text", { target: { rect: hover.bounds } });
+  return runs.filter((r) => r.text.trim() && holds(hover.bounds, centre(r.bounds))).map((r) => ({ text: flat(r.text), bold: r.font.weight >= 600 }));
+}
+
 // ------------------------------------------------------------------ finding
 
 const shownBox = (nodes, name) => nodes.find((n) => n.role === "textBox" && n.visible && name.test(n.name)) ?? null;
@@ -1661,6 +1672,28 @@ export async function zoomState(c) {
   return { option, drawn: `${run.font.size}px`, scaling: (await ask(c, "ide.get")).zoom, icon: build.bounds.h, saves: await optionSaves(c) };
 }
 
+// ------------------------------------------------------------------ the AI models
+
+/**
+ * Sets the AI models of the IDE's options, as the IDE Options dialog does. The option holds the list, or the list's JSON
+ * in base64 where its default is a string. Whether the IDE then restarts its compiler by itself within `timeout`, as the
+ * page does for this option; the new one has compiled when it does.
+ */
+export async function setAiModels(c, models, { timeout = 15000 } = {}) {
+  const option = (await ask(c, "options.get")).options.find((o) => o.name === "aiModels");
+  if (!option) throw new Error("the IDE has no option aiModels");
+  const pid = async () => (await ask(c, "compiler.get")).pid ?? null;
+  const before = await pid();
+  const value = typeof option.default === "string" ? Buffer.from(JSON.stringify(models), "utf8").toString("base64") : models;
+  await ask(c, "options.set", { values: { aiModels: value } });
+  const restarted = await until(async () => {
+    const now = await pid();
+    return now !== null && now !== before;
+  }, timeout);
+  if (restarted && !(await idle(c, ["compiler"], { timeout: 60000 }))) throw new Error("the compiler was not idle after the AI models were set");
+  return restarted;
+}
+
 // ------------------------------------------------------------------ an add-in's tool window and the panel layouts
 
 const layoutOf = (c) => ask(c, "layout.get");
@@ -1694,6 +1727,18 @@ export async function toolWindowState(c, id) {
 
 export const floatToolWindow = async (c, id, { left, top, width, height }) =>
   ask(c, "layout.float", { panel: (await panelOf(c, id)).id, rect: { x: left, y: top, w: width, h: height } });
+/**
+ * Where two tool windows stand one over the other: `first` and `second`, the `z` of each one's panel, null for one that
+ * does not float, and whether the focus is inside the first.
+ */
+export async function paneStack(c, firstId, secondId) {
+  const z = async (id) => {
+    const p = (await windowOf(c, id)) && (await panelOf(c, id));
+    return p?.shown && !p.docked ? p.z : null;
+  };
+  const first = await windowOf(c, firstId);
+  return { first: await z(firstId), second: await z(secondId), focusInFirst: !!first && (await elementsOf(c, first.root)).some((n) => n.focused) };
+}
 /** Docks a tool window at the right of the DEBUG CONSOLE. */
 export async function dockToolWindow(c, id) {
   const target = (await layoutOf(c)).panels.find((p) => /^debug console/i.test(p.title.trim()));

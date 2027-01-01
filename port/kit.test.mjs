@@ -408,6 +408,53 @@ test("page: a link in the hover, by a part of its label, and an add-in's widgets
   assert.deepEqual(await kit.addinWidgets(c), { active: 1, nodes: [{ text: "See Help: Run probe", top: 30, height: 20, link: { x: 40, y: 407 } }] });
 });
 
+test("page: the texts a hover draws, bold or not, and none of what lies outside it", async () => {
+  const run = (text, weight, x = 20) => ({ text, bounds: R(x, 20, 40, 14), font: { family: "x", size: 13, weight, style: "normal" } });
+  const c = fake({
+    "editor.widgets": { hover: { text: "x", links: [], bounds: R(10, 10, 200, 60) }, addin: [] },
+    "capture.text": { runs: [run("ProbeHover2  html", 400), run(" ", 400), run("ProbeHover1 ", 700), run("beside", 400, 200)] },
+  });
+  assert.deepEqual(await kit.hoverRuns(c), [{ text: "ProbeHover2 html", bold: false }, { text: "ProbeHover1", bold: true }]);
+  assert.deepEqual(c.asked.at(-1), ["capture.text", { target: { rect: R(10, 10, 200, 60) } }]);
+  assert.deepEqual(await kit.hoverRuns(fake({ "editor.widgets": { addin: [] } })), []);
+});
+
+test("page: two tool windows, one in front of the other, and the focus in the first", async () => {
+  const win = (id, title, root) => ({ id, title, root });
+  const panel = (title, z, more = {}) => ({ id: title, title, z, shown: true, docked: false, ...more });
+  const at = (focused, second = panel("TWO", 8)) =>
+    fake({
+      "toolWindow.list": { windows: [win("a", "ONE", 4), win("b", "TWO", 5)] },
+      "layout.get": { panels: [panel("ONE", 7), second] },
+      "element.tree": { nodes: [{ handle: 4, focused: false }, { handle: 6, focused }], children: { 4: [6] } },
+    });
+  assert.deepEqual(await kit.paneStack(at(false), "a", "b"), { first: 7, second: 8, focusInFirst: false });
+  assert.equal((await kit.paneStack(at(true), "a", "b")).focusInFirst, true);
+  assert.equal((await kit.paneStack(at(false, panel("TWO", 8, { docked: true })), "a", "b")).second, null);
+  assert.equal((await kit.paneStack(at(false), "a", "none")).second, null);
+});
+
+test("page: the AI models are set in the form the option has, and whether the IDE restarts its compiler for them", async () => {
+  const models = [{ friendlyName: "Zo\u00eb", isEnabled: true }];
+  const ide = (byDefault, restarts) => {
+    let pid = 1;
+    return fake({
+      "options.get": { options: [{ name: "language", default: "en" }, { name: "aiModels", default: byDefault }] },
+      "options.set": () => void (restarts && (pid = 2)),
+      "compiler.get": () => ({ pid }),
+      "wait.idle": { idle: true },
+    });
+  };
+  const sent = (c) => c.asked.find(([m]) => m === "options.set")[1].values.aiModels;
+  const list = ide([], true);
+  assert.equal(await kit.setAiModels(list, models), true);
+  assert.deepEqual(sent(list), models);
+  const text = ide("", false);
+  assert.equal(await kit.setAiModels(text, models, { timeout: 200 }), false);
+  assert.deepEqual(JSON.parse(Buffer.from(sent(text), "base64").toString("utf8")), models);
+  await assert.rejects(kit.setAiModels(fake({ "options.get": { options: [] } }), models), /no option aiModels/);
+});
+
 test("page: the console's lines with the colour each is drawn in, the pane floated first", async () => {
   const line = (id, text) => ({ id, kind: "ide", time: "", text });
   const run = (text, colour = "#ffff00") => ({ text, colour });
