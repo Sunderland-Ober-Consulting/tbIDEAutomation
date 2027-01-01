@@ -53,8 +53,9 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `ide:hover-description`, `ide:completion-row-zero`, `addin:symbols` | whole, on the same (a unit each; under half a minute for the three, side by side) |
 | `addin:sample10` | whole, as it is, since it holds no line for the page, on tblaunch 88.0, 32-bit, and BETA 1067. It needs the library's 0.59.2 in tblaunch ("What the lane tests found") |
 | `ide:breakpoints` | 10 of its 12 cases on the same; the other two fail by design ("What the debugger tests wait for") |
+| `ide:object-browser` | 18 of its 22 cases on tblaunch 89.0, 32-bit, and BETA 1067 (2027-01-01; the unit `object-browser`, under two minutes). The other four choose a library in the box Project / Library, which tblaunch does not give as a field ("What the lane tests found") |
 | `addin:toolwindow-layouts` | 9 of its 12 cases on the same. One fails by design, and the two of a docked window lost by a layout cannot be made over the protocol ("What the lane tests found") |
-| lane tests written | none but those above has run: three of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". |
+| lane tests written | none but those above has run: three of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-two that read a few things by themselves: "What the other tests wait for". |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -369,6 +370,9 @@ double-click a row fail. The same holds for the box that renames a row of the Pr
 
 **In `forms`**, the designer's own messages to the IDE (`onChanged`, `onSignificantChange`) have no counterpart. The tests read beside them whether the tab is marked as changed, the form as the IDE holds it, and what Ctrl+Z
 does. With them went the count of two changes for two presses of Up Arrow in the zoom box. What Ctrl+A selects in a PROPERTIES box is seen from a letter typed after it.
+
+**`object-browser` on tblaunch 89.0**: 18 of 22 cases agree with CDP, the copy button's over the private clipboard among them. The other four stop at `obSetLibrary`: the dialog's `fields` has no Project / Library, since tblaunch
+gives a field only to a box with one text to fill (`PageBoxes.twin`), and `dialog.setField` is how SPEC.md section 5.5 has a `combo` chosen. `element.items` gives the libraries. What those cases do after that step has run on no IDE over the protocol.
 
 **In `object-browser`**, whether a row is in italics has no counterpart: the base class's name beside it, which is checked, says the same. By tblaunch's sources, 83.0 gives the rows and the parts of the Object Browser as elements, but not its lists,
 a row's `selected`, a button's `pressed`, or an editor's `readOnly`. Its session was sent word of these on 2027-01-01.
