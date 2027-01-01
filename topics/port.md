@@ -180,7 +180,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s in `lane/help-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and four cases of `addin:keys`:
+Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s in `lane/help-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle` and the P16 cases of `addin:widgets`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -195,10 +195,10 @@ Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s 
 | `ide:code-find` | what `quick-find-keys` needs but `editor.setText` and `editor.command`, and `editor.revealLine`, `editor.positionRect`, `element.hitTest`, `dialog.opened` for the page's alerts, the panel's options with `checked` and `enabled`, and Quick Find's toggles and the count of its matches |
 | `ide:console-completion` | what `console-space` needs but `options.set` |
 | `ide:console-space` | `console.input`, `language.pending`, `options.set`, `editor.open`, `editor.setCursor`, `editor.get`, `layout.get`, `element.find` and `element.click` on the console's input, `input.key`, `input.text`, `debugger.get` |
-| `ide:hover-values` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.revealLine`, `editor.decorations`, `editor.widgets`, `input.pointer`, `input.key`, `debugger.get` |
+| `ide:hover-values` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.revealLine`, `editor.decorations`, `editor.widgets`, `input.pointer`, `input.key`, `debugger.get`. It agrees with CDP whole on tblaunch 85.0, 32-bit, and BETA 1067 (2027-01-01; the unit `hover-values`) |
 | `ide:language` | `editor.open`, `editor.setCursor`, `editor.get`, `editor.decorations`, `input.key`, `input.text`, `menu.bar`, `menu.open`, `menu.invoke`, `options.get`, `problems.get`, and the language packs of its environment's APPDATA read beside the install's |
 | `ide:object-browser` | `element.tree`, `element.click` and `element.items` with the Object Browser's lists, `dialog.list` and `dialog.setField` with its box Project / Library as a field, `menu.*`, `input.*`, the private clipboard, `registry.read`, and `editor.open`, `editor.get`, `editor.text`, `editor.setCursor`, `editor.setSelection`, `editor.positionRect` |
-| `ide:packages` | for its first scenario, the import and Cancel: `dialog.queueAnswer` with the picker `openPackage`, `compiler.tap` with `compiler.tapDetail`, `element.*` with the References page's ticks, `project.files`, `project.get`. Those two cases agree with CDP on tblaunch 82.0, 32-bit, and BETA 1067 (the unit `packages` of `jobs/port-lanes.job.json`, about a minute, with `--cases`). For the second, never run, which replaces an embedded package, also `editor.open` and `editor.setText` |
+| `ide:packages` | `dialog.queueAnswer` with the picker `openPackage`, `compiler.tap` with `compiler.tapDetail`, `element.*` with the References page's ticks, `project.files`, `project.get`, `editor.open`, `editor.setText`. It agrees with CDP whole on tblaunch 85.0, 32-bit, and BETA 1067 (2027-01-01; the unit `packages` of `jobs/port-lanes.job.json`, about two minutes) |
 | `ide:quick-find-keys` | `editor.*` with `selections` (1.11), `editor.command` and `editor.setText`, `input.*`, `layout.get`, `element.*` with the boxes and buttons of Quick Find inside the code editor, `dialog.*` |
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
 | `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
@@ -207,13 +207,13 @@ Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s 
 | `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
 | `addin:panes` | `web.frames`, and `web.devtools` with `DOM.*`, `CSS.getComputedStyleForNode` and `Page.getLayoutMetrics`; `ide.setNetwork` with `networkAllow` (1.15), `ide.internalError`, `toolWindow.list`, `element.*` with an add-in's own ids and the frame's `focused`, `capture.text` of an element, `input.pointer` with the wheel, `input.key`, `theme.get` |
 | `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
-| `addin:keys` | for the add-in's load and the three cases P1: `element.tree` with the status bar and its fields, `input.pointer`, `input.key`, `menu.items`. Those four cases agree with CDP on tblaunch 83.0, 32-bit, and BETA 1067 (the unit `keys` of `jobs/port-lanes.job.json`, about half a minute). For the two of P2 `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets` with `expanded` (1.12). The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
+| `addin:keys` | `element.tree` with the status bar and its fields, `input.pointer`, `input.key`, `menu.items`, `editor.open`, `editor.setCursor`, `editor.get`, `editor.text`, `editor.setText`, `editor.widgets` with `expanded` (1.12). It agrees with CDP whole on tblaunch 85.0, 32-bit, and BETA 1067 (2027-01-01; the unit `keys`, about half a minute). The lane `keys-help` names `settings`, so `compare-lanes.mjs` does not take it |
 | `addin:integration` | what `integration-toggle` needs, and `editor.replace`, `capture.text`, `options.get` and `options.set` with the option `aiModels`, `layout.get` with `z`, `toolWindow.list`, `element.tree`, `dialog.opened` for the page's alerts; `ide.setNetwork` with `networkAllow` (1.15); and the CodeLens entries as links in the code editor (1.14) |
-| `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click` |
+| `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click`. It agrees with CDP whole on tblaunch 85.0, 32-bit, and BETA 1067 (2027-01-01; the unit `integration-toggle`, a minute and a half) |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 | `addin:help` | what `panes` needs, with the frame's `host` and `Emulation.setEmulatedMedia`, and `capture.raster`, `theme.get` with `colours`, `layout.float`, `layout.set` and `layout.reset`, `window.get` and `window.setClientSize`, `editor.widgets`, `editor.setSelection`, `notification.list`, `shell.requested`, `options.get`, `compiler.restart`, `dialog.list` with the elements of Manage Panel Layouts, and the states `pressed`. Its lanes, `help` and `help-offline`, name `settings`, so `compare-lanes.mjs` does not take them yet |
 | `addin:ico-cur` | `editor.open` of a file that an add-in's designer opens, `editor.tabs`, `editor.get`, `designer.get`, `element.find`, `element.tree` |
-| `addin:widgets` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.widgets` with the add-ins' widgets, `element.tree` under a widget's `root`, `input.key`, `input.pointer` |
+| `addin:widgets` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.widgets` with the add-ins' widgets, `element.tree` under a widget's `root`, `input.key`, `input.pointer`. Its P16 cases agree with CDP on the same (the unit `widgets`, with `--cases`) |
 | `addin:toolwindow-layouts` | `layout.*`, `toolWindow.list`, `element.tree`, `element.click`, `input.pointer`, `input.key`, `dialog.list`, `dialog.setField`, and the command `tbPanels_SaveCurrentPanelLayoutAs` |
 
 **What these edits take for granted**, read from SPEC.md and seen on no IDE:
@@ -280,6 +280,9 @@ Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s 
 - a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
 
 **`hover.mjs`**, which `integration`, `widgets` and `help` share, is edited whole: a link in a hover, or in an add-in's widget, is an element of role `link` (1.10).
+
+**The References page's ticks**: an embedded package that is ticked has a second tick, in the column Location, so a row's own is the leftmost. In Enabled Libraries the tick shares its cell with the grip that the row is dragged by, and tblaunch 85.0
+gives that cell as a `panel` with no `checked`; `packageRows` of `lane/kit.mjs` takes such a row as ticked, since the list has the enabled references alone, and expects it gone after an untick.
 
 **In `zoom` a save counts only when it reaches the registry tree**: one that writes the value already there may raise no event, so "a press at 8px saves nothing" is weaker than over CDP,
 where each call of the page's `saveIDEOptions` counts. The width of the page's scroll bar, which the test reports and does not check, is gone.

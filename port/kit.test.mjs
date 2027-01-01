@@ -834,7 +834,9 @@ test("the References page: a package's tick by its state, alone in changing, and
   const ticks = { 10: false, 20: true, 30: false, 40: false };
   const row = (h, y, name, symbol, visible = true) => [
     node(h, "checkBox", "", R(393, y, 46, 39), { checked: ticks[h] }, visible), node(h + 1, "button", "⠿", R(400, y + 2, 12, 35), {}, visible),
-    node(h + 2, "label", name, R(439, y, 500, 39), {}, visible), node(h + 3, "label", symbol, R(986, y + 10, 35, 17), {}, visible),
+    node(h + 2, "label", name, R(439, y, 500, 39), {}, visible),
+    // an embedded package that is ticked has a second tick, in the column Location
+    ...(ticks[h] ? [node(h + 5, "checkBox", "", R(945, y + 10, 30, 17), { checked: true }, visible)] : []), node(h + 3, "label", symbol, R(986, y + 10, 35, 17), {}, visible),
     node(h + 4, "checkBox", "", R(2689, y + 11, 160, 15), { checked: true }, visible),
   ];
   const tree = () => {
@@ -894,6 +896,25 @@ test("the References page: a package's tick by its state, alone in changing, and
       assert.equal(await kit.importPackage(importing(false), "C:\\p.twinpack", { timeout: 200 }), null);
     })(),
   ]);
+});
+
+test("Enabled Libraries: a row whose tick is a panel with the grip in it is ticked, and an untick takes it out", async () => {
+  const node = (handle, role, text, bounds, properties = {}) => ({ handle, role, text, bounds, properties, visible: true });
+  let rows = [["VB", 20, 399], ["AppGlobal", 30, 427], ["Probe", 40, 455]];
+  const row = ([name, h, y]) => [
+    node(h, "panel", "", R(393, y, 46, 27)), node(h + 1, "button", "\u283f", R(400, y + 2, 12, 23)), node(h + 2, "label", `${name} package`, R(439, y, 500, 27)),
+    node(h + 3, "label", name, R(986, y + 5, 16, 17)), node(h + 4, "checkBox", "", R(2379, y, 160, 27), { checked: true }),
+  ];
+  const nodes = () => [node(1, "dialog", "", R(200, 96, 1201, 837)), node(2, "button", "Available Packages", R(683, 232, 127, 32)), node(3, "label", "Name", R(439, 276, 500, 27)), ...rows.flatMap(row)];
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "Project Settings", text: "", buttons: [{ caption: "Apply Changes" }], bounds: R(200, 96, 1201, 837) }] },
+    "element.find": () => ({ nodes: nodes().slice(0, 1) }),
+    "element.tree": () => ({ nodes: nodes(), children: { 1: nodes().slice(1).map((n) => n.handle) } }),
+    "element.click": ({ handle }) => void (rows = rows.filter((r) => r[1] !== handle)),
+  });
+  assert.deepEqual((await kit.packagesShown(c)).map((r) => [r.ticked, r.texts[2]]), [[true, "VB"], [true, "AppGlobal"], [true, "Probe"]]);
+  await kit.toggleReference(c, "Probe", { ticked: true, quietMs: 0, timeout: 1000 });
+  assert.deepEqual(rows.map((r) => r[0]), ["VB", "AppGlobal"]);
 });
 
 test("whether signature help is expanded, and an IDE that does not say", async () => {

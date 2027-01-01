@@ -143,9 +143,7 @@
         "--only",
         "ide:packages",
         "--out",
-        "out\\port\\lanes-packages.json",
-        "--cases",
-        "the imported package is listed|the import puts a copy"
+        "out\\port\\lanes-packages.json"
       ]
     },
     {
@@ -164,9 +162,7 @@
         "--only",
         "addin:keys",
         "--out",
-        "out\\port\\lanes-keys.json",
-        "--cases",
-        "the add-in loads and registers|plain, Shift and function keys fire$|Ctrl and Alt keys do not fire|pressed alone just before"
+        "out\\port\\lanes-keys.json"
       ]
     },
     {
@@ -224,6 +220,65 @@
         "addin:detach",
         "--out",
         "out\\port\\lanes-detach.json"
+      ]
+    },
+    {
+      "name": "hover-values",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:hover-values",
+        "--out",
+        "out\\port\\lanes-hover-values.json"
+      ]
+    },
+    {
+      "name": "integration-toggle",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:integration-toggle",
+        "--out",
+        "out\\port\\lanes-integration-toggle.json"
+      ]
+    },
+    {
+      "name": "widgets",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:widgets",
+        "--out",
+        "out\\port\\lanes-widgets.json",
+        "--cases",
+        "^P16: "
       ]
     }
   ]

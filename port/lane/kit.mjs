@@ -200,7 +200,8 @@ export async function clickInDialog(c, text) {
 
 // The tick box of the row that `label` is in: the row is the elements beside it, in tree order, that are level
 // with it. A row can have check boxes of its own further right, as a reference has for ActiveX controls, so the
-// box is one to the left of the label. tblaunch 81.0 gives the box of a reference as a panel with no state: the
+// box is the leftmost one: an embedded package that is ticked has a second tick after its name, in the column
+// Location. tblaunch 81.0 gives the box of a reference as a panel with no state: the
 // row's first element, when no check box is there.
 function tickBox(nodes, label) {
   const { y } = centre(label.bounds);
@@ -208,7 +209,7 @@ function tickBox(nodes, label) {
   const before = [];
   for (let i = nodes.indexOf(label) - 1; i >= 0 && level(nodes[i]); i--) before.push(nodes[i]);
   const left = before.filter((n) => n.bounds.x < label.bounds.x);
-  return left.find((n) => n.role === "checkBox") ?? left.at(-1) ?? null;
+  return left.findLast((n) => n.role === "checkBox") ?? left.at(-1) ?? null;
 }
 
 /** Click the tick box in the row of the dialog on top that shows `text`, or a text that a RegExp matches. */
@@ -270,7 +271,10 @@ export async function tickReference(c, name, { quietMs = 2000, timeout = 30000 }
   await sleep(1000);
 }
 // The rows of the list that the References page shows, each with its texts and its tick box: a `checkBox` that says
-// whether it is `checked`, which tblaunch gives from 82.0 on.
+// whether it is `checked`, which tblaunch gives from 82.0 on. In Enabled Libraries the cell of the tick holds the grip that
+// the row is dragged by too, and tblaunch 85.0 gives it as a panel with no state. That list has the references that
+// are enabled, so its rows are `ticked`, and `goes`: an untick takes the row out of it.
+const GRIP = "\u283f";
 async function packageRows(c) {
   const box = (await dialogs(c)).findLast(isSettings);
   if (!box) throw new Error("Project Settings is not up");
@@ -280,8 +284,9 @@ async function packageRows(c) {
   for (const n of nodes) {
     const text = n.role === "checkBox" ? "" : flat(n.text);
     const tick = text && tickBox(nodes, n);
-    if (tick?.role !== "checkBox") continue;
-    if (!rows.has(tick.handle)) rows.set(tick.handle, { handle: tick.handle, ticked: !!tick.properties?.checked, texts: [] });
+    const goes = tick?.role === "panel" && nodes[nodes.indexOf(tick) + 1]?.text === GRIP;
+    if (tick?.role !== "checkBox" && !goes) continue;
+    if (!rows.has(tick.handle)) rows.set(tick.handle, { handle: tick.handle, ticked: goes || !!tick.properties?.checked, goes, texts: [] });
     rows.get(tick.handle).texts.push(text);
   }
   return [...rows.values()];
@@ -291,7 +296,7 @@ export const packagesShown = async (c, name) =>
   (await packageRows(c)).filter((r) => name === undefined || r.texts.includes(name)).map(({ ticked, texts }) => ({ ticked, texts }));
 /**
  * Clicks the tick box of the package that is `ticked` or not and whose row, in the list that the References page shows,
- * has a text with `name` in it. Throws unless that row's tick alone has changed.
+ * has a text with `name` in it. Throws unless that row's tick alone has changed, or that row alone has gone from Enabled Libraries.
  */
 export async function toggleReference(c, name, { ticked, quietMs = 2000, timeout = 30000 }) {
   await referencesSettled(c, { quietMs, timeout });
@@ -303,7 +308,8 @@ export async function toggleReference(c, name, { ticked, quietMs = 2000, timeout
   await sleep(1500);
   const after = await packageRows(c);
   const ticks = (rows) => JSON.stringify(rows.map((r) => [r.ticked, ...r.texts]));
-  if (ticks(after) !== ticks(before.map((r, i) => (i === at ? { ...r, ticked: !ticked } : r)))) {
+  const wanted = before[at].goes ? before.filter((_, i) => i !== at) : before.map((r, i) => (i === at ? { ...r, ticked: !ticked } : r));
+  if (ticks(after) !== ticks(wanted)) {
     throw new Error(`after the click on ${name} the rows are ${told(after)}, where they were ${told(before)}`);
   }
 }
