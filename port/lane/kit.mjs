@@ -14,7 +14,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { answerMessageBox, ask, clickAt, command, elementRect, listViewItems, notifications, pressKey, typeText } from "../protocol-operate.mjs";
+import { answerMessageBox, ask, clickAt, command, elementRect, listViewItems, notifications, ownId, pressKey, typeText } from "../protocol-operate.mjs";
 import { nextIde } from "./next.mjs";
 
 export { nextIde };
@@ -992,6 +992,8 @@ export const FIND_OPTIONS = {
   file: "Current File",
   selected: "Selected Text",
 };
+// What has a box to tick. A button can stand level with a box, as Replace All does with Whole Word Only.
+const FIND_TICKS = [...Object.values(FIND_OPTIONS), "Current Project"];
 /** Find What, and each option and scope as "x" (ticked) or "-", with "(off)" when it is greyed; null while the panel does not show. */
 export async function findOptions(c) {
   const nodes = await findPanel(c);
@@ -1003,12 +1005,18 @@ export async function findOptions(c) {
   });
   return { find: boxAfter(nodes, FIND_BOXES["Find What"]).properties.value, ...Object.fromEntries(options) };
 }
-/** Clicks a part of the panel by its caption: Find What, Replace With, an option, a scope or a button. */
+/**
+ * Clicks a part of the panel by its caption: Find What, Replace With, an option, a scope or a button. A button can be a
+ * button, or a text in something that is clicked, as the page's are. Quick Find's names are like these, and so are a
+ * menu's, so only what comes after the panel's first label is looked at.
+ */
 export async function clickFindPanel(c, caption) {
-  const nodes = (await findPanel(c)) ?? [];
+  const all = (await findPanel(c)) ?? [];
+  const nodes = all.slice(Math.max(0, all.findIndex((n) => n.text.trim() === FIND_BOXES["Find What"])));
+  const reads = (n) => [n.text.trim(), n.name.trim(), n.properties.value].includes(caption);
   const part = FIND_BOXES[caption]
     ? boxAfter(nodes, FIND_BOXES[caption])
-    : (optionOf(nodes, caption) ?? nodes.find((n) => n.role === "button" && [n.text.trim(), n.name.trim(), n.properties.value].includes(caption)));
+    : ((FIND_TICKS.includes(caption) && optionOf(nodes, caption)) || (nodes.find((n) => n.role === "button" && reads(n)) ?? nodes.find((n) => n.role === "label" && reads(n))));
   if (!part) throw new Error(`the FIND / REPLACE panel shows no ${caption}`);
   await ask(c, "element.click", { handle: part.handle });
 }
@@ -1142,14 +1150,19 @@ export async function pageAlerts(c) {
     event === "dialog.opened" && p.dialog.kind === "native" && p.dialog.picker === "messageBox" ? [{ message: p.dialog.text.trim() }] : [],
   );
 }
-/** A point in the code editor on `line`, which it brings to the middle, right of its text, that no floating panel covers; null when there is none. */
+/**
+ * A point in the code editor on `line`, which it brings to the middle, right of its text, that no floating panel covers; null when
+ * there is none. The nearest to the text: a press at the editor's right edge, where the minimap is, moves no caret.
+ */
 export async function clearPointOnLine(c, line) {
   await ask(c, "editor.revealLine", { line, at: "center" });
-  const { rect, visible } = await ask(c, "editor.positionRect", { line, column: 1 });
+  const { file } = await ask(c, "editor.get");
+  const text = (await ask(c, "editor.text", { file })).text.split(/\r?\n/)[line - 1];
+  const { rect, visible } = await ask(c, "editor.positionRect", { line, column: text.length + 1 });
   const editor = (await ask(c, "element.find", { selector: { role: "editor" } })).nodes[0];
   if (!visible || !editor?.visible) return null;
   const { y } = centre(rect);
-  for (let x = editor.bounds.x + editor.bounds.w - 40; x > editor.bounds.x + 200; x -= 20) {
+  for (let x = rect.x + 20; x < editor.bounds.x + editor.bounds.w - 40; x += 20) {
     if ((await ask(c, "element.hitTest", { x, y })).node.handle === editor.handle) return { x, y };
   }
   return null;
@@ -1855,7 +1868,7 @@ export async function frameStyle(c, origin, css, name) {
 }
 
 // The element with an add-in's own id in a tool window.
-export const ownElement = async (c, { toolWindow: w, css }) => (await ask(c, "element.find", { selector: { id: `${w}/${css.replace(/^#/, "")}` } })).nodes[0];
+export const ownElement = async (c, { toolWindow: w, css }) => (await ask(c, "element.find", { selector: { id: await ownId(c, w, css.replace(/^#/, "")) } })).nodes[0];
 export const hasFocus = async (c, target) => (await ownElement(c, target)).focused;
 /** Whether all the text that an element of a tool window draws is bold. */
 export async function isBold(c, target) {

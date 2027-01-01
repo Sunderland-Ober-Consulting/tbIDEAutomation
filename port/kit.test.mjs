@@ -516,7 +516,7 @@ test("page: an add-in's own elements: bold, focused, and those of a window with 
   const p = { toolWindow: "W", css: "#p" };
   const c = at(700);
   assert.equal(await kit.isBold(c, p), true);
-  assert.deepEqual(c.asked, [["element.find", { selector: { id: "W/p" } }], ["capture.text", { target: { handle: 2 } }]]);
+  assert.deepEqual(c.asked.slice(-2), [["element.find", { selector: { id: "W/p" } }], ["capture.text", { target: { handle: 2 } }]]);
   assert.equal(await kit.isBold(at(400), p), false);
   assert.equal(await kit.hasFocus(c, p), true);
   assert.deepEqual(await kit.toolWindowBody(c, "W"), { x: 1, y: 2, width: 3, height: 4 });
@@ -1037,15 +1037,19 @@ test("page: the Find / Replace panel's options by their captions, greyed or not,
     ...option(16, 0, 60, "Whole Word Only", true), ...option(18, 100, 60, "Match Case", false), ...option(20, 0, 80, "Pattern Matching", false),
     node(22, "checkBox", "", R(100, 80, 13, 13), { name: "Match Regular Expressions", properties: { checked: true } }),
     node(30, "button", "", R(300, 0, 60, 20), { properties: { value: "Find Next" } }), node(31, "button", "Replace All", R(300, 20, 60, 20)),
+    // a button that the IDE gives as a text in something clicked
+    node(32, "panel", "", R(300, 40, 60, 20)), node(33, "label", "Replace", R(310, 42, 40, 16)),
   ];
+  // a control of the IDE's, before the panel, with a name like one of the panel's
+  const before = [node(39, "button", "", R(0, 190, 9, 9), { name: "Find Next" })];
   const editor = [node(40, "editor", "", R(0, 200, 500, 300)), node(41, "button", "", R(0, 200, 9, 9), { name: "Replace All (Ctrl+Alt+Enter)" }), node(42, "label", "Match Case", R(0, 200, 9, 9))];
   const answers = (shown) => ({
     "layout.get": { panels: [{ title: "FIND / REPLACE", shown }] },
-    "element.tree": { nodes: [node(1, "window", "", R(0, 0, 500, 500)), ...editor, ...panel], children: { 1: [40, ...panel.map((n) => n.handle)], 40: [41, 42] } },
+    "element.tree": { nodes: [node(1, "window", "", R(0, 0, 500, 500)), ...before, ...editor, ...panel], children: { 1: [39, 40, ...panel.map((n) => n.handle)], 40: [41, 42] } },
   });
   const c = fake(answers(true));
   assert.deepEqual(await kit.findOptions(c), { find: "total", whole: "x", mcase: "-", pattern: "-", regex: "x", file: "-", selected: "x(off)" });
-  for (const [caption, handle] of [["Find What", 3], ["Replace With", 5], ["Current Project", 14], ["Match Case", 18], ["Match Regular Expressions", 22], ["Find Next", 30], ["Replace All", 31]]) {
+  for (const [caption, handle] of [["Find What", 3], ["Replace With", 5], ["Current Project", 14], ["Match Case", 18], ["Match Regular Expressions", 22], ["Find Next", 30], ["Replace All", 31], ["Replace", 33]]) {
     await kit.clickFindPanel(c, caption);
     assert.deepEqual(c.asked.at(-1), ["element.click", { handle }], caption);
   }
@@ -1090,14 +1094,17 @@ test("page: an alert is told once, answered when it is still up, and a clear poi
   const point = (free) =>
     kit.clearPointOnLine(
       fake({
-        "editor.positionRect": { rect: R(100, 300, 8, 20), visible: true },
+        "editor.get": { file: "/A.twin" },
+        "editor.text": { text: "\n".repeat(11) + "abc" },
+        "editor.positionRect": ({ column }) => ({ rect: R(100 + 10 * column, 300, 8, 20), visible: true }),
         "element.find": { nodes: [{ handle: 5, visible: true, bounds: R(50, 100, 800, 600) }] },
-        "element.hitTest": ({ x }) => ({ node: { handle: x <= free ? 5 : 9 }, path: [] }),
+        "element.hitTest": ({ x }) => ({ node: { handle: x >= free ? 5 : 9 }, path: [] }),
       }),
       12,
     );
-  assert.deepEqual(await point(700), { x: 690, y: 310 });
-  assert.equal(await point(0), null);
+  assert.deepEqual(await point(0), { x: 160, y: 310 });
+  assert.deepEqual(await point(700), { x: 700, y: 310 });
+  assert.equal(await point(2000), null);
 });
 
 test("page: the console's input: the focus, the list, a key waited for until the compiler has answered it, and emptying it", async () => {

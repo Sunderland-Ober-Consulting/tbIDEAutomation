@@ -280,6 +280,101 @@
         "--cases",
         "^P16: "
       ]
+    },
+    {
+      "name": "toolwindow-layouts",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:toolwindow-layouts",
+        "--out",
+        "out\\port\\lanes-toolwindow-layouts.json"
+      ]
+    },
+    {
+      "name": "code-find",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:code-find",
+        "--out",
+        "out\\port\\lanes-code-find.json"
+      ]
+    },
+    {
+      "name": "quick-find-keys",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:quick-find-keys",
+        "--out",
+        "out\\port\\lanes-quick-find-keys.json"
+      ]
+    },
+    {
+      "name": "reload",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:reload",
+        "--out",
+        "out\\port\\lanes-reload.json"
+      ]
+    },
+    {
+      "name": "sample10",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:sample10",
+        "--out",
+        "out\\port\\lanes-sample10.json"
+      ]
     }
   ]
 }

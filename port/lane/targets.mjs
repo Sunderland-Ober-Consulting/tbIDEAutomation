@@ -50,7 +50,8 @@ export function named(target) {
 /**
  * The target as `{ selector, toolWindow }`: `toolWindow` is given when the search is of that window's
  * elements, whose root the caller puts in the selector as `within`, and `addinButton`, an add-in's own id
- * for its toolbar button, when the caller has to find whose it is. Throws for a target that only the
+ * for its toolbar button, when the caller has to find whose it is. `own` is the add-in's own id of an element in
+ * `target.toolWindow`, for which the caller gives the selector its `id`. Throws for a target that only the
  * page can give.
  */
 export function selectorOf(target) {
@@ -65,10 +66,10 @@ export function selectorOf(target) {
   const id = toolWindow && /^#([\w-]+)$/.exec(css)?.[1];
   if (!id && text === undefined) throw new Error(`not ported to the protocol: the page's element ${named(target)}`);
   const selector = {
-    ...(id ? { id: `${toolWindow}/${id}` } : {}),
     ...(BUTTON_CLASS.test(css) ? { role: "button" } : {}),
     ...(text !== undefined ? { text } : {}),
     ...(last ? { last: true } : {}),
   };
-  return toolWindow && !id ? { selector, toolWindow } : { selector };
+  if (id) return { selector, own: id };
+  return toolWindow ? { selector, toolWindow } : { selector };
 }

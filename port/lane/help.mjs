@@ -4,18 +4,19 @@
 //
 // A colour that the protocol does not name is read from the pixels of a capture, in the form "rgb(r, g, b)".
 
-import { ask, clickAt, pressKey, typeText } from "../protocol-operate.mjs";
+import { ask, clickAt, ownId, pressKey, typeText } from "../protocol-operate.mjs";
 import { readPng } from "../../test/conformance/lib/png.mjs";
 import { elementsOf, floatToolWindow, onFrame, panelOf, topRoot, unless } from "./kit.mjs";
 
 const PANE = "tbDocsHelpPane";
 const centre = ({ x, y, w, h }) => ({ x: x + w / 2, y: y + h / 2 });
 const inside = (r, p) => p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
-const ownId = (n) => (n?.id.startsWith(`${PANE}/`) ? n.id.slice(PANE.length + 1) : null);
+// the add-in's id of an element of its pane, whatever the IDE puts before the pane's
+const idInPane = (n) => new RegExp(`^(?:.*/)?${PANE}/(.+)$`).exec(n?.id ?? "")?.[1] ?? null;
 
 /** The pane's element with one of the add-in's ids, shown or not; null when there is none. */
 export const part = async (c, id) =>
-  unless(["noSuchElement"], null, async () => (await ask(c, "element.find", { selector: { id: `${PANE}/${id}` } })).nodes[0] ?? null);
+  unless(["noSuchElement"], null, async () => (await ask(c, "element.find", { selector: { id: await ownId(c, PANE, id) } })).nodes[0] ?? null);
 const paneWindow = async (c) => (await ask(c, "toolWindow.list")).windows.find((w) => w.id === PANE) ?? null;
 
 // ------------------------------------------------------------------ colours
@@ -80,7 +81,7 @@ export const themeGroup = async (c) => (await ask(c, "theme.get")).group;
 /** The add-in's id of the pane's element that has the focus; null when none has. */
 export async function focusedId(c) {
   const w = await paneWindow(c);
-  return w ? ownId((await elementsOf(c, w.root)).find((n) => n.focused)) : null;
+  return w ? idInPane((await elementsOf(c, w.root)).find((n) => n.focused)) : null;
 }
 export const searchValue = async (c) => (await part(c, "helpSearch"))?.properties.value ?? null;
 export const isTicked = async (c, id) => (await part(c, id))?.properties.checked ?? null;
@@ -150,7 +151,7 @@ export async function bar(c) {
   const { nodes, children } = await ask(c, "element.tree", { root: holder.handle });
   const edge = ({ bounds: b }) => pixel(c, b.x, centre(b).y);
   return {
-    order: children[holder.handle].map((h) => ownId(nodes.find((n) => n.handle === h))),
+    order: children[holder.handle].map((h) => idInPane(nodes.find((n) => n.handle === h))),
     name: gear.name,
     drawn: new Set(await pixels(c, { ...gear.bounds, x: gear.bounds.x + 2, y: gear.bounds.y + 2, w: Math.floor(gear.bounds.w) - 4, h: Math.floor(gear.bounds.h) - 4 })).size > 1,
     sameHeight: gear.bounds.h === detach.bounds.h,
@@ -169,7 +170,7 @@ export async function settingsLook(c) {
 const hit = async (c, p) => {
   const { node, path } = await ask(c, "element.hitTest", p);
   const panel = (await part(c, "helpSettingsPanel")).handle;
-  return node.handle === panel || path.includes(panel) ? "panel" : ownId(node);
+  return node.handle === panel || path.includes(panel) ? "panel" : idInPane(node);
 };
 /** Whether the shade is what a press at a place of the IDE's window lands on. */
 export const onShade = async (c, x, y) => (await hit(c, { x, y })) === "helpSettingsShade";

@@ -43,10 +43,24 @@ async function first(c, selector) {
   }
 }
 
+/**
+ * The id of an element that an add-in gave `id`, in its tool window: prefixed by the window's id, or by the id of the
+ * window's own element where the IDE gives that another, as tblaunch does (toolWindow/<id>).
+ */
+export async function ownId(c, toolWindow, id) {
+  const plain = `${toolWindow}/${id}`;
+  if (await first(c, { id: plain })) return plain;
+  const w = (await ask(c, "toolWindow.list")).windows?.find((x) => x.id === toolWindow);
+  const { node } = w ? await ask(c, "element.describe", { handle: w.root }).catch(() => ({})) : {};
+  const own = node?.id && `${node.id}/${id}`;
+  return own && own !== plain && (await first(c, { id: own })) ? own : plain;
+}
+
 // The selector of a target, with the tool window's root in it, or the add-in whose button it is; null when
 // there is no such window or button now.
 async function resolve(c, target) {
-  const { selector, toolWindow, addinButton } = selectorOf(target);
+  const { selector, toolWindow, addinButton, own } = selectorOf(target);
+  if (own) return { ...selector, id: await ownId(c, target.toolWindow, own) };
   if (addinButton) {
     for (const { name } of (await ask(c, "compiler.get")).addins) {
       const own = { id: `addin/${name}/${addinButton}`, role: "button" };

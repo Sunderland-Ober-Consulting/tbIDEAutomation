@@ -256,7 +256,7 @@ const fails = (code, data) => ({ error: { code, message: code, data } });
 test("what a target of the page becomes", () => {
   assert.deepEqual(selectorOf("addinButton-ShowToolWindow"), { addinButton: "ShowToolWindow" });
   assert.deepEqual(selectorOf("trashIcon"), { selector: { role: "button", command: "tbBuild_Clean" } });
-  assert.deepEqual(selectorOf({ toolWindow: "W", css: "#myButton11" }), { selector: { id: "W/myButton11" } });
+  assert.deepEqual(selectorOf({ toolWindow: "W", css: "#myButton11" }), { selector: {}, own: "myButton11" });
   assert.deepEqual(selectorOf({ toolWindow: "W", css: ".colMatch", text: "Dim x" }), { selector: { text: "Dim x" }, toolWindow: "W" });
   assert.deepEqual(selectorOf({ css: ".msgBoxButton", text: "OK", last: true }), { selector: { role: "button", text: "OK", last: true } });
   assert.throws(() => selectorOf({ css: ".modalTitleBarCloseBtn" }), /not ported to the protocol: the page's element \.modalTitleBarCloseBtn/);
@@ -296,6 +296,19 @@ test("a click on the error panel's button is errorPanel.press, tried again until
   assert.deepEqual(s.asked, Array(3).fill(["debugger.errorPanel.press", { button: "Stop" }]));
   const none = scripted({ "debugger.errorPanel.press": fails("noSuchElement") });
   await assert.rejects(op.click(none, { css: ".errorWidgetButton", text: "Nope" }, { timeout: 150 }), /debugger\.errorPanel\.press: noSuchElement/);
+});
+
+test("an add-in's own id is found under its window's id, or under the id of the window's element", async () => {
+  const pressed = (ids) => scripted({
+    "toolWindow.list": { windows: [{ id: "W", root: 7 }] },
+    "element.describe": { node: { handle: 7, id: "toolWindow/W" } },
+    "element.find": ({ selector }) => (ids.includes(selector.id) ? { nodes: [{ handle: 1 }] } : fails("noSuchElement")),
+  });
+  for (const [there, id] of [["W/myButton11", "W/myButton11"], ["toolWindow/W/myButton11", "toolWindow/W/myButton11"], ["none", "W/myButton11"]]) {
+    const s = pressed([there]);
+    await op.click(s, { toolWindow: "W", css: "#myButton11" });
+    assert.deepEqual(s.asked.findLast(([m]) => m === "element.click")[1].selector, { id });
+  }
 });
 
 test("a click in a tool window searches it, and searches again when it was drawn anew", async () => {
