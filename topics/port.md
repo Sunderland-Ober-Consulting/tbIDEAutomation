@@ -362,6 +362,20 @@ only what shows. `port/handover/datasheet-probe.patch` gives the probe a text bo
 focus from the grid. The probe's `state` command already prints the datasheet's state and its last error. The probe is the documentation repository's (`test/addin/probes/datasheet`). The control of `datasheet-copyevent`, which
 reads the source of the page's `copyEvent`, has no counterpart.
 
+## The help add-in's two editors
+
+**`ide:keyeditor` and `ide:layouteditor` are not ported, and cannot be as they are.** Each runs a script of the help add-in's (`add-in/Resources/SCRIPTS/keyeditor.js`, `layouteditor.js`) in the IDE's page with `c.evaluate`, and tests what
+the script draws in Manage Keyboard Shortcuts or Manage Panel Layouts. The protocol runs no code in the IDE. The owner wants nothing for the two editors in the library, and a client that goes through a dialog's controls whoever put them there:
+protocol 1.16 and `controls.mjs`. Whether the tests are ported over that, or stay on DevTools, is open. By the sources, such a port would be:
+
+- the lane builds the help add-in and loads it, and the add-in puts its editors in by itself, since their settings are on by default. They are in the real registry (`tbDocsHelp`), so `compare-lanes.mjs` refuses the lane as it is;
+- the test's groups are seeded in the registry tree before the start, `CUSTOM_KEYBOARD_SHORTCUT_GROUPS` and the active ones, whose format has still to be found;
+- a key's tooltip says where it comes from, whether the group removed it, and what it conflicts with, so no colour is read. A row that can be opened has `role="button"` and `aria-expanded`; one of the built-in group has no role;
+- a change replaces all the rows of the shortcut editor, and each changed part of the layout editor, with new elements, so the old handles are `stale`;
+- the checks on the script's own variables, and that it does not stack when it runs twice, would go.
+
+It needs an IDE that follows protocol 1.16 and is drawn as a web page.
+
 ## Differences that stay
 
 - **`ide:build-and-exit-silent`** has nothing to port. It runs twinBASIC.exe's own `--buildAndExit32`, with no IDE to operate.
