@@ -164,4 +164,68 @@ Module LayoutTests
         Request "layout.hide", "{""panel"":""explorer""}", 3
         Assert.Strict.AreEqual "hide explorer", Kit.LayoutFake.TakeLog()
     End Sub
+
+    [TestCase]
+    Public Sub Refused_EachActionAtOnceWithTheReason()
+        Kit.BeginLayout
+        Kit.LayoutFake.Refusal = "it cannot be done"
+        Dim asked As Variant
+        Dim n As Long
+        For Each asked In Array("layout.show {""panel"":""problems""}", "layout.hide {""panel"":""explorer""}", _
+                "layout.float {""panel"":""explorer"",""rect"":{""x"":0,""y"":0,""w"":5,""h"":5}}", _
+                "layout.dock {""panel"":""explorer"",""target"":""problems"",""side"":""tab""}", "layout.set {""name"":""Debug""}", _
+                "layout.reset {}", "toolWindow.show {""id"":""tw.hidden""}", "toolWindow.hide {""id"":""tw.addin""}")
+            n = n + 1
+            Dim parts() As String = Split(CStr(asked), " ")
+            Request parts(0), parts(1), n
+            Assert.Strict.AreEqual CStr(n), Kit.Field(Kit.Sink.LastLine, "id")
+            Assert.Strict.AreEqual "refused", Kit.LastCode()
+            Assert.Strict.AreEqual """it cannot be done""", Kit.Field(Kit.Sink.LastLine, "error.message")
+        Next
+        ' none of them holds back the next
+        Kit.LayoutFake.Refusal = ""
+        Request "layout.reset", "{}", 20
+        Later 100
+        Assert.Strict.AreEqual "{""id"":20,""result"":{}}", Kit.Sink.LastLine
+    End Sub
+
+    [TestCase]
+    Public Sub Later_TheStillTimeCountsFromWhenTheBackendFinishes()
+        Kit.BeginLayout
+        Kit.LayoutFake.AskLater = True
+        Dim n As Long = Kit.Sink.Count
+        Request "layout.show", "{""panel"":""problems""}"
+        ' it shows already, but the backend has not finished
+        Kit.LayoutFake.ApplyPending
+        Later 500
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.LayoutFake.LastOp.Complete
+        Later 99
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Later 1
+        Assert.Strict.AreEqual "{""x"":0,""y"":420,""w"":600,""h"":100}", Kit.Field(Kit.Sink.LastLine, "result.bounds")
+    End Sub
+
+    [TestCase]
+    Public Sub Later_ARefusalEndsTheActionBeforeAndAfterItsTimeout()
+        Kit.BeginLayout
+        Kit.LayoutFake.AskLater = True
+        Request "layout.set", "{""name"":""Debug""}"
+        Later 200
+        Kit.LayoutFake.LastOp.Fail IaWire.ErrRefused, "the layout cannot be used"
+        Assert.Strict.AreEqual "refused", Kit.LastCode()
+        Request "layout.set", "{""name"":""Debug"",""timeout"":1000}", 2
+        Later 1000
+        Assert.Strict.AreEqual "timeout", Kit.LastCode()
+        Request "layout.reset", "{}", 3
+        Assert.Strict.AreEqual "busy", Kit.LastCode()
+        Dim n As Long = Kit.Sink.Count
+        Kit.LayoutFake.LastOp.Fail IaWire.ErrRefused, "the layout cannot be used"
+        Later 10
+        Assert.Strict.AreEqual n, Kit.Sink.Count
+        Kit.LayoutFake.AskLater = False
+        Request "layout.reset", "{}", 4
+        Later 100
+        Assert.Strict.AreEqual "{""id"":4,""result"":{}}", Kit.Sink.LastLine
+    End Sub
 End Module

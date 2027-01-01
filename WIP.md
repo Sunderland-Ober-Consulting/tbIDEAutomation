@@ -186,6 +186,7 @@ documentation repository's `ide-automation` branch, where the design was done.
   `spec/DESIGN.md` decisions 56 and 57), in protocol 1.13.
 - **A CodeLens entry is an element of role `link` inside its editor** (owner, 2027-01-01; `spec/DESIGN.md` decision 58), in protocol 1.14.
 - **A client allows its own servers by their origins**, `networkAllow`, and the rest stays recorded (owner, 2027-01-01; `spec/DESIGN.md` decision 59), in protocol 1.15.
+- **A backend may refuse an action of the layout**, with the reason, at once (owner, 2027-01-01; `spec/DESIGN.md` decision 60). The protocol stays at 1.15.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next

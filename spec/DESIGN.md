@@ -1454,6 +1454,10 @@ ones marked **asks the launcher session** need that session's work and so the ow
     them. The alternatives weighed: this machine's addresses let through always, which a client that records every
     request could not undo; and a fourth value of `network`, which would leave `"off"` without the list. The library
     compares the URL (`IaConfig.LetsThrough`), so that each backend need not. Protocol 1.15.
+60. **A backend may refuse an action of the layout** (`SPEC.md` section 5.6). **Taken (owner, 2027-01-01).** The eight actions of `IaLayoutModel` take an
+    `IaOperation`, as `SetBreakpoint` does: completed, the library waits for the change to show; failed, the client has
+    `refused` and the reason at once. Before, what an IDE cannot do, such as a tab of panels or a panel docked beside a
+    floating one, ended as `timeout`. `refused` was in the protocol already, so it stays at 1.15.
 
 ## 14. Open questions, for the lead and for Wayne
 

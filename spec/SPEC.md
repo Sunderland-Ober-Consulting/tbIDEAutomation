@@ -648,6 +648,11 @@ the `ui` condition (section 6) has held for 100 ms since the IDE applied the cha
 still. `layout.show` and `layout.hide` answer the panel's `bounds` then, null when it is hidden.
 `layout.changed` is raised each time `layout.get`'s `version` changes.
 
+An action that the IDE cannot do is `refused` with the reason, at once and not at its `timeout`: a side
+`"tab"` in an IDE whose panels have no tabs, a `target` that nothing can be docked beside, such as a
+floating or a hidden panel, or a saved layout that cannot be applied. A refused action changes nothing, but
+for a layout that failed while it was applied: `layout.get` then gives the panels as it left them.
+
 | event | params |
 |---|---|
 | `layout.changed` | `{}` |

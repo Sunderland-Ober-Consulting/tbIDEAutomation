@@ -1164,6 +1164,11 @@ Class FakeLayout
     Public Active As String
     Public Log As New Collection
     Public DelayChanges As Boolean
+    ' Why each action is refused; "" refuses none.
+    Public Refusal As String
+    ' An action leaves its operation in LastOp for the test to finish, and is logged alone.
+    Public AskLater As Boolean
+    Public LastOp As IaOperation
     Private mPending As New Collection
 
     Private Sub Class_Initialize()
@@ -1244,9 +1249,15 @@ Class FakeLayout
         Set mPending = New Collection
     End Sub
 
-    Private Sub Change(ByVal entry As String)
+    Private Sub Change(ByVal entry As String, ByVal op As IaOperation)
         Log.Add entry
-        If DelayChanges Then mPending.Add entry Else Apply entry
+        Set LastOp = op
+        If Len(Refusal) > 0 Then
+            op.Fail IaWire.ErrRefused, Refusal
+            Exit Sub
+        End If
+        If DelayChanges Or AskLater Then mPending.Add entry Else Apply entry
+        If Not AskLater Then op.Complete
     End Sub
 
     Private Sub Apply(ByVal entry As String)
@@ -1299,36 +1310,36 @@ Class FakeLayout
         Return Windows
     End Function
 
-    Private Sub IaLayoutModel_ShowPanel(ByVal panelId As String)
-        Change "show " & panelId
+    Private Sub IaLayoutModel_ShowPanel(ByVal panelId As String, ByVal op As IaOperation)
+        Change "show " & panelId, op
     End Sub
 
-    Private Sub IaLayoutModel_HidePanel(ByVal panelId As String)
-        Change "hide " & panelId
+    Private Sub IaLayoutModel_HidePanel(ByVal panelId As String, ByVal op As IaOperation)
+        Change "hide " & panelId, op
     End Sub
 
-    Private Sub IaLayoutModel_FloatPanel(ByVal panelId As String, ByVal r As IaRect)
-        Change "float " & panelId & " " & r.X & "," & r.Y & " " & r.W & "x" & r.H
+    Private Sub IaLayoutModel_FloatPanel(ByVal panelId As String, ByVal r As IaRect, ByVal op As IaOperation)
+        Change "float " & panelId & " " & r.X & "," & r.Y & " " & r.W & "x" & r.H, op
     End Sub
 
-    Private Sub IaLayoutModel_DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String)
-        Change "dock " & panelId & " " & targetId & " " & where
+    Private Sub IaLayoutModel_DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String, ByVal op As IaOperation)
+        Change "dock " & panelId & " " & targetId & " " & where, op
     End Sub
 
-    Private Sub IaLayoutModel_UseLayout(ByVal layoutName As String)
-        Change "use " & layoutName
+    Private Sub IaLayoutModel_UseLayout(ByVal layoutName As String, ByVal op As IaOperation)
+        Change "use " & layoutName, op
     End Sub
 
-    Private Sub IaLayoutModel_ResetLayout()
-        Change "reset"
+    Private Sub IaLayoutModel_ResetLayout(ByVal op As IaOperation)
+        Change "reset", op
     End Sub
 
-    Private Sub IaLayoutModel_ShowToolWindow(ByVal windowId As String)
-        Change "twshow " & windowId
+    Private Sub IaLayoutModel_ShowToolWindow(ByVal windowId As String, ByVal op As IaOperation)
+        Change "twshow " & windowId, op
     End Sub
 
-    Private Sub IaLayoutModel_HideToolWindow(ByVal windowId As String)
-        Change "twhide " & windowId
+    Private Sub IaLayoutModel_HideToolWindow(ByVal windowId As String, ByVal op As IaOperation)
+        Change "twhide " & windowId, op
     End Sub
 
     Private Function IaIdeBackend_Hello() As IaValue

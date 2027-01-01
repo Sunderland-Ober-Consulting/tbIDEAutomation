@@ -13,7 +13,11 @@
 ' IaServer.Changed "layout.get" when a panel or tool window is shown, hidden, moved, docked or
 ' floated, or the active layout changes; the server emits layout.changed then.
 '
-' An action is answered once what it asked for holds in the model (the panel shown or hidden,
+' Each action is handed to the backend with an IaOperation (IaProject.twin). It completes it once it has applied
+' the change, within the call or later, or fails it with IaWire.ErrRefused when the IDE cannot do what was asked,
+' which the library answers at once.
+'
+' An action that is completed is answered once what it asked for holds in the model (the panel shown or hidden,
 ' floating or docked, the layout active, the tool window visible or not) and the ui condition of
 ' wait.idle has held for StillMs (100 ms), counted from when the backend applied the change. Until
 ' then it is looked at on each of the server's ticks; at its timeout the server answers timeout.
@@ -93,33 +97,37 @@ Class IaLayoutModel
     End Function
 
     ' Each applies a change, as the IDE's own menu or drag would; the library has checked that
-    ' the panel, target, layout or tool window exists, and waits for the change itself.
-    Public Sub ShowPanel(ByVal panelId As String)
+    ' the panel, target, layout or tool window exists. op.Complete once the change is applied, within
+    ' the call or later; the library then waits for the change to show. op.Fail with
+    ' IaWire.ErrRefused, and the reason, when the IDE cannot do it: it has no tabs of panels, for
+    ' one, or nothing is docked beside that target. An operation left open holds back every
+    ' other action, so each has to end.
+    Public Sub ShowPanel(ByVal panelId As String, ByVal op As IaOperation)
     End Sub
 
-    Public Sub HidePanel(ByVal panelId As String)
+    Public Sub HidePanel(ByVal panelId As String, ByVal op As IaOperation)
     End Sub
 
     ' Floats the panel at the rectangle, in client pixels at 1x.
-    Public Sub FloatPanel(ByVal panelId As String, ByVal r As IaRect)
+    Public Sub FloatPanel(ByVal panelId As String, ByVal r As IaRect, ByVal op As IaOperation)
     End Sub
 
     ' Docks the panel at the side of the target panel: "left", "right", "top" or "bottom", or
     ' "tab" for a tab beside it.
-    Public Sub DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String)
+    Public Sub DockPanel(ByVal panelId As String, ByVal targetId As String, ByVal where As String, ByVal op As IaOperation)
     End Sub
 
-    Public Sub UseLayout(ByVal layoutName As String)
+    Public Sub UseLayout(ByVal layoutName As String, ByVal op As IaOperation)
     End Sub
 
     ' Puts the IDE's default layout back.
-    Public Sub ResetLayout()
+    Public Sub ResetLayout(ByVal op As IaOperation)
     End Sub
 
-    Public Sub ShowToolWindow(ByVal windowId As String)
+    Public Sub ShowToolWindow(ByVal windowId As String, ByVal op As IaOperation)
     End Sub
 
-    Public Sub HideToolWindow(ByVal windowId As String)
+    Public Sub HideToolWindow(ByVal windowId As String, ByVal op As IaOperation)
     End Sub
 End Class
 
@@ -145,13 +153,17 @@ Class IaLayouts
     ' How long the ui condition must hold after a change before the action is answered.
     Private Const STILL_MS As Double = 100
 
+    Implements IaOperationOwner
+
     Private mModel As IaLayoutModel
     Private mBackend As IaIdeBackend
     Private mServer As IaServer
     Private mClock As IaClock
 
-    ' The action waiting for its change: what it is, its target, and when the change was applied.
+    ' The action waiting for its change: what it is, its target, and when the change was applied; mOp is the
+    ' backend's operation while it has yet to end, Nothing once it has.
     Private mCall As IaCall
+    Private mOp As IaOperation
     Private mTarget As String
     Private mAppliedMs As Double
 
@@ -213,18 +225,17 @@ Class IaLayouts
         End Select
 
         Dim target As String
+        Dim box As IaRect
+        Dim beside As String
+        Dim where As String
         Select Case c.Method
             Case "layout.show", "layout.hide"
                 If Not ReadPanel(c, "panel", target) Then Exit Sub
-                If c.Method = "layout.show" Then mModel.ShowPanel target Else mModel.HidePanel target
             Case "layout.float"
                 If Not ReadPanel(c, "panel", target) Then Exit Sub
-                Dim box As IaRect
                 If Not ReadRect(c, box) Then Exit Sub
-                mModel.FloatPanel target, box
             Case "layout.dock"
                 If Not ReadPanel(c, "panel", target) Then Exit Sub
-                Dim beside As String
                 If Not ReadPanel(c, "target", beside) Then Exit Sub
                 If beside = target Then
                     IaLayoutWire.Invalid c, "target", "a panel is not docked beside itself"
@@ -235,7 +246,6 @@ Class IaLayouts
                     IaLayoutWire.Invalid c, "side", "side is required"
                     Exit Sub
                 End If
-                Dim where As String
                 If sv.Kind = iaString Then where = sv.StrValue
                 Select Case where
                     Case "left", "right", "top", "bottom", "tab"
@@ -243,7 +253,6 @@ Class IaLayouts
                         IaLayoutWire.Invalid c, "side", "side must be ""left"", ""right"", ""top"", ""bottom"" or ""tab"""
                         Exit Sub
                 End Select
-                mModel.DockPanel target, beside, where
             Case "layout.set"
                 Dim nv As IaValue = c.Params.Member("name")
                 If nv Is Nothing Then
@@ -266,17 +275,43 @@ Class IaLayouts
                     Exit Sub
                 End If
                 target = nv.StrValue
-                mModel.UseLayout target
-            Case "layout.reset"
-                mModel.ResetLayout
             Case "toolWindow.show", "toolWindow.hide"
                 If Not ReadWindow(c, target) Then Exit Sub
-                If c.Method = "toolWindow.show" Then mModel.ShowToolWindow target Else mModel.HideToolWindow target
         End Select
+
+        ' all of it in place first: the backend may end the operation within the call
+        Dim op As New IaOperation
+        op.Init Me, c
+        Set mOp = op
         Set mCall = c
         mTarget = target
+        Select Case c.Method
+            Case "layout.show"
+                mModel.ShowPanel target, op
+            Case "layout.hide"
+                mModel.HidePanel target, op
+            Case "layout.float"
+                mModel.FloatPanel target, box, op
+            Case "layout.dock"
+                mModel.DockPanel target, beside, where, op
+            Case "layout.set"
+                mModel.UseLayout target, op
+            Case "layout.reset"
+                mModel.ResetLayout op
+            Case "toolWindow.show"
+                mModel.ShowToolWindow target, op
+            Case "toolWindow.hide"
+                mModel.HideToolWindow target, op
+        End Select
+        If Not mCall Is Nothing Then Look
+    End Sub
+
+    ' The backend has applied the change: the wait for it to show begins.
+    Private Sub IaOperationOwner_Completed(ByVal op As IaOperation, ByVal c As IaCall)
+        If Not op Is mOp Then Exit Sub
+        Set mOp = Nothing
         mAppliedMs = mClock.NowMs()
-        Look
+        If Not mCall Is Nothing Then Look
     End Sub
 
     Friend Sub Tick()
@@ -287,10 +322,18 @@ Class IaLayouts
     ' The connection ended.
     Friend Sub Abandon()
         Set mCall = Nothing
+        Set mOp = Nothing
     End Sub
 
     ' Answers the action once its change holds and the UI is still.
     Private Sub Look()
+        If mCall.Finished Then
+            ' refused
+            Set mCall = Nothing
+            Set mOp = Nothing
+            Exit Sub
+        End If
+        If Not mOp Is Nothing Then Exit Sub
         Dim result As IaValue = IaJson.NewObject()
         Dim p As IaPanel
         Dim w As IaToolWindow
