@@ -947,8 +947,9 @@ Class IaInput
         Dim onTarget As Boolean = hit <> 0 And Inside(hit, n.Handle)
         If onTarget And Not Clipped(n) Then Return "ok"
         If Not mScrolled Then
-            ' partly hidden, its centre off the window, or its centre on an ancestor's edge
-            If onTarget Or hit = 0 Or Inside(n.Handle, hit) Then Return "scroll"
+            ' partly hidden, whatever covers its centre (the edge that resizes its window can), its
+            ' centre off the window, or its centre on an ancestor's edge
+            If onTarget Or hit = 0 Or Inside(n.Handle, hit) Or Clipped(n) Then Return "scroll"
         End If
         If onTarget Then Return "ok"
         If hit = 0 Or Inside(n.Handle, hit) Then

@@ -50,7 +50,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067, with tblaunch 85.0 too |
 | `ide:packages`, `ide:hover-values`, `addin:keys`, `addin:integration-toggle` | whole, on tblaunch 85.0, 32-bit, and BETA 1067; and the P16 cases of `addin:widgets` (`lane/page-edits.mjs`) |
 | `ide:code-find`, `ide:quick-find-keys`, `addin:reload` | whole, on tblaunch 86.0, 32-bit, and BETA 1067 (2027-01-01; a unit each in `jobs/port-lanes.job.json`, a minute at most) |
-| `addin:sample10` | as it is, since it holds no line for the page: all but one case on the same. The click on `#myButton11`, half hidden by the window's lower edge, is answered `covered`: the library does not scroll such a target, as SPEC.md section 5.2 has it ("What the lane tests found") |
+| `addin:sample10` | as it is, since it holds no line for the page: all but one case on the same. The click on `#myButton11`, half hidden by the window's lower edge, is answered `covered`: the library before 0.59.2 does not scroll such a target, as SPEC.md section 5.2 has it ("What the lane tests found") |
 | `addin:toolwindow-layouts` | 9 of its 12 cases on the same. One fails by design, and the two of a docked window lost by a layout cannot be made over the protocol ("What the lane tests found") |
 | lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". |
 
@@ -194,7 +194,7 @@ On tblaunch 86.0, 32-bit, and BETA 1067 (2027-01-01):
 - **An element that an add-in gave an id is `toolWindow/<window>/<id>` in tblaunch**, where the port looked for `<window>/<id>`. SPEC.md section 4 says "prefixed by its tool window's id", which can be read either way. `ownId` of `protocol-operate.mjs` takes both.
 - **The buttons of the FIND / REPLACE panel are labels in something that is clicked**, not of role `button`, and stand level with its boxes: `clickFindPanel` of `lane/kit.mjs`.
 - **A press at the code editor's right edge moves no caret**, though `element.hitTest` gives the editor there; the minimap is the likely reason. `clearPointOnLine` takes the point nearest to the text.
-- **`element.click` of a target that is partly hidden and whose centre something else covers**, as the edge that resizes a tool window, is `covered` with no scroll (`TryAim` of `IaInput.twin`), though `element.scrollIntoView` brings it into view.
+- **`element.click` of a target that is partly hidden and whose centre something else covers**, as the edge that resizes a tool window, is `covered` with no scroll, though `element.scrollIntoView` brings it into view. The library scrolls it from 0.59.2 (`TryAim` of `IaInput.twin`), so `sample10` waits for a tblaunch with that.
 
 ## What the other tests wait for
 

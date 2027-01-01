@@ -266,6 +266,27 @@ Module InputTests
     End Sub
 
     [TestCase]
+    Public Sub Click_ScrollsATargetThatIsPartlyHiddenAndCovered()
+        Build
+        ' the edge that resizes the panel, over the centre of the half hidden button
+        Kit.TreeFake.AddNode 1, "panel.edge", "splitter", "", True, 0, 298, 400, 4
+        Kit.InputFake.ScrollBy = -100
+        Request "element.click", "{""handle"":6}"
+        Assert.Strict.AreEqual Lines("scroll 6", "move 60,200", "down left 1 60,200", "up left 1 60,200"), Steps()
+        Assert.Strict.AreEqual "6", Kit.Field(Kit.Sink.LastLine, "result.landedOn.handle")
+    End Sub
+
+    [TestCase]
+    Public Sub Click_ATargetStillCoveredAfterItsScrollIsCovered()
+        Build
+        Kit.TreeFake.AddNode 1, "panel.edge", "splitter", "", True, 0, 298, 400, 4
+        Request "element.click", "{""handle"":6,""waitMs"":0}"
+        Assert.Strict.AreEqual "scroll 6", Steps()
+        Assert.Strict.AreEqual "covered", Kit.LastCode()
+        Assert.Strict.AreEqual "11", Kit.Field(Kit.Sink.LastLine, "error.data.by.handle")
+    End Sub
+
+    [TestCase]
     Public Sub Click_AFailedScrollIsNotVisible()
         Build
         Kit.InputFake.ScrollFails = True

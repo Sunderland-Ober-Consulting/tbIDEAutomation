@@ -438,7 +438,7 @@ uncovered at its centre; scrolls it into view only when it is partly hidden or c
 the pointer to the centre, presses and releases; and reports the element the first press landed on,
 failing with `landedElsewhere` when that is neither the target nor inside it. A target whose
 centre is covered by a scrollable ancestor's edge is scrolled; one covered by a sibling is
-`covered`. The release is not checked, because a control may act on the press and close.
+`covered`, but is scrolled first when it is partly hidden. The release is not checked, because a control may act on the press and close.
 `clickCount` (1 to 3, default 1) is the number of presses, each with its release, counted from 1 as
 a person's are, so a double click is `clickCount: 2`. An IDE of protocol 1.8 sends one press that
 carries the count. `element.hover` aims as `element.click` does, with the same `waitMs` and the
