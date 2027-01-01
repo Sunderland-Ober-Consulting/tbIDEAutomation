@@ -95,11 +95,11 @@ async function debuggerWhen(c, fits, what, timeout = RUN_MS) {
   }
 }
 
-// Starts the Sub whose header is on line `line`, as F5 with the cursor in it does.
+// Starts the Sub whose header is on line `line`, as F6 with the cursor in it does; F5 runs the project's start-up object.
 async function startAt(c, line) {
   let r = await c.request("editor.open", { file: main, line: line + 1, column: 9 }, { timeout: 30000 });
   assert.ok(r.result, `editor.open: ${JSON.stringify(r)}`);
-  r = await c.request("command.execute", { id: "tbDebug_StartOrContinue" });
+  r = await c.request("command.execute", { id: "tbDebug_RunOrPreview" });
   assert.deepEqual(r.result, { dispatched: true }, JSON.stringify(r));
 }
 

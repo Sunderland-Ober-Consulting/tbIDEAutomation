@@ -94,7 +94,13 @@ async function reopen(c) {
   await c.event("project.opening", { timeout: OPEN_MS });
   await c.event("project.opened", { timeout: OPEN_MS });
   await loadedProject(c);
+  // an IDE can show a box while it loads, which would cover what the next case presses
+  await unlocked(c);
 }
+
+// The event of the dialog `handle`: a box of the IDE's own, such as one it shows as it loads, has events too.
+const dialogEvent = (c, name, handle) =>
+  c.take((m) => m.event === name && (m.params.dialog?.handle ?? m.params.handle) === handle, { what: `${name} of the dialog ${handle}` });
 
 // A read answered within READ_MS, and its result.
 async function quickRead(c, method, params = {}) {
@@ -139,8 +145,7 @@ test("with the IDE's own message box up, ide.get, dialog.list and wait.idle answ
   const closing = c.request("project.close", { timeout: 60000 }, { timeout: 65000 });
   const d = await ownDialog(t, c);
   if (!d) return;
-  const opened = await c.event("dialog.opened");
-  assert.equal(opened.params.dialog.handle, d.handle, JSON.stringify(opened));
+  await dialogEvent(c, "dialog.opened", d.handle);
   await quickRead(c, "ide.get");
   const list = await quickRead(c, "dialog.list");
   assert.ok(list.dialogs.some((x) => x.handle === d.handle), `dialog.list: ${JSON.stringify(list)}`);
@@ -150,7 +155,7 @@ test("with the IDE's own message box up, ide.get, dialog.list and wait.idle answ
   const caption = button.caption.trim();
   const a = await c.request("dialog.answer", { handle: d.handle, button: caption }, { timeout: 30000 });
   assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
-  const closed = await c.event("dialog.closed");
+  const closed = await dialogEvent(c, "dialog.closed", d.handle);
   assert.deepEqual(closed.params, { handle: d.handle, answer: caption });
   const after = await quickRead(c, "dialog.list");
   assert.ok(!after.dialogs.some((x) => x.handle === d.handle), `dialog.list after the answer: ${JSON.stringify(after)}`);
@@ -181,8 +186,7 @@ test("with the save prompt shown from the menu, a click on an element beneath it
   assert.equal(typeof click.error.data?.by?.handle, "number", JSON.stringify(click));
   const x = await c.request("dialog.close", { handle: d.handle }, { timeout: 30000 });
   assert.deepEqual(x.result, {}, `dialog.close: ${JSON.stringify(x)}`);
-  const closed = await c.event("dialog.closed");
-  assert.equal(closed.params.handle, d.handle, JSON.stringify(closed));
+  await dialogEvent(c, "dialog.closed", d.handle);
   await unlocked(c);
   assert.equal((await c.request("project.get", {})).result.loaded, true, "a cancelled save prompt closes the project");
 });
@@ -240,16 +244,11 @@ test("a dialog's handle is its element's: element.describe gives the role dialog
   } catch (e) {
     failure = e;
   }
-  // The dialog closed, whatever was found, and its events and those of a box before it taken, so that a later
-  // case reads only its own.
+  // The dialog closed, whatever was found.
   const x = await c.request("dialog.close", { handle }, { timeout: 30000 });
   if (failure) throw failure;
   assert.deepEqual(x.result, {}, `dialog.close: ${JSON.stringify(x)}`);
-  for (const name of ["dialog.opened", "dialog.closed"]) {
-    let e;
-    do e = (await c.event(name)).params;
-    while ((e.dialog?.handle ?? e.handle) !== handle);
-  }
+  for (const name of ["dialog.opened", "dialog.closed"]) await dialogEvent(c, name, handle);
   await shown.closing;
   await unlocked(c);
 });
@@ -281,7 +280,7 @@ test("with a native picker pending, the reads answer, a request that needs the U
   assert.equal(held.error?.code, "timeout", `a request that needs the UI while the picker waits: ${JSON.stringify(held)}`);
   const a = await c.request("dialog.answer", { handle: d.handle, path: stage.picked }, { timeout: 30000 });
   assert.deepEqual(a.result, {}, `dialog.answer: ${JSON.stringify(a)}`);
-  const closed = await c.event("dialog.closed");
+  const closed = await dialogEvent(c, "dialog.closed", d.handle);
   assert.deepEqual(closed.params, { handle: d.handle, answer: stage.picked });
   const opening = await c.event("project.opening", { timeout: OPEN_MS });
   assert.deepEqual(opening.params, { path: stage.picked, source: "menu" });

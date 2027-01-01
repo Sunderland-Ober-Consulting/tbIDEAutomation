@@ -12,8 +12,8 @@
 '
 ' and passes over any other line. A run pauses before a statement on a breakpoint's line, after a
 ' step, at Stop and at an error. console.execute of a Sub's name runs it, and its answer waits for
-' the run's end; tbDebug_StartOrContinue starts the Sub the editor's cursor is in, or the
-' project's first Sub, and raises run.started and run.ended. A build runs the project's
+' the run's end; tbDebug_StartOrContinue starts the project's Sub Main, and tbDebug_RunOrPreview the Sub
+' the editor's cursor is in, or the project's first Sub, and each raises run.started and run.ended. A build runs the project's
 ' [RunAfterBuild] Sub (Build.twin), which settles the build at its first output, pause or end. The
 ' commands run on the next Pump.
 '
@@ -419,6 +419,7 @@ Class StandinDebugger
         Dim r As New Collection
         r.Add NewCommand("tbBuild_Start", "Build", "", Work.Loaded)
         r.Add NewCommand("tbDebug_StartOrContinue", "Start / Continue", "F5", Work.Loaded And (mRun Is Nothing Or mPaused))
+        r.Add NewCommand("tbDebug_RunOrPreview", "Run Procedure", "F6", Work.Loaded And mRun Is Nothing)
         r.Add NewCommand("tbDebug_Stop", "Stop", "Shift+F5", Not mRun Is Nothing)
         r.Add NewCommand("tbDebug_StepInto", "Step Into", "F8", mPaused)
         r.Add NewCommand("tbDebug_StepOut", "Step Out", "Ctrl+Shift+F8", mPaused)
@@ -536,10 +537,12 @@ Class StandinDebugger
                 Build.StartFromButton
             Case "tbDebug_StartOrContinue"
                 If mRun Is Nothing Then
-                    StartFromEditor
+                    StartSub "Main"
                 ElseIf mPaused Then
                     ResumeRun False
                 End If
+            Case "tbDebug_RunOrPreview"
+                If mRun Is Nothing Then StartSub SubAtCursor()
             Case "tbDebug_StepInto"
                 If mPaused Then ResumeRun True
             Case "tbDebug_StepOut"
@@ -563,13 +566,11 @@ Class StandinDebugger
         End Select
     End Sub
 
-    ' Starts the Sub the editor's cursor is in, or the project's first.
-    Private Sub StartFromEditor()
-        Dim name As String = SubAtCursor()
+    Private Sub StartSub(ByVal name As String)
         Dim run As New StandinRun
         Set run.Build = Build
         If Not run.Find(Work, name) Then
-            Build.Say "error", "[DEBUG] the project has no Sub to run"
+            Build.Say "error", "[DEBUG] the project has no Sub " & IIf(Len(name) > 0, name, "to run")
             Exit Sub
         End If
         Set mRun = run
