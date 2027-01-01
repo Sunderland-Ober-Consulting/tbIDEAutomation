@@ -375,6 +375,63 @@
         "--out",
         "out\\port\\lanes-sample10.json"
       ]
+    },
+    {
+      "name": "hover-description",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:hover-description",
+        "--out",
+        "out\\port\\lanes-hover-description.json"
+      ]
+    },
+    {
+      "name": "completion-row-zero",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "ide:completion-row-zero",
+        "--out",
+        "out\\port\\lanes-completion-row-zero.json"
+      ]
+    },
+    {
+      "name": "symbols",
+      "plain": true,
+      "cwd": "..",
+      "run": [
+        "node",
+        "port\\compare-lanes.mjs",
+        "--exe",
+        "{tblaunch}\\tblaunch.exe",
+        "--args",
+        "[\"ide\", \"{{project}}\", \"--automation\", \"{{pipe}}\", \"--profile\", \"{{profile}}\"]",
+        "--ide",
+        "{ide}",
+        "--only",
+        "addin:symbols",
+        "--out",
+        "out\\port\\lanes-symbols.json"
+      ]
     }
   ]
 }

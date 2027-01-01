@@ -50,7 +50,8 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067, with tblaunch 85.0 too |
 | `ide:packages`, `ide:hover-values`, `addin:keys`, `addin:integration-toggle` | whole, on tblaunch 85.0, 32-bit, and BETA 1067; and the P16 cases of `addin:widgets` (`lane/page-edits.mjs`) |
 | `ide:code-find`, `ide:quick-find-keys`, `addin:reload` | whole, on tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; a unit each in `jobs/port-lanes.job.json`, a minute at most) |
-| `addin:sample10` | as it is, since it holds no line for the page: all but one case on the same. The click on `#myButton11`, half hidden by the window's lower edge, is answered `covered`: the library before 0.59.2 does not scroll such a target, as SPEC.md section 5.2 has it ("What the lane tests found") |
+| `ide:hover-description`, `ide:completion-row-zero`, `addin:symbols` | whole, on the same (a unit each; under half a minute for the three, side by side) |
+| `addin:sample10` | as it is, since it holds no line for the page: all but one case on tblaunch 87.0 and BETA 1067. The click on `#myButton11`, half hidden by the window's lower edge, is answered `covered`: the library before 0.59.2 does not scroll such a target, as SPEC.md section 5.2 has it ("What the lane tests found") |
 | `addin:toolwindow-layouts` | 9 of its 12 cases on the same. One fails by design, and the two of a docked window lost by a layout cannot be made over the protocol ("What the lane tests found") |
 | lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-three that read a few things by themselves: "What the other tests wait for". |
 
@@ -198,7 +199,7 @@ On tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; the commits and the tag `0.
 
 ## What the other tests wait for
 
-Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `lane/help-edits.mjs`, `addin:menus`' in `lane/menus-edits.mjs` and `ide:customising`'s in `lane/customising-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle`, the P16 cases of `addin:widgets`, and the five of tblaunch 87.0 above:
+Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `lane/help-edits.mjs`, `addin:menus`' in `lane/menus-edits.mjs` and `ide:customising`'s in `lane/customising-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle`, the P16 cases of `addin:widgets`, and the eight of tblaunch 87.0 above:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -209,8 +210,8 @@ Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in
 | `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:folding-before-breakpoint` | what `completion-before-edit` needs, and `editor.setCursor`, `input.key`, and `compiler.tap` with `compiler.tapDetail` |
-| `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer` |
-| `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy` |
+| `ide:hover-description` | `language.hover`, `editor.open`, `editor.revealLine`, `editor.positionRect`, `editor.widgets`, `input.pointer`. It agrees with CDP whole on tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; the unit `hover-description`) |
+| `ide:completion-row-zero` | `editor.*` with `editor.widgets`, `input.key`, `input.text`, `language.completion` with `lazy`. It agrees with CDP whole on tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; the unit `completion-row-zero`) |
 | `ide:code-find` | what `quick-find-keys` needs but `editor.setText` and `editor.command`, and `editor.revealLine`, `editor.positionRect`, `element.hitTest`, `dialog.opened` for the page's alerts, the panel's options with `checked` and `enabled`, and Quick Find's toggles and the count of its matches |
 | `ide:console-completion` | what `console-space` needs but `options.set` |
 | `ide:console-space` | `console.input`, `language.pending`, `options.set`, `editor.open`, `editor.setCursor`, `editor.get`, `layout.get`, `element.find` and `element.click` on the console's input, `input.key`, `input.text`, `debugger.get` |
@@ -222,7 +223,7 @@ Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in
 | `ide:samples` | `editor.open`, `editor.setCursor`, `input.key`, and `dialog.*` with the rows of Project Settings among a dialog's `fields` |
 | `ide:vb6-import` | `dialog.*` with the pickers `openProjectVBP` and `saveProjectAs`, `dialog.startPage`, `element.tree`, `element.click`, `input.key`, `project.get`, `project.files`, `compiler.get`'s `services` |
 | `ide:zoom` | `options.get`, `ide.get`'s `zoom`, `capture.text`, `menu.bar`, `element.find` by `command`, `input.key` with the keypad's codes, `registry.changed`, `dialog.*` |
-| `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources |
+| `addin:symbols` | `editor.open`, `language.hover`, `language.definition`, `language.signatureHelp` and `language.completion` of protocol 1.10, `project.files` with the packages' sources. It agrees with CDP whole on tblaunch 87.0, 32-bit, and BETA 1067 (2027-01-01; the unit `symbols`) |
 | `addin:console-colour` | `console.lines`, `layout.get`, `layout.float`, `capture.text` with a run's `colour` (1.10), `project.get` with `traceMode`, `element.click` |
 | `addin:panes` | `web.frames`, and `web.devtools` with `DOM.*`, `CSS.getComputedStyleForNode` and `Page.getLayoutMetrics`; `ide.setNetwork` with `networkAllow` (1.15), `ide.internalError`, `toolWindow.list`, `element.*` with an add-in's own ids and the frame's `focused`, `capture.text` of an element, `input.pointer` with the wheel, `input.key`, `theme.get` |
 | `addin:reload` | `element.find`, `element.tree`, `toolWindow.list`, `input.key` |
@@ -238,7 +239,7 @@ Thirty-three tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in
 
 **What these edits take for granted**, read from SPEC.md and seen on no IDE:
 
-- a completion row's `kind` is `variable` and its `detail` the type, `""` where the list shows none;
+- a completion row's `kind` is `variable` and its `detail` the type, `""` where the list shows none (tblaunch 87.0 gives it so);
 - a console line is one run of `capture.text`, or its text is the end of one; the pane is titled `DEBUG CONSOLE`, and floated 700 pixels high it draws them all;
 - an export that fails is `refused`, and `project.setSettings` takes the settings whole;
 - the ... icon of the EDITOR panel's header is a `button` with no name, text or command, level with the title `EDITOR 1` and under the same element, as tblaunch's sources give it (`panelMenuIcon`);
