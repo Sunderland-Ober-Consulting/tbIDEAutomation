@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
+import { openDialog, openToolWindow } from "./controls.mjs";
 import * as customising from "./lane/customising.mjs";
 import * as help from "./lane/help.mjs";
 import * as kit from "./lane/kit.mjs";
@@ -42,7 +43,7 @@ const native = (handle, picker) => ({ dialog: { handle, kind: "native", picker, 
 const R = (x, y, w, h) => ({ x, y, w, h });
 
 test("every request the kits make is one of the protocol's", () => {
-  const source = ["kit", "help", "menus", "customising"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const source = ["lane/kit", "lane/help", "lane/menus", "lane/customising", "controls"].map((name) => readFileSync(new URL(`./${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const asked = [...source.matchAll(/\b(?:ask\(c, |act\(|c\.request\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(asked.length > 20);
   assert.deepEqual(asked.filter((m) => !methods.has(m)), []);
@@ -1743,6 +1744,57 @@ test("customising: the longest time the IDE did not answer, one that timed out i
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(beats, after, "it has ended");
   await assert.rejects(customising.heartbeat(fake({ "element.hitTest": { code: "unsupported", message: "no" } }))(), /element\.hitTest: unsupported/);
+});
+
+// ------------------------------------------------------------------ the controls of a dialog (controls.mjs)
+
+// A dialog with a row of two texts and a toggle, which a click draws again with a handle of its own.
+function controlsDialog() {
+  const node = (handle, role, text, more = {}) => ({ handle, role, text, name: text, visible: true, enabled: true, states: [], properties: {}, ...more });
+  let toggle = node(5, "button", "Toggle");
+  const c = fake({
+    "dialog.list": { dialogs: [{ handle: 1, kind: "dialog", title: "Shortcuts" }, { handle: 90, kind: "native", title: "" }] },
+    "toolWindow.list": { windows: [{ id: "W", root: 1 }] },
+    "element.tree": () => ({
+      nodes: [node(1, "dialog", ""), node(2, "listItem", "", { name: "Copy", properties: { tooltip: "Copies" } }), node(3, "label", "Ctrl+C"), node(4, "label", "hidden", { visible: false }), toggle, node(6, "textBox", "", { name: "Search", properties: { value: "x" } })],
+      children: { 1: [2, toggle.handle, 6], 2: [3, 4] },
+    }),
+    "element.click": ({ handle }) => {
+      if (handle === 6) return {};
+      if (handle !== toggle.handle) return { code: "stale", message: "gone" };
+      toggle = node(toggle.handle + 10, "button", "Toggle", { states: toggle.states.length ? [] : ["pressed"] });
+      return {};
+    },
+  });
+  return c;
+}
+
+test("controls: what a dialog holds, in order, each with its label, tooltip, value, and what holds it", async () => {
+  const box = await openDialog(controlsDialog());
+  const all = await box.controls();
+  assert.deepEqual(all.map((k) => [k.role, k.label, k.tooltip, k.value]), [["listItem", "Copy", "Copies", null], ["label", "Ctrl+C", "", null], ["label", "hidden", "", null], ["button", "Toggle", "", null], ["textBox", "Search", "", "x"]]);
+  const [row, key] = all;
+  assert.equal(key.parent, row);
+  assert.equal(row.parent, null);
+  assert.deepEqual(row.all().map((k) => k.label), ["Ctrl+C", "hidden"]);
+  assert.equal((await openToolWindow(controlsDialog(), "W")).root, 1);
+  await assert.rejects(openDialog(controlsDialog(), "Other"), /no dialog Other is up/);
+  await assert.rejects(openToolWindow(controlsDialog(), "X"), /no tool window X/);
+});
+
+test("controls: one is found by what it is, and after a click the controls are asked for again", async () => {
+  const c = controlsDialog();
+  const box = await openDialog(c, "Shortcuts");
+  const old = await box.control({ role: "button", label: "Toggle" });
+  await old.click();
+  assert.deepEqual(c.asked.slice(-2).map(([m]) => m), ["element.click", "wait.idle"], "it waits until the IDE is still");
+  const now = await box.control({ label: /^Tog/ });
+  assert.deepEqual([now.states, now.handle !== old.handle], [["pressed"], true]);
+  await assert.rejects(old.click(), (e) => e.code === "stale");
+  await (await box.control({ role: "textBox" })).type("ab");
+  assert.deepEqual(c.asked.slice(-4).map(([m]) => m), ["wait.idle", "input.key", "input.text", "wait.idle"]);
+  await assert.rejects(box.control({ label: "hidden" }), /^Error: 0 controls fit \{"label":"hidden"\}/);
+  await assert.rejects(box.control({ label: /./ }), /^Error: 4 controls fit/);
 });
 
 test("the size of the page that a lane test gives is the size of the IDE's window, asked for when it differs", async () => {

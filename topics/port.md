@@ -17,6 +17,7 @@ sections named here are `spec/SPEC.md`'s.
 | `lane/help-edits.mjs`, `lane/help.mjs` | the edits of `addin:help`, and what stands for its page code, imported as `port:help.mjs`. It reads colours from a capture with the suite's PNG reader, `test/conformance/lib/png.mjs`, which has to go with the port |
 | `lane/menus-edits.mjs`, `lane/menus.mjs` | the edits of `addin:menus`, and what stands for its page code, imported as `port:menus.mjs`: the open menus, the bar, and the theme's colours as a tool window draws them |
 | `lane/customising-edits.mjs`, `lane/customising.mjs` | the edits of `ide:customising`, and what stands for its page code, imported as `port:customising.mjs`: the theme applied, the Manage Keyboard Shortcuts and Manage Panel Layouts dialogs, and how long the IDE stood still |
+| `controls.mjs` | the controls of a dialog or a tool window for a client to go through, whoever put them there, each with its tooltip, what holds it and its actions (protocol 1.16) |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |

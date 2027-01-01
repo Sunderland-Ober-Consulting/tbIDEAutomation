@@ -13,6 +13,11 @@
 '       editor.lens     640,84 150x16, a CodeLens entry, a link, while the file shown is code: it runs nothing
 '     modal             0,0 800x600, while the save prompt is up, above everything else
 '       dialog.saveChanges   250,220 300x140, a message box: Save (default), Don't Save, Cancel
+'     controls          0,0 800x600, while Manage Keyboard Shortcuts is up, which its command shows
+'       dialog.keyboardShortcuts   200,150 400x240, what an add-in could have put in a dialog: a row that can be opened and
+'                       has no text of its own, with its two texts, a toggle, a greyed button; and its own button Cancel
+'
+' A click on the toggle draws it again: a new element, with a handle of its own, in the other state. The rest of that dialog does nothing.
 '
 ' A press on File opens its menu, and a press on it again, or anywhere outside the menus, closes
 ' it; a release on an item runs it and closes the menu; Escape closes the menu, or else cancels
@@ -37,6 +42,15 @@ Class StandinScreen
     Private Const HBuild As Long = 5
     Private Const HEditor As Long = 6
     Private Const HLens As Long = 7
+    ' the places in mControls
+    Private Const CModal As Long = 1
+    Private Const CDialog As Long = 2
+    Private Const CRow As Long = 3
+    Private Const CFirst As Long = 4
+    Private Const CSecond As Long = 5
+    Private Const CToggle As Long = 6
+    Private Const CGreyed As Long = 7
+    Private Const CCancel As Long = 8
 
     Private mClock As IaClock
     ' The save prompt's handles, 0 when it is not up; the next handle to give.
@@ -44,6 +58,9 @@ Class StandinScreen
     Private mDialog As Long
     Private mButtons(1 To 3) As Long
     Private mNextHandle As Long
+    ' The handles of Manage Keyboard Shortcuts and what it holds (HC...), all 0 when it is not up, and its toggle's state.
+    Private mControls(1 To 8) As Long
+    Private mToggled As Boolean
     ' When the unlocked condition last began to hold.
     Private mUnlockedMs As Double
     ' The open menu: "" for none, "file" or "context"; the context menu's place.
@@ -67,6 +84,7 @@ Class StandinScreen
     ' Shows the save prompt; Work.SavePromptAnswered is told the caption pressed, "" for Cancel.
     Public Sub ShowSavePrompt()
         If mDialog <> 0 Then Exit Sub
+        CloseControls
         CloseMenus
         mModal = NewHandle()
         mDialog = NewHandle()
@@ -118,8 +136,144 @@ Class StandinScreen
         Work.SavePromptAnswered pressed
     End Sub
 
+    ' ---- a dialog with an add-in's controls in it --------------------------------------------------
+
+    Public Sub ShowControls()
+        If mDialog <> 0 Or mControls(CDialog) <> 0 Then Exit Sub
+        CloseMenus
+        mToggled = False
+        Dim i As Long
+        For i = CModal To CCancel
+            mControls(i) = NewHandle()
+        Next
+        Server.Changed "dialog.list"
+    End Sub
+
+    Private Sub CloseControls()
+        If mControls(CDialog) = 0 Then Exit Sub
+        Dim gone As New Collection
+        Dim i As Long
+        For i = CCancel To CModal Step -1
+            gone.Add mControls(i)
+            mControls(i) = 0
+        Next
+        mUnlockedMs = mClock.NowMs()
+        Server.Changed "dialog.list"
+        Dim h As Variant
+        For Each h In gone
+            Destroyed CLng(h)
+        Next
+    End Sub
+
+    ' The toggle drawn again in its other state, as an editor that writes its HTML anew does.
+    Private Sub Toggle()
+        Dim was As Long = mControls(CToggle)
+        mToggled = Not mToggled
+        mControls(CToggle) = NewHandle()
+        Destroyed was
+    End Sub
+
+    Private Sub Destroyed(ByVal h As Long)
+        Dim p As IaValue = IaJson.NewObject()
+        p.SetMember "handle", IaJson.NewInt(h)
+        Server.Emit "element.destroyed", p
+    End Sub
+
+    ' The place in mControls of a handle, 0 for none.
+    Private Function ControlOf(ByVal h As Long) As Long
+        Dim i As Long
+        If h = 0 Then Return 0
+        For i = CModal To CCancel
+            If mControls(i) = h Then Return i
+        Next
+        Return 0
+    End Function
+
+    Private Sub DescribeControl(ByVal which As Long, ByVal n As IaNode)
+        Select Case which
+            Case CModal
+                n.Id = "controls"
+                n.Role = "panel"
+                n.Bounds.SetTo 0, 0, 800, 600
+                n.States.Add "modal"
+            Case CDialog
+                n.Id = "dialog.keyboardShortcuts"
+                n.Role = "dialog"
+                n.Name = "Manage Keyboard Shortcuts"
+                n.Bounds.SetTo 200, 150, 400, 240
+                n.States.Add "modal"
+            Case CRow
+                n.Id = "dialog.keyboardShortcuts/listItem[0]"
+                n.Role = "listItem"
+                n.Name = "Conformance row"
+                n.Bounds.SetTo 210, 180, 380, 30
+                n.States.Add "collapsed"
+                SetTooltip n, "A row of the suite's"
+            Case CFirst
+                n.Id = "dialog.keyboardShortcuts/listItem[0]/label[0]"
+                n.Role = "label"
+                n.Text = "First"
+                n.Bounds.SetTo 214, 185, 100, 20
+            Case CSecond
+                n.Id = "dialog.keyboardShortcuts/listItem[0]/label[1]"
+                n.Role = "label"
+                n.Text = "Second"
+                n.Name = "From the suite"
+                n.Bounds.SetTo 320, 185, 100, 20
+                SetTooltip n, "From the suite"
+            Case CToggle
+                n.Id = "dialog.keyboardShortcuts/button[0]"
+                n.Role = "button"
+                n.Name = "Toggle"
+                n.Text = "Toggle"
+                n.Bounds.SetTo 210, 230, 80, 24
+                If mToggled Then n.States.Add "pressed"
+            Case CGreyed
+                n.Id = "dialog.keyboardShortcuts/button[1]"
+                n.Role = "button"
+                n.Name = "Greyed"
+                n.Text = "Greyed"
+                n.Bounds.SetTo 300, 230, 80, 24
+                n.Enabled = False
+            Case CCancel
+                n.Id = "dialog.keyboardShortcuts.cancel"
+                n.Role = "button"
+                n.Name = "Cancel"
+                n.Text = "Cancel"
+                Set n.Bounds = CancelBounds()
+        End Select
+    End Sub
+
+    Private Sub SetTooltip(ByVal n As IaNode, ByVal said As String)
+        Set n.Properties = IaJson.NewObject()
+        n.Properties.SetMember "tooltip", IaJson.NewString(said)
+    End Sub
+
+    Private Function CancelBounds() As IaRect
+        Dim r As New IaRect
+        r.SetTo 510, 355, 80, 24
+        Return r
+    End Function
+
+    Private Function ControlsDialog() As IaDialog
+        Dim d As New IaDialog
+        d.Handle = mControls(CDialog)
+        d.Kind = "dialog"
+        d.Title = "Manage Keyboard Shortcuts"
+        Set d.Bounds = New IaRect
+        d.Bounds.SetTo 200, 150, 400, 240
+        d.Modal = True
+        Dim b As New IaDialogButton
+        b.Caption = "Cancel"
+        b.Enabled = True
+        Set b.Bounds = CancelBounds()
+        d.Buttons.Add b
+        Return d
+    End Function
+
     Public Function Dialogs() As Collection
         Dim r As New Collection
+        If mControls(CDialog) <> 0 Then r.Add ControlsDialog()
         If mDialog = 0 Then Return r
         Dim d As New IaDialog
         d.Handle = mDialog
@@ -145,15 +299,17 @@ Class StandinScreen
 
     Public Sub PressButton(ByVal dialogHandle As Long, ByVal pressed As String)
         If dialogHandle = mDialog Then AnswerPrompt pressed
+        If ControlOf(dialogHandle) = CDialog Then CloseControls
     End Sub
 
     Public Sub CloseDialog(ByVal dialogHandle As Long)
         If dialogHandle = mDialog Then AnswerPrompt ""
+        If ControlOf(dialogHandle) = CDialog Then CloseControls
     End Sub
 
     ' The unlocked condition of wait.idle: no dialog of the stand-in's holds the UI.
     Public Function UnlockedSince() As Double
-        If mDialog <> 0 Then Return iaHeldNot
+        If mDialog <> 0 Or mControls(CDialog) <> 0 Then Return iaHeldNot
         Return mUnlockedMs
     End Function
 
@@ -309,7 +465,9 @@ Class StandinScreen
                 n.Bounds.SetTo 640, 84, 150, 16
             Case Else
                 If h = 0 Then Return Nothing
-                If h = mModal Then
+                If ControlOf(h) <> 0 Then
+                    DescribeControl ControlOf(h), n
+                ElseIf h = mModal Then
                     n.Id = "modal"
                     n.Role = "panel"
                     n.Bounds.SetTo 0, 0, 800, 600
@@ -346,6 +504,7 @@ Class StandinScreen
                 r.Add HMenuBar
                 r.Add HToolbar
                 If EditorShown() Then r.Add HEditor
+                If mControls(CModal) <> 0 Then r.Add mControls(CModal)
                 If mModal <> 0 Then r.Add mModal
             Case HMenuBar
                 r.Add HFile
@@ -355,6 +514,18 @@ Class StandinScreen
                 If LensShown() Then r.Add HLens
             Case Else
                 If h = 0 Then Return r
+                Select Case ControlOf(h)
+                    Case CModal
+                        r.Add mControls(CDialog)
+                    Case CDialog
+                        r.Add mControls(CRow)
+                        r.Add mControls(CToggle)
+                        r.Add mControls(CGreyed)
+                        r.Add mControls(CCancel)
+                    Case CRow
+                        r.Add mControls(CFirst)
+                        r.Add mControls(CSecond)
+                End Select
                 If h = mModal Then
                     r.Add mDialog
                 ElseIf h = mDialog Then
@@ -383,6 +554,16 @@ Class StandinScreen
                 Return HToolbar
             Case Else
                 If h = 0 Then Return 0
+                Select Case ControlOf(h)
+                    Case CModal
+                        Return HWindow
+                    Case CDialog
+                        Return mControls(CModal)
+                    Case CFirst, CSecond
+                        Return mControls(CRow)
+                    Case CRow, CToggle, CGreyed, CCancel
+                        Return mControls(CDialog)
+                End Select
                 If h = mModal Then Return HWindow
                 If h = mDialog Then Return mModal
                 For i = 1 To 3
@@ -459,6 +640,11 @@ Class StandinScreen
                                 Exit For
                             End If
                         Next
+                    ElseIf mControls(CDialog) <> 0 Then
+                        If mPressed = hit Then
+                            If ControlOf(hit) = CToggle Then Toggle
+                            If ControlOf(hit) = CCancel Then CloseControls
+                        End If
                     ElseIf hit = HBuild And mPressed = HBuild And Work.Loaded Then
                         Build.StartFromButton
                     End If
@@ -482,8 +668,10 @@ Class StandinScreen
                 CloseMenus
             ElseIf mDialog <> 0 Then
                 AnswerPrompt ""
+            Else
+                CloseControls
             End If
-        ElseIf s.Kind = "down" And Len(mMenu) = 0 And mDialog = 0 Then
+        ElseIf s.Kind = "down" And Len(mMenu) = 0 And mDialog = 0 And mControls(CDialog) = 0 Then
             Work.TypeKey s
         End If
         s.Done

@@ -3,7 +3,9 @@
 ' ConformanceAddinButton, and prints "[ConformanceAddin] registered" to the Debug Console;
 ' the shortcut prints "[ConformanceAddin] fired {shift}f1", and the button "[ConformanceAddin]
 ' clicked ConformanceAddinButton". It gives each code file one CodeLens entry, "Conformance lens", whose
-' command prints "[ConformanceAddin] executed" and its arguments. Shift+F1 is a key string that fires
+' command prints "[ConformanceAddin] executed" and its arguments. A second button, ConformanceAddinControls, opens the tool
+' window ConformanceControls, whose row, toggle and greyed button say what they are by role and aria-* attributes; a click
+' there writes them anew with the toggle in its other state. Shift+F1 is a key string that fires
 ' (an add-in's shortcut with {CTRL} or {ALT} does not: twinbasic/twinbasic#2445).
 Module MainModule
     [DllExport]
@@ -17,6 +19,10 @@ Private Class ShortcutAddin
     Implements AddIn
     Private WithEvents Host As Host
     Private WithEvents ToolbarButton As Button
+    Private WithEvents ControlsButton As Button
+    Private Pane As ToolWindow
+    Private ControlsBox As HtmlElement
+    Private Toggled As Boolean
     Private WithEvents LensCommand As SourceCommand
     Private WithEvents Lens As SourceCodeLensProvider
 
@@ -31,6 +37,7 @@ Private Class ShortcutAddin
     Private Sub Host_OnProjectLoaded()
         Host.KeyboardShortcuts.Add "{shift}f1", AddressOf ShiftF1
         Set ToolbarButton = Host.Toolbars(0).AddButton("ConformanceAddinButton", "Conformance")
+        Set ControlsButton = Host.Toolbars(0).AddButton("ConformanceAddinControls", "Conformance controls")
         Set LensCommand = Host.Integration.AddSourceCommand("conformanceCommand")
         Set Lens = Host.Integration.AddSourceCodeLensProvider("conformanceLens", "twinbasic")
         Host.DebugConsole.PrintText "[ConformanceAddin] registered"
@@ -42,6 +49,34 @@ Private Class ShortcutAddin
 
     Private Sub ToolbarButton_OnClick()
         Host.DebugConsole.PrintText "[ConformanceAddin] clicked " & ToolbarButton.ID
+    End Sub
+
+    Private Sub ControlsButton_OnClick()
+        If Pane Is Nothing Then
+            Set Pane = Host.ToolWindows.Add("Conformance controls", "ConformanceControls")
+            Pane.Title = "CONFORMANCE CONTROLS"
+            With Pane.RootDomElement.Properties
+                .suggestedWidth = "400px"
+                .suggestedHeight = "200px"
+            End With
+            Set ControlsBox = Pane.RootDomElement.ChildDomElements.Add("conformanceBox", "div")
+            ControlsBox.AddEventListener("click", AddressOf ControlsClick)
+            DrawControls
+        End If
+        Pane.Visible = True
+        Host.DebugConsole.PrintText "[ConformanceAddin] shown ConformanceControls"
+    End Sub
+
+    Private Sub DrawControls()
+        ControlsBox.Properties.innerHTML = "<div role=""listitem"" aria-label=""Conformance row"" aria-expanded=""false"" title=""A row of the suite's"" style=""padding:8px"">" & _
+            "<span>First</span> <span title=""From the suite"">Second</span></div>" & _
+            "<button aria-pressed=""" & IIf(Toggled, "true", "false") & """>Toggle</button> " & _
+            "<span role=""button"" aria-disabled=""true"">Greyed</span>"
+    End Sub
+
+    Private Sub ControlsClick(ByVal e As HtmlEventProperties)
+        Toggled = Not Toggled
+        DrawControls
     End Sub
 
     Private Sub Lens_GetResults(ByVal Uri As String, ByVal ResultResolver As AsyncResultResolver)

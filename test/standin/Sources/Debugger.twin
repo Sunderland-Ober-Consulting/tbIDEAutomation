@@ -427,6 +427,7 @@ Class StandinDebugger
         r.Add NewCommand("tbDebug_ToggleBreakpoint", "Toggle Breakpoint", "F9", Work.EditorState().Kind = "code")
         r.Add NewCommand("tbEditor_SelectAllMatches", "Select All Matches", "Alt+A", Work.EditorState().Kind = "code")
         r.Add NewCommand("tbFormDesigner_ToggleLockSelectedControls", "Lock Controls", "", Len(Work.Designer.Kind()) > 0)
+        r.Add NewCommand("tbKeyboardShortcuts_ShowManageKeyboardShortcuts", "Manage Keyboard Shortcuts...", "", True)
         Return r
     End Function
 
@@ -555,6 +556,8 @@ Class StandinDebugger
                 Work.SelectAllMatches
             Case "tbFormDesigner_ToggleLockSelectedControls"
                 Work.Designer.ToggleLockSelected
+            Case "tbKeyboardShortcuts_ShowManageKeyboardShortcuts"
+                Work.Screen.ShowControls
             Case "tbDebug_ToggleBreakpoint"
                 Dim es As IaEditorState = Work.EditorState()
                 If es.Kind <> "code" Then Exit Sub

@@ -11,7 +11,7 @@ Module ServerTests
         Assert.Strict.AreEqual 1&, Kit.Sink.Count
         Assert.Strict.AreEqual """hello""", Kit.Field(h, "event")
         Assert.Strict.AreEqual "1", Kit.Field(h, "seq")
-        Assert.Strict.AreEqual "{""major"":1,""minor"":15}", Kit.Field(h, "params.protocol")
+        Assert.Strict.AreEqual "{""major"":1,""minor"":16}", Kit.Field(h, "params.protocol")
         Assert.Strict.AreEqual "1007", Kit.Field(h, "params.ide.build")
         Assert.Strict.AreEqual "42", Kit.Field(h, "params.pid")
         Assert.Strict.AreEqual """win32""", Kit.Field(h, "params.arch")

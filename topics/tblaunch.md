@@ -57,6 +57,9 @@ landed on. `element.click` with `clickCount` n sends n presses. Its session was 
 stays in `toolWindow.list`, not visible; a tool window's `addin` is `""` with several add-ins loaded; a panel's title can differ from its id (`PROBLEMS` is `DIAGNOSTICS`); and `dialog.setField` serves the boxes with one text to fill.
 It found a docked tool window closed by a layout and made again, where `addin:toolwindow-layouts` has it lost: it measured with Global Search, and only a run of that test can tell.
 
+**What protocol 1.16 (0.59.0) asks of it**, in its `ElementHook.twin` (SPEC.md section 4, "What has an element"): an element with a `role`, an `aria-*` state, a `tabindex` or a `title` is listed though it has no text of its own, a row as a
+`listItem`; `aria-pressed`, `aria-expanded`, `aria-selected` and `aria-disabled` count; and the `title` is `properties.tooltip`, where 85.0 gives it as the `name` alone. Its session has not been sent word of it.
+
 **What protocol 1.15 (0.57.0) asks of it**, where it applies `network`: `IaServer.Config.LetsThrough(url)` before it fails a request, and no `network.requested` for one that it lets through. That covers what an
 add-in and a page in a frame ask for, and each request of a redirect. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 

@@ -8,7 +8,7 @@ tblaunch over the current IDE's page, and the Skia IDE's own. Both are built on
 `tbIDEAutomation`, the library this repository holds, and its conformance suite runs against
 either by its pipe's name.
 
-**Status: draft 4, 2027-01-01, protocol version 1.15; every owner decision taken.** A member
+**Status: draft 4, 2027-01-01, protocol version 1.16; every owner decision taken.** A member
 marked *optional* is one an implementation may leave out and must then leave out of
 `capabilities`.
 
@@ -340,6 +340,19 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   of its own has `""`.
 - **`visible`** is false when the element, or one that holds it, is hidden. An element that is shown
   and lies outside the view of what scrolls it is visible, and `element.bounds` says `clipped`.
+- **What has an element.** Every control that a dialog or a tool window shows, and every text in it, has an element, whoever put it
+  there: the IDE, or an add-in that has changed what a dialog of the IDE's holds. The IDE does not say which, and a client
+  needs no knowledge of the add-in. Of what holds other elements:
+  - one that stands for a thing of its own has an element, and holds its parts: a row of a table or a list, a tile, a
+    group of options, anything that can be clicked, has the keyboard focus, or has a name, a tooltip or a state. A row is a
+    `listItem`, and another group a `panel`;
+  - one that only lays others out may be left out. Its parts are then the children of what holds it.
+
+  Where a control says what it is, the IDE gives that. In content that is HTML, the `role` attribute and the `aria-*`
+  attributes count as the tag does: `aria-label` is the `name`; `aria-pressed`, `aria-checked`, `aria-selected` and
+  `aria-expanded` give the states `pressed`, `checked`, `selected`, and `expanded` or `collapsed`; and
+  `aria-disabled` makes `enabled` false. A `role` with no counterpart here is a `panel` when the element holds others, and
+  otherwise a `label`. This is protocol 1.16's: an IDE of 1.15 can leave such an element out, or give it with less.
 - **The editor's caret** is an element of role `caret`, a child of its editor, so that a
   selector can name it (`wait.idle`'s `except`).
 - **A link** in a hover of the editor, or in an add-in's widget there, is an element of role `link`, a
@@ -361,7 +374,9 @@ Item = { index: int, text: string, columns?: string[], visible: boolean, selecte
   protocol 1.7's: while a drag is under way, the IDE gives it to the element it marks as the one that
   would take the drop, such as a folder's row in the Project Explorer.
 - **`properties`** is the widget's own: a text box's `value`, a check box's `checked`, a tab's
-  `file`, a list's `itemCount`, a tool window's `addin`.
+  `file`, a list's `itemCount`, a tool window's `addin`. Any element can have `tooltip`, the text that its own tooltip shows
+  when the pointer rests on it, left out when it has none. It is given whether the tooltip shows or not, and also when the
+  `name` is the same text. `tooltip` is protocol 1.16's.
 - A `Selector` matches an element when every member given holds: `id`, `role` and `name`
   are equal, case included; `text` equals the element's text with the white space at both ends
   removed, and `textStartsWith` begins it; `command` equals the element's `properties.command`, case
@@ -560,6 +575,13 @@ raised for it, `dialog.answer` answers it and waits get their own results. An un
 dialog's `bounds`, and the two have one `handle`, whatever the dialog's `kind`. So a client reads what the dialog shows with
 `element.tree {root: handle}` and finds an element in it with a selector's `within`. A native call has no element, and
 its handle names none.
+
+**The controls of a dialog**, those that an add-in has put in it included, are all found with one request, in tree order:
+`element.find {selector: {within: handle, visibleFirst: false}, all: true}`. `element.tree {root: handle}` gives the same elements with what
+holds what. `buttons` and `fields` list the ones that the dialog has of its own, for `dialog.answer` and `dialog.setField`; an IDE need not
+list an add-in's there. A control that is drawn again, as after a click that changes the dialog, can be another element with
+another `handle`, and the old one is then `stale`. So a client that has changed something waits for `ui` (section 6) and lists the
+controls again.
 
 `dialog.list` lists the IDE's own dialogs bottom to top, and above them the native calls
 waiting, oldest first. A native call has `kind: "native"` and its `picker`; it is not drawn, so
@@ -1470,6 +1492,9 @@ and asserts, among the rest:
   ["unlocked"]}` answer within their limits, `dialog.answer` closes the box and the picker's
   caller gets the answer given, and no request hangs past its `timeout`; a dialog that the command
   line's project shows as it loads is listed and answered before `ready`, which then comes;
+
+- the controls of a dialog and of an add-in's tool window (section 4): each is an element, a row holds its parts, and states and
+  tooltips are given; after a click that draws them again, the list has the new state;
 
 - framing: an unknown method is `unknownMethod`; an unknown member is ignored; answers carry the
   `id` as written; `seq` is gapless per connection;

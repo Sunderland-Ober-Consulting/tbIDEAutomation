@@ -1458,6 +1458,16 @@ ones marked **asks the launcher session** need that session's work and so the ow
     `IaOperation`, as `SetBreakpoint` does: completed, the library waits for the change to show; failed, the client has
     `refused` and the reason at once. Before, what an IDE cannot do, such as a tab of panels or a panel docked beside a
     floating one, ended as `timeout`. `refused` was in the protocol already, so it stays at 1.15.
+61. **A dialog's controls are elements, whoever put them there, and an element has its `tooltip`** (`SPEC.md` sections 4 and
+    5.5). **Taken (owner, 2027-01-01).** An add-in can change what a dialog of the IDE's holds, as the help add-in's editors do in
+    Manage Keyboard Shortcuts and Manage Panel Layouts. The owner wants nothing in the library for those two, and an easy way
+    for a client to go through the controls there. `element.find` with `within` already lists a dialog's elements; what was
+    missing is the rule on which elements there are. Without it an IDE can leave out a row that has no text of its own, and
+    the client then has the row's parts and not what they belong to. The rule holds for a tool window too, which is where the
+    suite's add-in can show it. The alternatives weighed: a request of its own for a dialog's controls, which would give what
+    `element.find` gives; the add-in's controls in `dialog.list`'s `fields`, whose five kinds have no row and no toggle;
+    and a mark on what an add-in added, which an IDE cannot always tell. `tooltip` is a property and not a member of
+    `Node`, since most elements have none, and so the library needs no change. Protocol 1.16.
 
 ## 14. Open questions, for the lead and for Wayne
 

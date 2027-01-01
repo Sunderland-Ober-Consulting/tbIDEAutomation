@@ -21,12 +21,16 @@
 // one entry, "Conformance lens", a link inside the editor, and element.click on it runs the add-in's command,
 // which prints "[ConformanceAddin] executed" and the entry's arguments.
 //
+// The controls that an add-in makes (SPEC.md section 4): the add-in's second toolbar button, ConformanceAddinControls, opens a
+// tool window with the suite's made-up controls (lib/controls.mjs), written as HTML with its role and aria-* attributes.
+//
 // The cases skip without TBIA_ADDINS, and when the IDE lists no add-in in
 // compiler.get once its compiler is idle (the stand-in loads none: an add-in needs the IDE's host).
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { checkMadeUp } from "./lib/controls.mjs";
 import { readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
@@ -204,4 +208,33 @@ test("an add-in's CodeLens entry is a link in the editor, and a click on it runs
   const r = await c.request("element.click", { selector }, { timeout: 15000 });
   assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
   await consoleLine(c, last, `[${NAME}] executed <["lens",7]>`, 15000);
+});
+
+test("the controls an add-in puts in its tool window are listed, with their rows, states and tooltips", { timeout: 300000 }, async (t) => {
+  if (!ADDINS) {
+    t.skip("no add-in was built for the suite: run.mjs --addins <dir>");
+    return;
+  }
+  const needs = ["compiler.get", "console.lines", "console.wait", "toolWindow.list", "element.wait", "element.find", "element.tree", "element.click", "element.describe"];
+  if (skipsFor(t, run?.hello, failed, ...needs)) return;
+  if (skipsBefore(t, run.hello, 16, "the rule on an add-in's controls")) return;
+  const { c } = run;
+  const addin = await listedAddin(c);
+  if (!addin) {
+    t.skip("the IDE loaded no add-in from --addins");
+    return;
+  }
+  await consoleLine(c, 0, `[${NAME}] registered`, COMPILE_MS);
+  let button = null;
+  for (const id of [`addin/${addin.name}/ConformanceAddinControls`, "addin//ConformanceAddinControls"]) {
+    button ??= (await c.request("element.wait", { selector: { id }, state: "visible", timeout: 5000 }, { timeout: 10000 })).result?.node ?? null;
+  }
+  assert.ok(button, "the add-in's button ConformanceAddinControls is not there");
+  const last = (await c.request("console.lines", {})).result.last;
+  const r = await c.request("element.click", { handle: button.handle }, { timeout: 15000 });
+  assert.ok(r.result, `element.click: ${JSON.stringify(r)}`);
+  await consoleLine(c, last, `[${NAME}] shown ConformanceControls`, 15000);
+  const w = (await c.request("toolWindow.list", {})).result.windows.find((x) => x.id === "ConformanceControls");
+  assert.ok(w, "toolWindow.list has no ConformanceControls");
+  assert.ok(await checkMadeUp(c, w.root), "the tool window's row is no element");
 });

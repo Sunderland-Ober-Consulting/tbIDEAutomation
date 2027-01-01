@@ -7,13 +7,15 @@
 // Project...), the reads answer, a
 // request that needs the UI is answered timeout, and the picker's caller gets the answer given:
 // the project opens from the menu, from a packed file where run.mjs --picker-file gives one. A box shown
-// while the command line's project loads is answered before ready. An IDE that does not list what a case needs skips it.
+// while the command line's project loads is answered before ready. The controls of Manage Keyboard Shortcuts are listed alike by
+// element.find and element.tree, and where the dialog has the suite's made-up ones, as the stand-in's has, they are checked. An IDE that does not list what a case needs skips it.
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { checkMadeUp } from "./lib/controls.mjs";
 import { BUILD_BUTTON, readyIde, stopIde, lacks, setUpFailed, skipsBefore, skipsFor } from "./lib/ide.mjs";
 import { stageProject, loadedProject, mainPath } from "./lib/project.mjs";
 
@@ -250,6 +252,30 @@ test("a dialog's handle is its element's: element.describe gives the role dialog
   assert.deepEqual(x.result, {}, `dialog.close: ${JSON.stringify(x)}`);
   for (const name of ["dialog.opened", "dialog.closed"]) await dialogEvent(c, name, handle);
   await shown.closing;
+  await unlocked(c);
+});
+
+test("the controls of a dialog are listed in one request, with the rows, states and tooltips that an add-in put there", { timeout: 120000 }, async (t) => {
+  if (skipUnless(t, "command.list", "command.execute", "dialog.close", "element.find", "element.tree", "element.click", "element.describe")) return;
+  if (skipsBefore(t, run.hello, 16, "the rule on a dialog's controls")) return;
+  const { c } = run;
+  const id = "tbKeyboardShortcuts_ShowManageKeyboardShortcuts";
+  if (!(await c.request("command.list", {})).result.commands.some((x) => x.id === id && x.enabled)) {
+    t.skip(`the IDE has no command ${id}`);
+    return;
+  }
+  const x = await c.request("command.execute", { id }, { timeout: 15000 });
+  assert.ok(x.result, `command.execute: ${JSON.stringify(x)}`);
+  const w = await c.request("dialog.wait", { kind: "dialog", timeout: 10000 }, { timeout: 15000 });
+  assert.ok(w.result?.dialog, `the dialog did not open: ${JSON.stringify(w)}`);
+  const { handle } = w.result.dialog;
+  try {
+    if (!(await checkMadeUp(c, handle))) t.diagnostic("the dialog has none of the suite's made-up controls: only the two lists were compared");
+  } finally {
+    const closed = await c.request("dialog.close", { handle }, { timeout: 30000 });
+    assert.deepEqual(closed.result, {}, `dialog.close: ${JSON.stringify(closed)}`);
+  }
+  for (const name of ["dialog.opened", "dialog.closed"]) await dialogEvent(c, name, handle);
   await unlocked(c);
 });
 
