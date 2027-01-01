@@ -24,6 +24,10 @@ The suite of 0.59.2 has no failure on it: 165 cases, 111 pass, 54 are skipped (t
 
 **What DESIGN.md decision 62 asks of it**: `wait.idle`'s `editor` does not hold from F9, `tbDebug_ToggleBreakpoint` or another change of breakpoints until the compiler has answered it, the time before the page's timer sends it included. 88.0 leaves such a change out (`contentChanges` is null). Its session was told on 2027-01-01.
 
+**89.0 serves the private clipboard and the links** (tbLauncher-10, 2027-01-01; not run from here). After files are copied in the Project Explorer it clears the store (`IaClipboard.Clear`). On its 89.0 sources the suite of 0.59.2 gives 165 cases, 114 pass, 51 skipped, none failed.
+
+**What DESIGN.md decision 63 asks of its `network`**, planned for contract 90: a request that only its proxy sees is raised with `CONNECT`, its port kept where it is not the scheme's own, and goes through when `LetsThrough` says yes to the `https` or the `wss` URL (or the `ws` one, if a plain WebSocket reaches the proxy as a `CONNECT` too). Its session was told of both points on 2027-01-01, before SPEC.md had them.
+
 **What 0.59.1 mends for it** (found by its session, 2027-01-01): on the `language` channel the IDE sends a request's id as a number and the compiler answers with a string. `IaCompilerLink` matches the two from 0.59.1, so that
 `test.holdResponse` holds a language answer, and `compiler.response` has its request's id and `ms`. The suite's case of `expanded` calls a procedure of its own, where `MsgBox` was no name in the fixture.
 

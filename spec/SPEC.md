@@ -195,6 +195,13 @@ window. All members optional; defaults are the safe ones.
   it is written, without regard to case, so `localhost` and `127.0.0.1` are two hosts. A request that
   follows a redirect is checked by itself. This is protocol 1.15's: an IDE of 1.14 ignores it in
   `configure`.
+- **A request of which the IDE knows only the server**, such as a secure one that it sees at a proxy, is
+  raised with `method: "CONNECT"` and the server's origin with the path `/` as its `url`:
+  `https://example.com/`, or `https://example.com:8443/` where the port is not the scheme's own. The
+  scheme is `wss` (or `ws`) where the IDE knows that the request opens a WebSocket, and `https` where it
+  cannot tell. When it cannot tell the scheme, `networkAllow` lets the request through if it has an entry
+  with that host and port under any scheme that the request can have. An IDE gives the whole URL and the
+  request's own method wherever it knows them.
 - `clipboard: "private"` (capability `clipboard.private`): the IDE's copy and paste use a store
   of its own, read and written by `clipboard.*`. An IDE that does not list the capability
   refuses `"private"` with `unsupported`, here and in `ide.setClipboard`, and `configure` then
@@ -408,7 +415,9 @@ A request marked **A** is an action (section 2).
 | `clipboard.set {text}` | `{}` |
 
 Under `clipboard: "private"` the store holds text only: `clipboard.get` answers
-`{text: null, formats: []}` until the first copy or `clipboard.set`, and `formats: ["text"]` after.
+`{text: null, formats: []}` until the first copy or `clipboard.set`, and `formats: ["text"]` after. A copy that has no text, such
+as one of files in the Project Explorer, empties the store: the answer is `{text: null, formats: []}`
+again, and the IDE's own Paste still pastes what was copied.
 
 | event | params |
 |---|---|

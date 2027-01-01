@@ -1474,6 +1474,13 @@ ones marked **asks the launcher session** need that session's work and so the ow
     the change was sent. So the condition is broken from the key on, not from the sending. `editor.changed` and
     `editor.editAcknowledged` stay about the text and its versions. The alternative, to leave it out and have the client count
     `language.pending`, needs a pause of a guessed length first. The protocol stays at 1.16.
+63. **A request of which only the server is known is a `CONNECT`, and a copy without text empties the private clipboard**
+    (`SPEC.md` sections 3.2 and 5.1). **Taken (owner, 2027-01-01).** An IDE over a browser sees some requests, such as those of
+    WebSockets and shared workers, only at a proxy, and of a secure one it learns the host and the port. `CONNECT` tells the
+    client that the rest is not known. The port stays in the URL, since `networkAllow` compares it. The proxy cannot tell
+    `https` from `wss`, so an entry of either lets the request through: at worst that reaches a server that the client named
+    itself. The private clipboard holds text alone, so after a copy of files it says that there is none, and not the text
+    of an earlier copy. The library's code does not change, and the protocol stays at 1.16.
 
 ## 14. Open questions, for the lead and for Wayne
 

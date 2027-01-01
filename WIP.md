@@ -190,6 +190,8 @@ documentation repository's `ide-automation` branch, where the design was done.
 - **A dialog's controls are elements, whoever put them there, and an element has its `tooltip`** (owner, 2027-01-01; `spec/DESIGN.md` decision 61), in protocol 1.16. The library
   has nothing for a particular add-in's editor: a client goes through its controls as through any others (`port/controls.mjs`).
 - **A change of breakpoints is an edit to `wait.idle`'s `editor`**, from the key on and not from the sending (owner, 2027-01-01; `spec/DESIGN.md` decision 62). The protocol stays at 1.16.
+- **A request of which only the server is known is `network.requested` with the method `CONNECT`, and a copy without text empties the private clipboard** (owner, 2027-01-01;
+  `spec/DESIGN.md` decision 63). The protocol stays at 1.16.
 - **An IDE may refuse a project folder that another run has open** (owner, 2026-12-30), as tblaunch does. SPEC.md says
   nothing about it, and the suite gives each IDE a folder of its own.
 - **The pipe host queues the console's lines together** (owner, 2026-12-29), at the end of the next
