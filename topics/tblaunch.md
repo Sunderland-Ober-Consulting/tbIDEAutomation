@@ -50,6 +50,13 @@ landed on. `element.click` with `clickCount` n sends n presses. Its session was 
 - `editor.command`: an add-in's command gets the members of `args` one by one, one of the editor's own only the first. One that fails is `refused`. It is answered after 5 s at most.
 - Not checked there: an add-in's widget in a real editor, several signatures at once, and an entry of the IDE's with no command.
 
+**What 0.58.0 gives it**, asked for by its session for the layout (contract 86; its `plan/PLAN-layout.md`): each action of `IaLayoutModel` takes an `IaOperation`, to `Complete` once the change is applied or to `Fail` with
+`IaWire.ErrRefused`. Its session was sent word of it on 2027-01-01.
+
+**How it plans to answer there** (2027-01-01), none of it otherwise here: `saved` has `<DEFAULT>` and `<FULLSCREEN>` first; `active` is `""` after any change of the panels; `side` is where a panel is from the code editor; a lost tool window
+stays in `toolWindow.list`, not visible; a tool window's `addin` is `""` with several add-ins loaded; a panel's title can differ from its id (`PROBLEMS` is `DIAGNOSTICS`); and `dialog.setField` serves the boxes with one text to fill.
+It found a docked tool window closed by a layout and made again, where `addin:toolwindow-layouts` has it lost: it measured with Global Search, and only a run of that test can tell.
+
 **What protocol 1.15 (0.57.0) asks of it**, where it applies `network`: `IaServer.Config.LetsThrough(url)` before it fails a request, and no `network.requested` for one that it lets through. That covers what an
 add-in and a page in a frame ask for, and each request of a redirect. Its session was sent word of it, and that the tag is on `origin`, on 2027-01-01.
 
