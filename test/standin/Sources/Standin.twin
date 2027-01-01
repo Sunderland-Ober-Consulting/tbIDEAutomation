@@ -261,6 +261,7 @@ Class StandinBackend
         a.AddItem IaJson.NewString("menu.changed")
         ' the test hooks' request and link, under network "record" and shell "intercept" (Hooks.twin)
         a.AddItem IaJson.NewString("network.requested")
+        a.AddItem IaJson.NewString("ide.setNetwork")
         a.AddItem IaJson.NewString("shell.requested")
         Return a
     End Function
@@ -290,7 +291,12 @@ Class StandinBackend
             Exit Sub
         End If
         If Registry.Serve(c) Then Exit Sub
-        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications, the test hooks, the embedded browsers, its elements, input and menus alone"
+        If c.Method = "ide.setNetwork" Then
+            ' the library holds the new values, which Hooks asks it for at each request
+            c.Respond
+            Exit Sub
+        End If
+        c.Fail IaWire.ErrUnsupported, "the stand-in serves the lifecycle, the registry, the network setting, the project, the editor, the compiler, the build, the console, the debugger, its commands, the designer, the options, keymap and themes, capture, notifications, the test hooks, the embedded browsers, its elements, input and menus alone"
     End Sub
 
     ' ---- IaElementTree, IaInputSink and IaMenuModel, by Screen ----
