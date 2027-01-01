@@ -428,7 +428,7 @@ export async function menu(c, root, item) {
   await sleep(600);
 }
 // A menu item's text without its mnemonic marker (SPEC.md section 5.4).
-const plain = (text) => flat(text.replace(/&(&?)/g, "$1"));
+export const plain = (text) => flat(text.replace(/&(&?)/g, "$1"));
 
 /** The text of the item of a bar's menu that `re` matches; null when none does. The menu is left closed. */
 export async function menuText(c, root, re) {
@@ -1855,7 +1855,7 @@ export async function frameStyle(c, origin, css, name) {
 }
 
 // The element with an add-in's own id in a tool window.
-const ownElement = async (c, { toolWindow: w, css }) => (await ask(c, "element.find", { selector: { id: `${w}/${css.replace(/^#/, "")}` } })).nodes[0];
+export const ownElement = async (c, { toolWindow: w, css }) => (await ask(c, "element.find", { selector: { id: `${w}/${css.replace(/^#/, "")}` } })).nodes[0];
 export const hasFocus = async (c, target) => (await ownElement(c, target)).focused;
 /** Whether all the text that an element of a tool window draws is bold. */
 export async function isBold(c, target) {

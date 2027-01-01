@@ -45,7 +45,8 @@ test("the rules fit other tests, change nothing but the lines they name, and wha
     for (const [i, l] of b.entries()) if (l !== a[i]) assert.match(l, /c\.(?:command\("tb\w+"\)|ask\("debugger\.addWatch", \{ expression: "[^"]*" \}\)|ask\("project\.get"\)\.then\(\(p\) => !?p\.dirty\))/, rel);
     parses(rel, after);
   }
-  assert.ok(changed > 5, `the rules changed ${changed} files`);
+  // each test that gets edits of its own leaves this group; console-cleared, which has nothing to port, stays in it
+  assert.ok(changed > 0, "the rules fit no test");
 });
 
 test("a checkout with CR LF line ends gets the same edits", () => {

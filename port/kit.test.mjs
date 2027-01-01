@@ -11,6 +11,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { methods } from "../test/conformance/lib/catalogue.mjs";
 import * as help from "./lane/help.mjs";
 import * as kit from "./lane/kit.mjs";
+import * as menus from "./lane/menus.mjs";
 import { nextIde, takeNext } from "./lane/next.mjs";
 import { ideArgs } from "./protocol-build.mjs";
 import { connection, makeTemp, readCrash, removeTemp, waitForCompile } from "./protocol-lane.mjs";
@@ -40,7 +41,7 @@ const native = (handle, picker) => ({ dialog: { handle, kind: "native", picker, 
 const R = (x, y, w, h) => ({ x, y, w, h });
 
 test("every request the kits make is one of the protocol's", () => {
-  const source = ["kit", "help"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const source = ["kit", "help", "menus"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const asked = [...source.matchAll(/\b(?:ask\(c, |act\(|c\.request\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(asked.length > 20);
   assert.deepEqual(asked.filter((m) => !methods.has(m)), []);
@@ -494,7 +495,7 @@ test("page: the page in a tool window's frame: its title, an element's middle, i
   // every method is one that SPEC.md's allow-list has
   const spec = readFileSync(new URL("../spec/SPEC.md", import.meta.url), "utf8");
   const list = spec.slice(spec.indexOf("  The methods allowed, one by one:"), spec.indexOf("  Everything else is `webRefused`"));
-  const source = ["kit", "help"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
+  const source = ["kit", "help", "menus"].map((name) => readFileSync(new URL(`./lane/${name}.mjs`, import.meta.url), "utf8")).join("\n");
   const used = [...source.matchAll(/(?:devtools\(c, origin, |onFrame\(c, f, |\btools\()"([^"]+)"/g)].map((m) => m[1]);
   assert.ok(used.length > 12);
   assert.deepEqual(used.filter((m) => !list.includes(`\`${m}\``)), []);
@@ -1623,6 +1624,58 @@ test("help: the add-in's box in Manage Panel Layouts, a number given there, a la
   await help.deleteLayout(c, "Together");
   assert.deepEqual(c.asked.at(-1), ["element.click", { handle: 5 }]);
   await assert.rejects(help.deleteLayout(c, "None"), /has no X/);
+});
+
+// ------------------------------------------------------------------ the add-ins' menus (lane/menus.mjs)
+
+test("menus: what an open menu and its submenu draw, a hidden item left out, and whether one is open", async () => {
+  const item = (text, more = {}) => ({ text, enabled: true, submenu: false, separator: false, bounds: R(10, 20, 100, 22), ...more });
+  const top = [item("&Open"), item("", { separator: true, enabled: false, bounds: null }), item("P hidden", { bounds: null }), item("P checked", { enabled: false, checked: true })];
+  const c = fake({ "menu.items": { open: [top, [item("P child 1")]] } });
+  const shown = await menus.items(c);
+  assert.deepEqual(shown.map((i) => [i.tag, i.text, i.disabled, i.checked]), [["div", "Open", false, null], ["hr", "", undefined, undefined], ["div", "P checked", true, true]]);
+  assert.deepEqual([shown[0].x, shown[0].y, shown[0].left, shown[0].top], [60, 31, 10, 20]);
+  assert.deepEqual((await menus.items(c, true)).map((i) => i.text), ["P child 1"]);
+  assert.equal(await menus.isOpen(c), true);
+  for (const open of [[], [[]]]) assert.equal(await menus.isOpen(fake({ "menu.items": { open } })), false);
+  assert.deepEqual(await menus.items(fake({ "menu.items": { open: [] } }), true), []);
+});
+
+test("menus: the corner of the menu that is drawn, what the bar shows, and the colour of an item's picture", async () => {
+  const c = fake({
+    "element.find": { nodes: [{ visible: false, bounds: R(0, 0, 0, 0) }, { visible: true, bounds: R(300, 200, 90, 50) }] },
+    "menu.bar": { items: [{ text: "&File", bounds: R(0, 0, 40, 20) }, { text: "ProbePopup", bounds: null }] },
+    "capture.raster": ({ target }) => ({ png: pngOf(target.rect, (x, y) => (x === 14 && y === 24 ? [35, 139, 230] : [30, 30, 30])) }),
+  });
+  assert.deepEqual(await menus.corner(c), { left: 300, top: 200 });
+  assert.deepEqual(await menus.bar(c), [{ text: "File", x: 20, y: 10 }]);
+  assert.equal(await menus.draws(c, { bounds: R(10, 20, 30.5, 10) }, "#238BE6"), true);
+  assert.equal(await menus.draws(c, { bounds: R(40, 20, 30, 10) }, "#238BE6"), false);
+  await assert.rejects(menus.corner(fake({ "element.find": { nodes: [] } })), /no menu is drawn/);
+});
+
+test("menus: the theme's colours for add-ins, and those a tool window's box is drawn in", async () => {
+  const c = fake({
+    "element.find": ({ selector }) => (selector.id === "W/WTheme" ? { nodes: [{ handle: 5, bounds: R(100, 100, 50, 30) }] } : { code: "noSuchElement" }),
+    "theme.get": { name: "High Contrast Dark", group: "dark", colours: { AddinBackColor: "#2b2b2b", AddinForeColor: "#EEE" } },
+    "capture.raster": ({ target }) => ({ png: pngOf(target.rect, (x, y) => (x === 103 && y === 103 ? [43, 43, 43] : [0, 0, 0])) }),
+    "capture.text": ({ target }) => ({ runs: target.handle === 5 ? [{ text: "theme box", colour: "#eeeeee" }] : [] }),
+  });
+  const want = ["rgb(43, 43, 43)", "rgb(238, 238, 238)"];
+  assert.deepEqual(await menus.theme(c, "W", ["--themeAddinBackColor", "--themeAddinForeColor"]), { theme: "high contrast dark", root: want, box: want });
+  assert.deepEqual(menus.colours(["#2B2B2B", "#eeeeee"]), want);
+});
+
+test("menus: the names in a folder of the project, and whether a row is selected", async () => {
+  const c = fake({
+    "project.files": { items: ["/P", "/P/Notes", "/P/Sources", "/P/Sources/Main.twin", "/P/Sources/Inner", "/P/Sources/Inner/B.prb"].map((path) => ({ path })) },
+    "explorer.get": { rows: [], selected: [] },
+  });
+  assert.deepEqual(await menus.folder(c, "/P/Sources"), ["inner", "main.twin"]);
+  assert.deepEqual(await menus.folder(c, "/P/Notes"), []);
+  assert.equal(await menus.folder(c, "/P/None"), null);
+  assert.equal(await menus.anySelected(c), false);
+  assert.equal(await menus.anySelected(fake({ "explorer.get": { rows: [], selected: ["/P"] } })), true);
 });
 
 test("the size of the page that a lane test gives is the size of the IDE's window, asked for when it differs", async () => {

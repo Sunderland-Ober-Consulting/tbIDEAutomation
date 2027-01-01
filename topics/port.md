@@ -15,6 +15,7 @@ sections named here are `spec/SPEC.md`'s.
 | `lane/kit-edits.mjs`, `lane/kit.mjs`, `lane/next.mjs` | the edits of the four kits that lane tests share (`building-kit`, `projects-kit`, `starting-kit`, `troubleshooting-kit`) and of the tests over them; what stands for the kits' page code, imported as `port:kit.mjs`; and what a test asks of the next IDE its lane starts |
 | `lane/page-edits.mjs` | the edits of the tests that read a few things from the page by themselves, and of `test/addin/hover.mjs`, which four tests share. What stands for them is in `lane/kit.mjs` too |
 | `lane/help-edits.mjs`, `lane/help.mjs` | the edits of `addin:help`, and what stands for its page code, imported as `port:help.mjs`. It reads colours from a capture with the suite's PNG reader, `test/conformance/lib/png.mjs`, which has to go with the port |
+| `lane/menus-edits.mjs`, `lane/menus.mjs` | the edits of `addin:menus`, and what stands for its page code, imported as `port:menus.mjs`: the open menus, the bar, and the theme's colours as a tool window draws them |
 | `protocol-operate.mjs` | the helpers a lane test clicks, types and reads with: what `tb-operate`, `tb-click`, `tb-input` and `tb-editor` do, by the same names. `lane/targets.mjs` says what a click target of the page becomes |
 | `over-protocol.mjs` | the module hook that runs a tool of the documentation unchanged over the port: `node --import ./port/over-protocol.mjs <tool>`, or through `NODE_OPTIONS` for a tool that starts others |
 | `tb-build-shim.mjs` | what every import of `tb-build.mjs` gets under the hook |
@@ -46,7 +47,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067, with tblaunch 85.0 too |
 | `ide:packages`, `ide:hover-values`, `addin:keys`, `addin:integration-toggle` | whole, on tblaunch 85.0, 32-bit, and BETA 1067; and the P16 cases of `addin:widgets` (`lane/page-edits.mjs`) |
-| lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-one that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written | none but those above has run: four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty-two that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -181,7 +182,7 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s in `lane/help-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle` and the P16 cases of `addin:widgets`:
+Thirty-two tests, with their edits in `lane/page-edits.mjs`, `addin:help`'s in `lane/help-edits.mjs` and `addin:menus`' in `lane/menus-edits.mjs`, written and run on no IDE, but for `ide:packages`, `addin:keys`, `ide:hover-values`, `addin:integration-toggle` and the P16 cases of `addin:widgets`:
 
 | Test | Needs of an IDE |
 |---|---|
@@ -213,6 +214,7 @@ Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s 
 | `addin:integration-toggle` | `editor.open`, `editor.command` with its error of 1.10, `editor.positionRect`, `editor.widgets`, `input.pointer`, `element.click`. It agrees with CDP whole on tblaunch 85.0, 32-bit, and BETA 1067 (2027-01-01; the unit `integration-toggle`, a minute and a half) |
 | `addin:sample15` | `toolWindow.list`, `element.*` with `element.items`, `input.text`, `editor.get`. Its lane names `settings`, so `compare-lanes.mjs` does not take it yet |
 | `addin:help` | what `panes` needs, with the frame's `host` and `Emulation.setEmulatedMedia`, and `capture.raster`, `theme.get` with `colours`, `layout.float`, `layout.set` and `layout.reset`, `window.get` and `window.setClientSize`, `editor.widgets`, `editor.setSelection`, `notification.list`, `shell.requested`, `options.get`, `compiler.restart`, `dialog.list` with the elements of Manage Panel Layouts, and the states `pressed`. Its lanes, `help` and `help-offline`, name `settings`, so `compare-lanes.mjs` does not take them yet |
+| `addin:menus` | `menu.bar`, `menu.items` with an add-in's entries and their `checked`, `menu.close`, `element.find` by the role `menu` and by an add-in's own ids, `explorer.get`, `explorer.reveal`, `explorer.expand`, `input.*` with the right button, `project.files`, `project.readFile`, `notification.shown`, the command `tbThemes_ShowList`, `theme.get` with `colours`, `capture.raster` with a menu open, `capture.text` with a run's `colour` |
 | `addin:ico-cur` | `editor.open` of a file that an add-in's designer opens, `editor.tabs`, `editor.get`, `designer.get`, `element.find`, `element.tree` |
 | `addin:widgets` | `editor.open`, `editor.setCursor`, `editor.positionRect`, `editor.widgets` with the add-ins' widgets, `element.tree` under a widget's `root`, `input.key`, `input.pointer`. Its P16 cases agree with CDP on the same (the unit `widgets`, with `--cases`) |
 | `addin:toolwindow-layouts` | `layout.*`, `toolWindow.list`, `element.tree`, `element.click`, `input.pointer`, `input.key`, `dialog.list`, `dialog.setField`, and the command `tbPanels_SaveCurrentPanelLayoutAs` |
@@ -278,7 +280,10 @@ Thirty-one tests, with their edits in `lane/page-edits.mjs`, and `addin:help`'s 
 - an exception that the page's own script does not catch is `ide.internalError`, with the browser's text as its `message`;
 - the frame in a tool window has the add-in's id for it, and is `focused` while the keyboard focus is in its page; a tool window's `root` has the place of its content;
 - a tool window that was given no id has the id `""`, and its elements the ids `/<id>`;
-- a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`.
+- a tool window whose add-in is gone keeps the add-in's elements, not `visible`, beside the text `(currently unavailable)`;
+- `menu.bar` and `menu.items` leave out what an add-in has hidden, or give it no `bounds`, and a separator counts as drawn, with `bounds` or without;
+- an add-in's entry with `Checked = True` has `checked: true`. By tblaunch's `plan/PLAN-menus.md` (fact 6), 83.0 does not tell an add-in's tick from another picture, so `addin:menus`' case on an entry's looks fails there until it does;
+- an open menu is an element of role `menu`, whose `bounds` begin where the menu does.
 
 **`hover.mjs`**, which `integration`, `widgets` and `help` share, is edited whole: a link in a hover, or in an add-in's widget, is an element of role `link` (1.10).
 
@@ -317,6 +322,13 @@ that do not fit stand. The status of a page is asked from the test, a link of th
 - the bounds of a tool window's panel include its header, and those of its `root` do not;
 - `window.get`'s `bounds` begin where the client area does, and every display has one scale;
 - in the offline lane the network is `on`, since the port of the add-in's server is not known before it starts.
+
+**In `addin:menus`**, whole, no case fails by design. What went with the page's own state:
+
+- its table of each add-in's entries, in the case on `Menus.RemoveAllAddedEntries`. The bar, and the entries of the File menu and of the Project Explorer's menu, are still compared before and after;
+- six of the eight `--themeAddin*` values on a tool window. The probe's box is drawn in two of them, its background and its text, which are read from a capture. `theme.get` gives all eight of the theme's own;
+- the picture's data. The probe's picture is a square of `#238BE6`, so the test looks for that colour in the item, and for none of it in the ticked one, whose picture the tick replaces;
+- what is selected in the box that names a new file. A name typed there replaces it and leaves the extension, which is checked.
 
 **The three cases P17 of `addin:widgets` fail by design**, with `not ported to the protocol: ...`: they register a hover provider in the page by JavaScript, as an add-in could, and nothing runs in the IDE through the
 protocol. The first checks the IDE's own hover before it fails. The three cases P16, on the widgets that an add-in adds through its API, are whole.

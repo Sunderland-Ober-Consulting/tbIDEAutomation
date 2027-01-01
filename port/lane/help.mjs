@@ -35,14 +35,14 @@ export async function themeColours(c, names) {
   return names.map((n) => plainColour(colours[n]));
 }
 // The pixels of a place, by rows.
-async function pixels(c, { x, y, w, h }) {
+export async function pixels(c, { x, y, w, h }) {
   const { png } = await ask(c, "capture.raster", { target: { rect: { x: Math.round(x), y: Math.round(y), w, h } } });
   const p = readPng(Buffer.from(png, "base64"));
   return Array.from({ length: p.width * p.height }, (_, i) => rgb([...p.pixels.subarray(4 * i, 4 * i + 3)]));
 }
-const pixel = async (c, x, y) => (await pixels(c, { x, y, w: 1, h: 1 }))[0];
+export const pixel = async (c, x, y) => (await pixels(c, { x, y, w: 1, h: 1 }))[0];
 // The colour of the first text that an element draws.
-async function textColour(c, node) {
+export async function textColour(c, node) {
   const { runs } = await ask(c, "capture.text", { target: { handle: node.handle } });
   return plainColour(runs.find((r) => r.text.trim())?.colour);
 }
