@@ -436,15 +436,31 @@ export async function clickText(c, text, { startsWith = false } = {}) {
   await sleep(600);
 }
 
-/** The items of the open context menu, or of its submenu, where they are. */
+/** The items of the open context menu, or of its submenu, where they are, each with whether it is ticked. */
 export const menuItems = async (c, sub = false) =>
   ((await ask(c, "menu.items")).open[sub ? 1 : 0] ?? [])
     .filter((i) => !i.separator && i.bounds)
-    .map((i) => ({ cls: i.enabled ? "" : "contextMenuItemDisabled", text: flat(`${plain(i.text)} ${i.keys ?? ""}`), ...centre(i.bounds), w: i.bounds.w, left: i.bounds.x }));
+    .map((i) => ({ cls: i.enabled ? "" : "contextMenuItemDisabled", text: flat(`${plain(i.text)} ${i.keys ?? ""}`), ticked: !!i.checked, ...centre(i.bounds), w: i.bounds.w, left: i.bounds.x }));
 /** The items of the open submenu, each with whether it is ticked. */
 export const submenuTicks = async (c) =>
   ((await ask(c, "menu.items")).open[1] ?? []).filter((i) => !i.separator && i.bounds).map((i) => [plain(i.text), !!i.checked]);
 export const menuOpen = async (c) => (await ask(c, "menu.items")).open.length > 0;
+/**
+ * The middle of the ... icon in the header of the panel whose title `re` matches; null when the header shows none. The icon has no
+ * name, text or command, so it is the nearest such button at the title's right, level with it and in what holds the title.
+ */
+export async function panelMenuIcon(c, re) {
+  const { nodes, children } = await ask(c, "element.tree");
+  const title = nodes.find((n) => n.visible && n.role !== "button" && re.test(n.text.trim()));
+  const holder = title && Object.keys(children).find((h) => children[h].includes(title.handle));
+  if (!holder) return null;
+  const { y } = centre(title.bounds);
+  const [icon] = (await elementsOf(c, Number(holder)))
+    .filter((n) => n.visible && n.role === "button" && !n.name && !n.text && !n.properties.command && n.bounds.w > 0)
+    .filter((n) => n.bounds.x > title.bounds.x && y >= n.bounds.y && y <= n.bounds.y + n.bounds.h)
+    .sort((a, b) => a.bounds.x - b.bounds.x);
+  return icon ? centre(icon.bounds) : null;
+}
 
 /** Whether a text box has the focus: the box that renames a row, after F2. */
 export const textBoxFocused = async (c) =>

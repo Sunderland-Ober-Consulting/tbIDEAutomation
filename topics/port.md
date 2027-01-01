@@ -44,7 +44,7 @@ Changes to that repository's own files, which the port needs and nothing there n
 | `check_examples` | its compile-only run, `--build` and `--llvm`, over all 3,765 samples. `compare-examples.mjs` takes `--propose` and `--fresh` too, which have not been compared yet; `--show` is refused |
 | lane tests | `addin:entry`, `addin:env` and `addin:parent` as they are, and `ide:restart-file-order` and `ide:assert` with a few lines changed (`edits.mjs`). `assert` needs tblaunch 79.0 or later. `ide:debugger`, with its edits, and `addin:detach` as it is agree on tblaunch 82.0 and BETA 1067, 32-bit |
 | `addin:references` | whole: its first 13 cases as they are, and the two of Q4, which tick a package on the References page and untick it (`lane/page-edits.mjs`) and need tblaunch 81.0 or later. Every case agrees with CDP on BETA 1067 |
-| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and twenty-nine that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
+| lane tests written, never run | four of the debugger's: "What the debugger tests wait for"; thirteen over the shared kits: "What the kit tests wait for"; and thirty that read a few things by themselves: "What the other tests wait for". `addin:sample10` holds no line for the page, so it needs no edit, and has run on no IDE either |
 
 **A lane test goes through `Lane` and the helpers' names**, so one that drives the IDE through them alone runs as it is. What
 a test itself sends with `c.evaluate` fails with `not ported to the protocol: evaluate ...`, which is the list of what it
@@ -179,12 +179,13 @@ What tblaunch 81.0 gave of it, on BETA 1067, and what `openReferences` and `tick
 
 ## What the other tests wait for
 
-Twenty-nine tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and four cases of `addin:keys`:
+Thirty tests, with their edits in `lane/page-edits.mjs`, written and run on no IDE, but for the first scenario of `ide:packages` and four cases of `addin:keys`:
 
 | Test | Needs of an IDE |
 |---|---|
 | `ide:debugging` | `editor.*` with `editor.replace`, `editor.decorations` and `editor.widgets`, `debugger.get`, `debugger.variables`, `debugger.errorPanel.press`, `console.execute`, `layout.get`, `element.*` with the rows of the VARIABLES panel and the box that edits a value there, `input.*`, `shell.requested` |
 | `ide:forms` | `designer.get` with `locked` (1.13), `designer.properties`, `designer.toolbox`, `editor.open` of a designer's file, `editor.tabs` with a tab's `closeBounds`, `project.readFile`, `project.files`, `explorer.*`, `menu.*`, `input.*`, `dialog.*`, `layout.get`, `notification.list`, `element.*` with the zoom box, the boxes of PROPERTIES, the rows of HISTORY and the tooltips |
+| `ide:drag-drop-option` | `editor.open`, `element.tree` with the EDITOR panel's header, `input.pointer`, `menu.items` with `checked`, `menu.close`, `options.get` |
 | `ide:export` | `project.settings`, `project.setSettings`, `project.export`, `element.tree` with the console's drawn rows |
 | `ide:completion-before-edit` | `editor.open`, `editor.text`, `test.compilerEndpoints` with a `language` channel that asks for no key |
 | `ide:folding-before-breakpoint` | what `completion-before-edit` needs, and `editor.setCursor`, `input.key`, and `compiler.tap` with `compiler.tapDetail` |
@@ -218,6 +219,8 @@ Twenty-nine tests, with their edits in `lane/page-edits.mjs`, written and run on
 - a completion row's `kind` is `variable` and its `detail` the type, `""` where the list shows none;
 - a console line is one run of `capture.text`, or its text is the end of one; the pane is titled `DEBUG CONSOLE`, and floated 700 pixels high it draws them all;
 - an export that fails is `refused`, and `project.setSettings` takes the settings whole;
+- the ... icon of the EDITOR panel's header is a `button` with no name, text or command, level with the title `EDITOR 1` and under the same element, as tblaunch's sources give it (`panelMenuIcon`);
+- the option of Drag And Drop Selection is named `monaco.dragAndDrop`, as the page names it;
 - an add-in's toolbar button has its caption as `name`;
 - a panel layout: the panel of a tool window has the window's title; `layout.reset` applies the default layout as Window > Panel Layouts does; the box that asks
   for a layout's name takes Enter after `dialog.setField`; and `layout.float` keeps no place for the window, so that it takes the add-in's suggested size when it is shown again;
@@ -319,8 +322,8 @@ reads the source of the page's `copyEvent`, has no counterpart.
 - **`ide:typing-after-open`** has nothing to port. It types within 700 ms of an open, while the page still puts the cursor back, and
   `editor.open` answers only once that has ended.
 - **The error panel's label `DESCRIPTION:`** is the page's drawing. `debugger.get` gives the header and the text, so `ide:debugger` checks those.
-- **`ide:drag-drop-option`** compares the IDE's option with the editor's own, which the protocol does not give; only its
-  menu and the option can be ported.
+- **`ide:drag-drop-option`** compares the IDE's option with the code editor's own `dragAndDrop`, which the protocol does not give. The port
+  compares the option alone, so it does not show that the editor follows it. The menu item, its tick and the option are whole.
 - **`listViewItems`** gives each item's text and not its HTML, which no test reads.
 - **A click that fails** names the protocol's error and its data, and saves no picture of the page.
 - **A lane's console** keeps the lines that the page erases by itself as the first project opens. The CDP tools mend that defect

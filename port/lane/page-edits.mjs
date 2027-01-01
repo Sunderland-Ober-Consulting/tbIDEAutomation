@@ -578,6 +578,30 @@ const STATUS = /Imported ICO|Unsupported\\/corrupt ICO|New blank icon|Imported n
     ["assert.equal(Number(s1.scaling), 14 / 13, `--generalScaling is ${s1.scaling}`);", "assert.ok(Math.abs(s1.scaling - 14 / 13) < 1e-6, `the zoom is ${s1.scaling}`);"],
   ],
 
+  // The code editor's own dragAndDrop has no counterpart: the option is what is compared.
+  "test/ide/drag-drop-option.test.mjs": [
+    after('import { scenario } from "../addin/scenario.mjs";'),
+    [
+      { from: "// The centre of the ... icon in the EDITOR", until: 'scenario("the Drag And Drop' },
+      `// The option as the IDE holds it.
+const readState = async (c) => ({ option: (await c.ask("options.get")).options.find((o) => o.name === "monaco.dragAndDrop").value });
+
+`,
+    ],
+    ["await c.evaluate(ICON_JS)", "await port.panelMenuIcon(c, /^EDITOR/)"],
+    [
+      { from: "    const items = await waitFor(c, async () =>", until: '    assert.ok(items, "the menu did not open");' },
+      `    const items = await waitFor(c, async () => {
+      const open = await port.menuItems(c);
+      return open.length ? open : null;
+    }, { timeout: 5000 });
+`,
+    ],
+    ['await c.evaluate("try { hideContextMenu() } catch {}");', 'await c.ask("menu.close");'],
+    [/c\.evaluate\(STATE_JS\)/g, "readState(c)"],
+    [/, editor: (?:true|false) \}/g, " }"],
+  ],
+
   "test/ide/samples.test.mjs": [
     after('import { scenario } from "../addin/scenario.mjs";'),
     [{ from: "const STARTUP_SELECT = `", until: 'scenario("what Start does' }, 'const STARTUP = "Startup Object";\n\n'],

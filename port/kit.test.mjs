@@ -273,6 +273,34 @@ test("the object view's rows, a tab's text and its bar, the submenu's ticks and 
   assert.deepEqual(await kit.focusedBox(c), { value: ">u", focused: true });
 });
 
+test("a panel's ... icon is the nameless button nearest to its title, and a header without one has none", async () => {
+  const node = (handle, role, text, x, y, more = {}) => ({ handle, role, text, name: text, visible: true, bounds: R(x, y, 20, 20), properties: {}, ...more });
+  const nodes = [
+    node(1, "window", "", 0, 0),
+    node(2, "panel", "", 0, 0),
+    node(3, "label", "OPEN EDITORS", 20, 0),
+    node(4, "button", "", 60, 0),
+    node(10, "panel", "", 100, 0),
+    node(11, "button", "", 100, 0, { name: "Move (docked)" }),
+    node(12, "label", "EDITOR 1", 120, 0),
+    node(13, "button", "", 400, 0, { name: "Close this panel" }),
+    node(14, "button", "", 380, 0),
+    node(15, "button", "", 360, 0, { properties: { command: "tbOther" } }),
+    node(16, "button", "", 140, 40),
+    node(20, "panel", "", 500, 0),
+    node(21, "button", "", 500, 0),
+  ];
+  const children = { 1: [2, 10, 20], 2: [3, 4], 10: [11, 12, 13, 14, 15, 16], 20: [21] };
+  const tree = (list) => fake({ "element.tree": ({ root }) => ({ nodes: root ? list.filter((n) => children[root].includes(n.handle)) : list, children }) });
+  assert.deepEqual(await kit.panelMenuIcon(tree(nodes), /^EDITOR/), { x: 390, y: 10 });
+  assert.equal(await kit.panelMenuIcon(tree(nodes.filter((n) => n.handle !== 14)), /^EDITOR/), null);
+  assert.equal(await kit.panelMenuIcon(tree(nodes), /^WATCHES/), null);
+
+  const item = (text, checked, y) => ({ text, enabled: true, submenu: false, separator: false, checked, bounds: R(0, y, 100, 20) });
+  const c = fake({ "menu.items": { open: [[item("Show CodeLens", false, 0), { text: "", separator: true }, item("Drag &And Drop", true, 20)]] } });
+  assert.deepEqual((await kit.menuItems(c)).map((i) => [i.text, i.ticked]), [["Show CodeLens", false], ["Drag And Drop", true]]);
+});
+
 test("the compiler's badge and its tooltip, an item of a bar's menu, and the boxes with one button, left up", async () => {
   const c = fake({
     "compiler.get": { services: { text: "x", state: "unavailable", tooltip: "COMPILER: Disconnected\n  FS: Disconnected\n" } },
